@@ -10,6 +10,7 @@ use App\Services\Master\PmActionPresetService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 class PmActionPresetController extends Controller
 {
@@ -30,6 +31,7 @@ class PmActionPresetController extends Controller
                     'action_label' => $action->action_label,
                     'category' => $action->category,
                     'semantic_code' => $action->semantic_code,
+                    'is_active' => (bool) $action->is_active,
                 ])->all(),
             ]);
 
@@ -52,7 +54,11 @@ class PmActionPresetController extends Controller
 
     public function toggle(Request $request, PmActionPreset $preset, PmActionPresetService $service): RedirectResponse
     {
-        $service->toggle($request, $preset);
+        try {
+            $service->toggle($request, $preset);
+        } catch (ValidationException $exception) {
+            return back()->with('flash_error', $exception->getMessage())->withErrors($exception->errors());
+        }
 
         return back()->with('flash_success', 'Status Preset Action berhasil diperbarui.');
     }

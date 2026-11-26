@@ -3,6 +3,7 @@
 namespace App\Services\Master;
 
 use App\Models\PmAction;
+use App\Models\PmActionPreset;
 use App\Models\PmChecksheetStandard;
 use App\Services\Auth\ActivityLogService;
 use Illuminate\Database\Eloquent\Builder;
@@ -169,7 +170,7 @@ class PmActionService
             );
 
             return $locked;
-        });
+        }, attempts: 3);
     }
 
     /** @return array{category:string,semantic_code:?string} */
@@ -188,7 +189,7 @@ class PmActionService
             throw ValidationException::withMessages(['semantic_code' => 'Kode semantic hanya berlaku untuk Condition.']);
         }
 
-        if ($action && $action->presets()->exists() && ($category !== $action->category || $semanticCode !== $action->semantic_code)) {
+        if ($action && $action->presets()->lockForUpdate()->exists() && ($category !== $action->category || $semanticCode !== $action->semantic_code)) {
             throw ValidationException::withMessages(['category' => 'Action yang sudah dipakai Preset tidak dapat diubah semantiknya.']);
         }
 
@@ -203,8 +204,7 @@ class PmActionService
     public function deactivate(Request $request, PmAction $action): PmAction
     {
         return DB::transaction(function () use ($request, $action): PmAction {
-            // Lock standard terlebih dahulu, lalu action, agar seragam dengan
-            // sinkronisasi subset dan Start snapshot pada Package 2/3.
+            // Standard dikunci lebih dulu agar urutannya konsisten dengan sinkronisasi checksheet.
             $standardIds = PmChecksheetStandard::query()
                 ->where('input_type', 'action')
                 ->whereHas('actions', fn (Builder $query) => $query->whereKey($action->id))
@@ -213,6 +213,18 @@ class PmActionService
                 ->lockForUpdate()
                 ->pluck('id');
             $locked = PmAction::query()->whereKey($action->id)->lockForUpdate()->firstOrFail();
+            $activePreset = PmActionPreset::query()
+                ->join('pm_action_preset_actions', 'pm_action_preset_actions.pm_action_preset_id', '=', 'pm_action_presets.id')
+                ->where('pm_action_preset_actions.pm_action_id', $locked->id)
+                ->where('pm_action_presets.is_active', true)
+                ->orderBy('pm_action_presets.id')
+                ->lockForUpdate()
+                ->first(['pm_action_presets.id', 'pm_action_presets.preset_name']);
+            if ($activePreset) {
+                throw ValidationException::withMessages([
+                    'action' => sprintf('Master Action masih digunakan oleh Preset aktif "%s".', $activePreset->preset_name),
+                ]);
+            }
 
             foreach ($standardIds as $standardId) {
                 $hasOtherActive = DB::table('pm_checksheet_standard_actions as pcsa')
@@ -233,7 +245,7 @@ class PmActionService
             $this->logTransition($request, 'deactivate', $locked, $oldValues);
 
             return $locked;
-        });
+        }, attempts: 3);
     }
 
     /** @return Builder<PmAction> */
@@ -253,7 +265,7 @@ class PmActionService
             $this->logTransition($request, $isActive ? 'activate' : 'deactivate', $locked, $oldValues);
 
             return $locked;
-        });
+        }, attempts: 3);
     }
 
     protected function validatedLabel(string $label): string
@@ -269,12 +281,14 @@ class PmActionService
         return $canonical;
     }
 
-    /** @return array{action_label:string,is_active:bool} */
+    /** @return array{action_label:string,is_active:bool,category:string,semantic_code:?string} */
     protected function auditValues(PmAction $action): array
     {
         return [
             'action_label' => (string) $action->action_label,
             'is_active' => (bool) $action->is_active,
+            'category' => (string) $action->category,
+            'semantic_code' => $action->semantic_code,
         ];
     }
 

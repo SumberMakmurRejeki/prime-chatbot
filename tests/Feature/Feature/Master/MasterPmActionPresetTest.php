@@ -17,6 +17,7 @@ use App\Models\PmScheduleDate;
 use App\Models\User;
 use App\Services\Auth\ActivityLogService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -172,6 +173,20 @@ class MasterPmActionPresetTest extends TestCase
         $this->actingAs($this->admin)->put('/pm/master-checksheet/action-presets/'.$preset->id, ['preset_name' => 'Sesudah', 'actions' => [['id' => $actions['ng']->id, 'category' => 'condition'], ['id' => $actions['maintenance']->id, 'category' => 'maintenance'], ['id' => $actions['ok']->id, 'category' => 'condition']]])->assertRedirect()->assertSessionHasNoErrors();
         $this->assertSame('Sesudah', $preset->fresh()->preset_name);
         $this->assertSame([$actions['ng']->id, $actions['maintenance']->id, $actions['ok']->id], $preset->fresh()->actions->pluck('id')->all());
+        $log = DB::table('user_activity_logs')->where('module_name', 'master_action_preset')->where('action', 'update')->where('record_id', $preset->id)->first();
+        $this->assertNotNull($log);
+        $oldValues = json_decode((string) $log->old_values, true);
+        $newValues = json_decode((string) $log->new_values, true);
+        $this->assertSame([
+            ['id' => $actions['ok']->id, 'category' => 'condition', 'position' => 1],
+            ['id' => $actions['ng']->id, 'category' => 'condition', 'position' => 2],
+            ['id' => $actions['maintenance']->id, 'category' => 'maintenance', 'position' => 3],
+        ], $oldValues['actions']);
+        $this->assertSame([
+            ['id' => $actions['ng']->id, 'category' => 'condition', 'position' => 1],
+            ['id' => $actions['maintenance']->id, 'category' => 'maintenance', 'position' => 2],
+            ['id' => $actions['ok']->id, 'category' => 'condition', 'position' => 3],
+        ], $newValues['actions']);
 
         $this->actingAs($this->admin)->put('/pm/master-checksheet/action-presets/'.$preset->id, ['preset_name' => 'Rusak', 'actions' => [['id' => $actions['maintenance']->id, 'category' => 'maintenance']]])->assertSessionHasErrors('actions');
         $this->assertSame('Sesudah', $preset->fresh()->preset_name);
@@ -200,5 +215,93 @@ class MasterPmActionPresetTest extends TestCase
 
         $this->assertTrue($preset->fresh()->is_active);
         $this->assertDatabaseCount('user_activity_logs', 0);
+    }
+
+    public function test_inactive_preset_retains_members_when_referenced_action_is_deactivated(): void
+    {
+        $actions = $this->actions();
+        $preset = PmActionPreset::query()->create(['preset_name' => 'Preset Nonaktif']);
+        $preset->actions()->sync([
+            $actions['ok']->id => ['category' => 'condition', 'position' => 1],
+            $actions['ng']->id => ['category' => 'condition', 'position' => 2],
+            $actions['maintenance']->id => ['category' => 'maintenance', 'position' => 3],
+        ]);
+        $this->actingAs($this->admin)->patch('/pm/master-checksheet/action-presets/'.$preset->id.'/toggle')->assertRedirect();
+        $this->assertFalse($preset->fresh()->is_active);
+
+        $actions['ok']->update(['is_active' => false]);
+
+        $this->assertDatabaseHas('pm_action_preset_actions', ['pm_action_preset_id' => $preset->id, 'pm_action_id' => $actions['ok']->id]);
+        $this->assertFalse($actions['ok']->fresh()->is_active);
+        $this->assertFalse(PmActionPreset::query()->whereKey($preset->id)->value('is_active'));
+    }
+
+    public function test_reactivation_rejects_inactive_members_and_preserves_membership(): void
+    {
+        $actions = $this->actions();
+        $preset = PmActionPreset::query()->create(['preset_name' => 'Preset Bangkit']);
+        $preset->actions()->sync([
+            $actions['ok']->id => ['category' => 'condition', 'position' => 1],
+            $actions['ng']->id => ['category' => 'condition', 'position' => 2],
+        ]);
+        $preset->update(['is_active' => false]);
+        $actions['ok']->update(['is_active' => false]);
+
+        $this->actingAs($this->admin)
+            ->patch('/pm/master-checksheet/action-presets/'.$preset->id.'/toggle')
+            ->assertSessionHasErrors('actions');
+
+        $this->assertFalse($preset->fresh()->is_active);
+        $this->assertDatabaseHas('pm_action_preset_actions', ['pm_action_preset_id' => $preset->id, 'pm_action_id' => $actions['ok']->id]);
+        $this->assertSame(0, DB::table('user_activity_logs')->where('module_name', 'master_action_preset')->count());
+    }
+
+    public function test_reactivation_succeeds_when_members_are_currently_valid(): void
+    {
+        $actions = $this->actions();
+        $preset = PmActionPreset::query()->create(['preset_name' => 'Preset Valid']);
+        $preset->actions()->sync([
+            $actions['ok']->id => ['category' => 'condition', 'position' => 1],
+            $actions['ng']->id => ['category' => 'condition', 'position' => 2],
+        ]);
+        $preset->update(['is_active' => false]);
+
+        $this->actingAs($this->admin)->patch('/pm/master-checksheet/action-presets/'.$preset->id.'/toggle')->assertRedirect();
+
+        $this->assertTrue($preset->fresh()->is_active);
+        $this->assertDatabaseHas('user_activity_logs', ['module_name' => 'master_action_preset', 'action' => 'activate', 'record_id' => $preset->id]);
+        $log = DB::table('user_activity_logs')->where('module_name', 'master_action_preset')->where('action', 'activate')->where('record_id', $preset->id)->first();
+        $this->assertNotNull($log);
+        $oldValues = json_decode((string) $log->old_values, true);
+        $newValues = json_decode((string) $log->new_values, true);
+        $expectedMembers = [
+            ['id' => $actions['ok']->id, 'category' => 'condition', 'position' => 1],
+            ['id' => $actions['ng']->id, 'category' => 'condition', 'position' => 2],
+        ];
+        $this->assertSame($expectedMembers, $oldValues['actions']);
+        $this->assertSame($expectedMembers, $newValues['actions']);
+        $this->assertFalse($oldValues['is_active']);
+        $this->assertTrue($newValues['is_active']);
+    }
+
+    public function test_rejected_update_leaves_membership_and_name_unchanged(): void
+    {
+        $actions = $this->actions();
+        $preset = PmActionPreset::query()->create(['preset_name' => 'Sebelum']);
+        $preset->actions()->sync([
+            $actions['ok']->id => ['category' => 'condition', 'position' => 1],
+            $actions['ng']->id => ['category' => 'condition', 'position' => 2],
+        ]);
+        $before = $preset->actions()->orderByPivot('position')->get()->map(fn ($action): int => $action->id)->all();
+
+        $this->actingAs($this->admin)
+            ->put('/pm/master-checksheet/action-presets/'.$preset->id, [
+                'preset_name' => 'Sesudah',
+                'actions' => [['id' => $actions['ok']->id, 'category' => 'condition'], ['id' => $actions['maintenance']->id, 'category' => 'maintenance']],
+            ])
+            ->assertSessionHasErrors('actions');
+
+        $this->assertSame('Sebelum', $preset->fresh()->preset_name);
+        $this->assertSame($before, $preset->fresh()->actions()->orderByPivot('position')->get()->map(fn ($action): int => $action->id)->all());
     }
 }

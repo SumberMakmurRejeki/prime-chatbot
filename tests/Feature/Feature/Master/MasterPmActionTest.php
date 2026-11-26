@@ -5,6 +5,7 @@ namespace Tests\Feature\Feature\Master;
 use App\Models\Location;
 use App\Models\Machine;
 use App\Models\PmAction;
+use App\Models\PmActionPreset;
 use App\Models\PmChecksheet;
 use App\Models\PmChecksheetMachine;
 use App\Models\PmChecksheetPart;
@@ -354,6 +355,61 @@ class MasterPmActionTest extends TestCase
         $this->assertNotNull($log);
         $this->assertStringContainsString('REPAIR LAMA', (string) $log->old_values);
         $this->assertStringContainsString('REPAIR BARU', (string) $log->new_values);
+    }
+
+    public function test_deactivation_is_rejected_when_action_belongs_to_an_active_preset(): void
+    {
+        $ok = PmAction::query()->create(['action_label' => 'OK', 'category' => PmAction::CATEGORY_CONDITION, 'semantic_code' => 'ok']);
+        $ng = PmAction::query()->create(['action_label' => 'NG', 'category' => PmAction::CATEGORY_CONDITION, 'semantic_code' => 'ng']);
+        $preset = PmActionPreset::query()->create(['preset_name' => 'Preset Aktif']);
+        $preset->actions()->sync([
+            $ok->id => ['category' => 'condition', 'position' => 1],
+            $ng->id => ['category' => 'condition', 'position' => 2],
+        ]);
+
+        $this->actingAs($this->admin)
+            ->patch('/pm/master-checksheet/actions/'.$ok->id.'/nonaktifkan')
+            ->assertRedirect('/pm/master-checksheet/actions')
+            ->assertSessionHas('flash_error', 'Master Action masih digunakan oleh Preset aktif "Preset Aktif".');
+
+        $this->assertTrue($ok->fresh()->is_active);
+        $this->assertDatabaseHas('pm_action_preset_actions', ['pm_action_preset_id' => $preset->id, 'pm_action_id' => $ok->id]);
+    }
+
+    public function test_semantic_change_is_rejected_when_action_belongs_to_a_preset(): void
+    {
+        $ok = PmAction::query()->create(['action_label' => 'OK', 'category' => PmAction::CATEGORY_CONDITION, 'semantic_code' => 'ok']);
+        $ng = PmAction::query()->create(['action_label' => 'NG', 'category' => PmAction::CATEGORY_CONDITION, 'semantic_code' => 'ng']);
+        $preset = PmActionPreset::query()->create(['preset_name' => 'Preset Semantik']);
+        $preset->actions()->sync([
+            $ok->id => ['category' => 'condition', 'position' => 1],
+            $ng->id => ['category' => 'condition', 'position' => 2],
+        ]);
+
+        // Perubahan ini valid tanpa membership; kegagalannya membuktikan proteksi preset.
+        $this->actingAs($this->admin)
+            ->patch('/pm/master-checksheet/actions/'.$ok->id, ['action_label' => 'OK', 'category' => PmAction::CATEGORY_MAINTENANCE])
+            ->assertSessionHasErrors('category');
+
+        $this->assertSame('condition', $ok->fresh()->category);
+        $this->assertSame('ok', $ok->fresh()->semantic_code);
+        $this->assertDatabaseMissing('user_activity_logs', ['module_name' => 'master_action', 'action' => 'update', 'record_id' => $ok->id]);
+    }
+
+    public function test_action_audit_old_and_new_values_include_classification(): void
+    {
+        $action = PmAction::query()->create(['action_label' => 'OK', 'category' => PmAction::CATEGORY_CONDITION, 'semantic_code' => 'ok']);
+
+        $this->actingAs($this->admin)
+            ->patch('/pm/master-checksheet/actions/'.$action->id, ['action_label' => 'OK BARU', 'category' => PmAction::CATEGORY_CONDITION, 'semantic_code' => 'ok'])
+            ->assertSessionHasNoErrors();
+
+        $log = DB::table('user_activity_logs')->where('module_name', 'master_action')->where('action', 'update')->where('record_id', $action->id)->first();
+        $this->assertNotNull($log);
+        $this->assertStringContainsString('"category":"condition"', (string) $log->old_values);
+        $this->assertStringContainsString('"semantic_code":"ok"', (string) $log->old_values);
+        $this->assertStringContainsString('"category":"condition"', (string) $log->new_values);
+        $this->assertStringContainsString('"semantic_code":"ok"', (string) $log->new_values);
     }
 
     public function test_deactivation_is_rejected_when_it_would_empty_an_active_action_standard(): void

@@ -146,6 +146,7 @@ export interface PresetActionChoice {
     action_label: string;
     category: 'condition' | 'maintenance';
     semantic_code: 'ok' | 'ng' | null;
+    is_active?: boolean;
 }
 
 export interface MasterActionPreset {
