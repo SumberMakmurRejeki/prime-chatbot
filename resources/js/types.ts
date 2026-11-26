@@ -133,10 +133,33 @@ export interface MasterMachineProps extends PageProps {
 export interface MasterAction {
     id: number;
     action_label: string;
+    category: 'legacy_unclassified' | 'condition' | 'maintenance';
+    semantic_code: 'ok' | 'ng' | null;
     is_active: boolean;
     update_url: string;
     activate_url: string;
     deactivate_url: string;
+}
+
+export interface PresetActionChoice {
+    id: number;
+    action_label: string;
+    category: 'condition' | 'maintenance';
+    semantic_code: 'ok' | 'ng' | null;
+}
+
+export interface MasterActionPreset {
+    id: number;
+    preset_name: string;
+    description: string | null;
+    is_active: boolean;
+    actions: PresetActionChoice[];
+}
+
+export interface MasterActionPresetPage {
+    data: MasterActionPreset[];
+    current_page: number;
+    last_page: number;
 }
 
 export interface MasterActionProps extends PageProps {
@@ -154,8 +177,13 @@ export interface MasterActionProps extends PageProps {
         next_page_url: string | null;
         prev_page_url: string | null;
     };
-    filters: { search: string; status: 'all' | 'active' | 'inactive' };
+    filters: { search: string; status: 'all' | 'active' | 'inactive'; category: 'all' | MasterAction['category'] };
     storeUrl: string;
+    presetActions: PresetActionChoice[];
+    presetIndexUrl: string;
+    presetStoreUrl: string;
+    presetUpdateUrlTemplate: string;
+    presetToggleUrlTemplate: string;
     flash: { success: string | null; error: string | null };
     errors: Record<string, string>;
     notificationEndpoints: NotificationEndpoints | null;

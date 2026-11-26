@@ -11,8 +11,18 @@ class PmAction extends Model
 {
     use HasFactory;
 
+    public const CATEGORY_LEGACY = 'legacy_unclassified';
+
+    public const CATEGORY_CONDITION = 'condition';
+
+    public const CATEGORY_MAINTENANCE = 'maintenance';
+
+    public const CONDITION_CODES = ['ok', 'ng'];
+
     protected $fillable = [
         'action_label',
+        'category',
+        'semantic_code',
         'is_active',
     ];
 
@@ -33,6 +43,12 @@ class PmAction extends Model
         return $this->belongsToMany(PmChecksheetStandard::class, 'pm_checksheet_standard_actions', 'pm_action_id', 'pm_checksheet_standard_id')
             ->withPivot('position')
             ->orderByPivot('position');
+    }
+
+    public function presets(): BelongsToMany
+    {
+        return $this->belongsToMany(PmActionPreset::class, 'pm_action_preset_actions')
+            ->withPivot(['category', 'position']);
     }
 
     public function scopeActive(Builder $query): void

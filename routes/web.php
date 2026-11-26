@@ -20,6 +20,7 @@ use App\Http\Controllers\Master\MasterMesinController;
 use App\Http\Controllers\Master\MasterPmActionController;
 use App\Http\Controllers\Master\MasterPmChecksheetController;
 use App\Http\Controllers\Master\MasterPmChecksheetVueCandidateController;
+use App\Http\Controllers\Master\PmActionPresetController;
 use App\Http\Controllers\Notification\AdminNotificationController;
 use App\Http\Controllers\PM\MachineLandingController;
 use App\Http\Controllers\PM\PmExecutorController;
@@ -165,6 +166,10 @@ Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): 
         Route::patch('/actions/{action}', [MasterPmActionController::class, 'update'])->name('master-checksheet.actions.update');
         Route::patch('/actions/{action}/aktifkan', [MasterPmActionController::class, 'activate'])->name('master-checksheet.actions.activate');
         Route::patch('/actions/{action}/nonaktifkan', [MasterPmActionController::class, 'deactivate'])->name('master-checksheet.actions.deactivate');
+        Route::get('/action-presets', [PmActionPresetController::class, 'index'])->name('master-checksheet.action-presets.index');
+        Route::post('/action-presets', [PmActionPresetController::class, 'store'])->name('master-checksheet.action-presets.store');
+        Route::put('/action-presets/{preset}', [PmActionPresetController::class, 'update'])->name('master-checksheet.action-presets.update');
+        Route::patch('/action-presets/{preset}/toggle', [PmActionPresetController::class, 'toggle'])->name('master-checksheet.action-presets.toggle');
         Route::post('/{id}/reconcile-schedule-dates', [MasterPmChecksheetController::class, 'reconcileScheduleDates'])->name('master-checksheet.reconcile-schedule-dates');
         // Slice 2: preview (tanpa tulis DB) dan apply (dengan transaksi + lock)
         // untuk update jadwal PM dari halaman edit wizard.

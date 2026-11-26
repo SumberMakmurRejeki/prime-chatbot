@@ -1,0 +1,59 @@
+<?php
+
+namespace App\Http\Controllers\Master;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Master\StorePmActionPresetRequest;
+use App\Http\Requests\Master\UpdatePmActionPresetRequest;
+use App\Models\PmActionPreset;
+use App\Services\Master\PmActionPresetService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+
+class PmActionPresetController extends Controller
+{
+    public function index(Request $request): JsonResponse
+    {
+        $presets = PmActionPreset::query()
+            ->with(['actions' => fn ($query) => $query->orderByPivot('position')])
+            ->when($request->filled('search'), fn ($query) => $query->where('preset_name', 'like', '%'.$request->string('search').'%'))
+            ->orderBy('preset_name')
+            ->paginate(10)
+            ->through(fn (PmActionPreset $preset): array => [
+                'id' => $preset->id,
+                'preset_name' => $preset->preset_name,
+                'description' => $preset->description,
+                'is_active' => (bool) $preset->is_active,
+                'actions' => $preset->actions->map(fn ($action): array => [
+                    'id' => $action->id,
+                    'action_label' => $action->action_label,
+                    'category' => $action->category,
+                    'semantic_code' => $action->semantic_code,
+                ])->all(),
+            ]);
+
+        return response()->json($presets);
+    }
+
+    public function store(StorePmActionPresetRequest $request, PmActionPresetService $service): RedirectResponse
+    {
+        $service->create($request, $request->validated());
+
+        return back()->with('flash_success', 'Preset Action berhasil dibuat.');
+    }
+
+    public function update(UpdatePmActionPresetRequest $request, PmActionPreset $preset, PmActionPresetService $service): RedirectResponse
+    {
+        $service->update($request, $preset, $request->validated());
+
+        return back()->with('flash_success', 'Preset Action berhasil diperbarui.');
+    }
+
+    public function toggle(Request $request, PmActionPreset $preset, PmActionPresetService $service): RedirectResponse
+    {
+        $service->toggle($request, $preset);
+
+        return back()->with('flash_success', 'Status Preset Action berhasil diperbarui.');
+    }
+}

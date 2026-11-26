@@ -101,10 +101,16 @@ class PmActionService
     public function create(Request $request, string $label): PmAction
     {
         $canonical = $this->validatedLabel($label);
+        $classification = $this->validateClassification(
+            action: null,
+            category: (string) $request->input('category', PmAction::CATEGORY_LEGACY),
+            semanticCode: $request->input('semantic_code'),
+        );
 
         try {
             $action = PmAction::query()->create([
                 'action_label' => $canonical,
+                ...$classification,
                 'is_active' => true,
             ]);
         } catch (QueryException $exception) {
@@ -130,13 +136,20 @@ class PmActionService
     public function update(Request $request, PmAction $action, string $label): PmAction
     {
         $canonical = $this->validatedLabel($label);
+        $classification = $request->hasAny(['category', 'semantic_code']) ? [
+            'category' => (string) $request->input('category', $action->category ?? PmAction::CATEGORY_LEGACY),
+            'semantic_code' => $request->input('semantic_code'),
+        ] : [];
 
-        return DB::transaction(function () use ($request, $action, $canonical): PmAction {
+        return DB::transaction(function () use ($request, $action, $canonical, $classification): PmAction {
             $locked = PmAction::query()->whereKey($action->id)->lockForUpdate()->firstOrFail();
             $oldValues = $this->auditValues($locked);
+            if ($classification !== []) {
+                $classification = $this->validateClassification($locked, $classification['category'], $classification['semantic_code']);
+            }
 
             try {
-                $locked->forceFill(['action_label' => $canonical])->save();
+                $locked->forceFill(array_merge(['action_label' => $canonical], $classification))->save();
             } catch (QueryException $exception) {
                 if ($this->isLabelUniqueViolation($exception)) {
                     throw ValidationException::withMessages(['action_label' => 'Master Action dengan label tersebut sudah tersedia.']);
@@ -157,6 +170,29 @@ class PmActionService
 
             return $locked;
         });
+    }
+
+    /** @return array{category:string,semantic_code:?string} */
+    private function validateClassification(?PmAction $action, string $category, mixed $semanticCode): array
+    {
+        $allowedCategories = [PmAction::CATEGORY_LEGACY, PmAction::CATEGORY_CONDITION, PmAction::CATEGORY_MAINTENANCE];
+        if (! in_array($category, $allowedCategories, true)) {
+            throw ValidationException::withMessages(['category' => 'Kategori Action tidak valid.']);
+        }
+
+        if ($category === PmAction::CATEGORY_CONDITION && ! in_array($semanticCode, PmAction::CONDITION_CODES, true)) {
+            throw ValidationException::withMessages(['semantic_code' => 'Condition harus memakai kode OK atau NG.']);
+        }
+
+        if ($category !== PmAction::CATEGORY_CONDITION && $semanticCode !== null) {
+            throw ValidationException::withMessages(['semantic_code' => 'Kode semantic hanya berlaku untuk Condition.']);
+        }
+
+        if ($action && $action->presets()->exists() && ($category !== $action->category || $semanticCode !== $action->semantic_code)) {
+            throw ValidationException::withMessages(['category' => 'Action yang sudah dipakai Preset tidak dapat diubah semantiknya.']);
+        }
+
+        return ['category' => $category, 'semantic_code' => $semanticCode];
     }
 
     public function activate(Request $request, PmAction $action): PmAction

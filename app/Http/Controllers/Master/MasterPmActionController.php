@@ -35,25 +35,48 @@ class MasterPmActionController extends Controller
             $status = 'all';
         }
 
+        $category = $request->string('category')->toString();
+        if (! in_array($category, ['condition', 'maintenance', 'legacy_unclassified'], true)) {
+            $category = 'all';
+        }
+
         $actions = $this->actionService->query($search)
             ->when($status === 'active', fn ($query) => $query->active())
             ->when($status === 'inactive', fn ($query) => $query->inactive())
+            ->when($category !== 'all', fn ($query) => $query->where('category', $category))
             ->paginate(10)
             ->withQueryString()
             ->through(fn (PmAction $action): array => [
                 'id' => $action->id,
                 'action_label' => $action->action_label,
+                'category' => $action->category,
+                'semantic_code' => $action->semantic_code,
                 'is_active' => (bool) $action->is_active,
-                // URL aksi disiapkan server agar Vue tidak pernah menyusun endpoint sendiri.
                 'update_url' => route('master-checksheet.actions.update', $action->id),
                 'activate_url' => route('master-checksheet.actions.activate', $action->id),
                 'deactivate_url' => route('master-checksheet.actions.deactivate', $action->id),
             ]);
+        $presetActions = PmAction::query()->active()
+            ->whereIn('category', [PmAction::CATEGORY_CONDITION, PmAction::CATEGORY_MAINTENANCE])
+            ->orderBy('category')
+            ->orderBy('action_label')
+            ->get(['id', 'action_label', 'category', 'semantic_code'])
+            ->map(fn (PmAction $action): array => [
+                'id' => $action->id,
+                'action_label' => $action->action_label,
+                'category' => $action->category,
+                'semantic_code' => $action->semantic_code,
+            ])->all();
 
         return Inertia::render('Master/Action/Index', [
             'actions' => $actions,
-            'filters' => ['search' => $search, 'status' => $status],
+            'filters' => ['search' => $search, 'status' => $status, 'category' => $category],
             'storeUrl' => route('master-checksheet.actions.store'),
+            'presetActions' => $presetActions,
+            'presetIndexUrl' => route('master-checksheet.action-presets.index'),
+            'presetStoreUrl' => route('master-checksheet.action-presets.store'),
+            'presetUpdateUrlTemplate' => route('master-checksheet.action-presets.update', ['preset' => '__ID__']),
+            'presetToggleUrlTemplate' => route('master-checksheet.action-presets.toggle', ['preset' => '__ID__']),
             'manageAi' => $this->primeAuth->role($request) === 'admin' && Gate::allows('manage_ai'),
             // Bell notifikasi shell admin tetap aktif; fallback kembali ke halaman Master Action.
             'notificationEndpoints' => [
@@ -88,6 +111,8 @@ class MasterPmActionController extends Controller
             return response()->json([
                 'id' => $action->id,
                 'action_label' => $action->action_label,
+                'category' => $action->category,
+                'semantic_code' => $action->semantic_code,
                 'is_active' => $action->is_active,
             ], 201);
         }

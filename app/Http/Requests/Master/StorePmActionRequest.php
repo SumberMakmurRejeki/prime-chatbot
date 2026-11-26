@@ -18,6 +18,10 @@ class StorePmActionRequest extends FormRequest
 
     public function rules(): array
     {
-        return ['action_label' => ['required', 'string', 'max:50']];
+        return [
+            'action_label' => ['required', 'string', 'max:50'],
+            'category' => ['sometimes', 'required', 'in:legacy_unclassified,condition,maintenance'],
+            'semantic_code' => ['nullable', 'required_if:category,condition', 'prohibited_unless:category,condition', 'string', 'max:30', 'in:ok,ng'],
+        ];
     }
 }

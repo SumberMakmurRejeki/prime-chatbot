@@ -2,40 +2,64 @@
 import { computed, onBeforeUnmount, shallowRef, watch } from 'vue';
 import { Head, router, useForm, usePage } from '@inertiajs/vue3';
 import AppShell from '../../../layouts/AppShell.vue';
-import BaseButton from '../../../components/BaseButton.vue';
 import MachineDialog from '../../../components/MachineDialog.vue';
 import PageHeader from '../../../components/PageHeader.vue';
-import PrimeIcon from '../../../components/PrimeIcon.vue';
-import type { MasterAction, MasterActionProps } from '../../../types';
+import type { MasterAction, MasterActionPreset, MasterActionPresetPage, MasterActionProps, PresetActionChoice } from '../../../types';
 
 const page = usePage<MasterActionProps>();
 const props = computed(() => page.props as MasterActionProps);
 const basePath = computed(() => String(page.url).split('?')[0]);
 const search = shallowRef(props.value.filters.search);
 const status = shallowRef(props.value.filters.status);
-
-function changeStatus(event: Event): void {
-    clearTimeout(searchTimer);
-    pendingSearch = null;
-    status.value = (event.target as HTMLSelectElement).value as MasterActionProps['filters']['status'];
-    visit({ status: status.value, search: search.value }, true);
-}
+const category = shallowRef(props.value.filters.category);
+const activeTab = shallowRef<'actions' | 'presets'>('actions');
+const presets = shallowRef<MasterActionPreset[]>([]);
+const presetSearch = shallowRef('');
+const presetPage = shallowRef(1);
+const presetLastPage = shallowRef(1);
+const presetLoading = shallowRef(false);
+const presetError = shallowRef<string | null>(null);
+const presetDialog = shallowRef(false);
+const selectedPreset = shallowRef<MasterActionPreset | null>(null);
+const presetForm = useForm({ preset_name: '', description: '', actions: [] as { id: number; category: 'condition' | 'maintenance' }[] });
+const selectedActionIds = shallowRef<number[]>([]);
+const statusDialog = shallowRef(false);
+const pendingStatusUrl = shallowRef<string | null>(null);
+const pendingStatusLabel = shallowRef('');
+const pendingStatusActive = shallowRef(true);
+let presetSearchTimer: ReturnType<typeof setTimeout> | undefined;
 
 const showForm = shallowRef(false);
 const selected = shallowRef<MasterAction | null>(null);
 const formMode = shallowRef<'create' | 'edit'>('create');
-const form = useForm({ action_label: '' });
+const form = useForm({ action_label: '', category: 'legacy_unclassified' as MasterAction['category'], semantic_code: null as MasterAction['semantic_code'] });
 const formTitle = computed(() => formMode.value === 'edit' ? 'Edit Master Action' : 'Tambah Master Action');
 const commaGuidance = computed(() => form.action_label.includes(','));
-const isFilterActive = computed(() => Boolean(props.value.filters.search || props.value.filters.status !== 'all'));
+const selectedPresetActions = computed(() => selectedActionIds.value.map((id) => props.value.presetActions.find((action) => action.id === id)).filter((action): action is PresetActionChoice => Boolean(action)));
+const conditionPresetActions = computed(() => selectedPresetActions.value.filter((action) => action.category === 'condition'));
+const maintenancePresetActions = computed(() => selectedPresetActions.value.filter((action) => action.category === 'maintenance'));
+const presetFormTitle = computed(() => selectedPreset.value ? 'Edit Preset Action' : 'Tambah Preset Action');
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingSearch: string | null = null;
 
-const labelDescribedBy = computed(() => [
-    'master-action-help',
-    commaGuidance.value ? 'master-action-comma-guidance' : null,
-    form.errors.action_label ? 'master-action-error' : null,
-].filter(Boolean).join(' '));
+function changeStatus(value: unknown): void {
+    clearTimeout(searchTimer);
+    pendingSearch = null;
+    status.value = String(value) as MasterActionProps['filters']['status'];
+    visit({ status: status.value, search: search.value }, true);
+}
+
+function changeCategory(value: string): void {
+    category.value = value as MasterActionProps['filters']['category'];
+    visit({ category: category.value }, true);
+}
+
+watch(() => form.category, (value) => {
+    if (value !== 'condition') {
+        form.semantic_code = null;
+    }
+});
+
 
 watch(() => props.value.filters.status, (value) => {
     status.value = value;
@@ -68,21 +92,107 @@ function buildQuery(changes: Record<string, string | number | undefined>, resetP
     const merged: Record<string, string | number | undefined> = {
         search: props.value.filters.search,
         status: status.value,
+        category: category.value,
         ...changes,
     };
     if (resetPage) {
         merged.page = 1;
     }
-    return Object.fromEntries(Object.entries(merged).filter((entry): entry is [string, string | number] =>
-        entry[1] !== undefined && entry[1] !== ''));
+    return Object.fromEntries(Object.entries(merged).filter((entry): entry is [string, string | number] => entry[1] !== undefined && entry[1] !== ''));
 }
 
 function visit(changes: Record<string, string | number | undefined>, resetPage = false): void {
-    router.get(basePath.value, buildQuery(changes, resetPage), {
-        preserveState: true,
-        preserveScroll: true,
-    });
+    router.get(basePath.value, buildQuery(changes, resetPage), { preserveState: true, preserveScroll: true });
 }
+
+async function loadPresets(): Promise<void> {
+    presetLoading.value = true;
+    presetError.value = null;
+    try {
+        const query = new URLSearchParams({ search: presetSearch.value, page: String(presetPage.value) });
+        const response = await fetch(`${props.value.presetIndexUrl}?${query}`, { headers: { Accept: 'application/json' } });
+        if (!response.ok) {
+            throw new Error('Daftar preset tidak dapat dimuat.');
+        }
+        const result = await response.json() as MasterActionPresetPage;
+        presets.value = result.data;
+        presetPage.value = result.current_page;
+        presetLastPage.value = result.last_page;
+    } catch {
+        presetError.value = 'Daftar preset tidak dapat dimuat.';
+    } finally {
+        presetLoading.value = false;
+    }
+}
+
+function changePresetPage(page: number): void {
+    presetPage.value = page;
+    void loadPresets();
+}
+
+function startPresetCreate(): void {
+    selectedPreset.value = null;
+    presetForm.reset();
+    presetForm.clearErrors();
+    selectedActionIds.value = [];
+    presetDialog.value = true;
+}
+
+function startPresetEdit(preset: MasterActionPreset): void {
+    selectedPreset.value = preset;
+    presetForm.preset_name = preset.preset_name;
+    presetForm.description = preset.description ?? '';
+    selectedActionIds.value = preset.actions.map((action) => action.id);
+    presetForm.clearErrors();
+    presetDialog.value = true;
+}
+
+function syncPresetActions(): void {
+    presetForm.actions = selectedPresetActions.value.map((action) => ({ id: action.id, category: action.category }));
+}
+
+function movePresetAction(id: number, offset: number): void {
+    const index = selectedActionIds.value.indexOf(id);
+    const target = index + offset;
+    if (index < 0 || target < 0 || target >= selectedActionIds.value.length) return;
+    const next = [...selectedActionIds.value];
+    [next[index], next[target]] = [next[target], next[index]];
+    selectedActionIds.value = next;
+    syncPresetActions();
+}
+
+function submitPreset(): void {
+    syncPresetActions();
+    const options = { preserveScroll: true, onSuccess: () => { presetDialog.value = false; loadPresets(); } };
+    if (selectedPreset.value) {
+        presetForm.put(props.value.presetUpdateUrlTemplate.replace('__ID__', String(selectedPreset.value.id)), options);
+    } else {
+        presetForm.post(props.value.presetStoreUrl, options);
+    }
+}
+
+function requestStatusChange(url: string, label: string, isActive: boolean): void {
+    pendingStatusUrl.value = url;
+    pendingStatusLabel.value = label;
+    pendingStatusActive.value = isActive;
+    statusDialog.value = true;
+}
+
+function confirmStatusChange(): void {
+    if (!pendingStatusUrl.value) return;
+    router.patch(pendingStatusUrl.value, {}, { preserveScroll: true, onSuccess: () => { statusDialog.value = false; loadPresets(); } });
+}
+
+watch(presetSearch, () => {
+    clearTimeout(presetSearchTimer);
+    presetSearchTimer = setTimeout(() => { presetPage.value = 1; void loadPresets(); }, 300);
+});
+
+watch(activeTab, (value) => {
+    if (value === 'presets') void loadPresets();
+});
+
+onBeforeUnmount(() => clearTimeout(presetSearchTimer));
 
 function resetSearch(): void {
     clearTimeout(searchTimer);
@@ -91,21 +201,25 @@ function resetSearch(): void {
     visit({ search: undefined }, true);
 }
 
-function startCreate(): void {
+function startCreate(): void
+{
     selected.value = null;
     formMode.value = 'create';
-    // Default useForm() Inertia bergeser ke data submit terakhir yang sukses, sehingga reset()
-    // berisiko memuat ulang label lama; dialog Tambah harus selalu dibuka dengan input kosong.
     form.action_label = '';
+    form.category = 'legacy_unclassified';
+    form.semantic_code = null;
     form.clearErrors();
     showForm.value = true;
 }
 
-function startEdit(action: MasterAction): void {
+function startEdit(action: MasterAction): void
+{
     selected.value = action;
     formMode.value = 'edit';
     form.clearErrors();
     form.action_label = action.action_label;
+    form.category = action.category;
+    form.semantic_code = action.semantic_code;
     showForm.value = true;
 }
 
@@ -161,132 +275,53 @@ function goPage(url: string | null): void {
 }
 
 function toggleStatus(action: MasterAction): void {
-    const url = action.is_active ? action.deactivate_url : action.activate_url;
-    if (action.is_active && !window.confirm('Nonaktifkan Master Action ini?')) {
-        return;
-    }
-
-    router.patch(url, {}, { preserveScroll: true });
+    requestStatusChange(action.is_active ? action.deactivate_url : action.activate_url, action.action_label, action.is_active);
 }
 </script>
 
 <template>
     <AppShell :auth="props.auth" :manage-ai="props.manageAi" :notification-endpoints="props.notificationEndpoints">
         <Head title="Master Action PRIME" />
-
         <section class="mx-auto max-w-[1440px] space-y-6 text-sm" aria-labelledby="action-title">
             <header class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                <div class="action-page-header">
-                    <PageHeader id="action-title" title="Master Action" description="Kelola pilihan action reusable untuk standard pengecekan PM." eyebrow="PM Management / Master PM Checksheet" />
-                </div>
-                <BaseButton @click="startCreate">
-                    <PrimeIcon name="clipboard" class="mr-2 h-4 w-4" /> Tambah
-                </BaseButton>
+                <div class="action-page-header"><PageHeader id="action-title" title="Master Action" description="Kelola Action dan Preset Action reusable untuk standard pengecekan PM." eyebrow="PM Management / Master PM Checksheet" /></div>
+                <VBtn color="primary" prepend-icon="mdi-plus" @click="activeTab === 'actions' ? startCreate() : startPresetCreate()">{{ activeTab === 'actions' ? 'Tambah Action' : 'Tambah Preset' }}</VBtn>
             </header>
-
-            <p v-if="props.flash.success" class="rounded-card border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800" role="status">{{ props.flash.success }}</p>
-            <p v-else-if="props.flash.error" class="rounded-card border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">{{ props.flash.error }}</p>
-
-            <section class="space-y-4" aria-label="Daftar Master Action">
-                <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-                    <label class="relative block w-full sm:max-w-md">
-                        <span class="sr-only">Cari label action</span>
-                        <PrimeIcon name="search" class="pointer-events-none absolute left-3 top-3 h-5 w-5 text-prime-muted" />
-                        <input v-model="search" type="search" autocomplete="off" placeholder="Cari label action..." class="h-11 w-full rounded-micro border border-prime-border bg-white pl-10 pr-3 text-sm text-prime-text placeholder:text-prime-muted focus:border-prime-primary focus:outline-2 focus:outline-offset-1 focus:outline-prime-primary">
-                    </label>
-                    <label class="w-full sm:max-w-xs">
-                        <span class="sr-only">Filter status</span>
-                        <select :value="status" class="h-11 w-full rounded-micro border border-prime-border bg-white px-3 text-sm text-prime-text focus:outline-2 focus:outline-offset-1 focus:outline-prime-primary" @change="changeStatus">
-                            <option value="all">Semua</option>
-                            <option value="active">Aktif</option>
-                            <option value="inactive">Nonaktif</option>
-                        </select>
-                    </label>
-                    <button v-if="props.filters.search" type="button" class="h-11 self-start rounded-micro border border-prime-border bg-white px-4 text-sm font-medium text-prime-ink hover:bg-prime-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-prime-primary sm:self-auto" @click="resetSearch">Reset pencarian</button>
-                </div>
-
-                <div class="overflow-hidden rounded-card border border-prime-border bg-white">
-                    <div v-if="props.actions.data.length === 0" class="px-6 py-14 text-center">
-                        <h2 class="text-base font-semibold text-prime-ink">{{ isFilterActive ? 'Master Action tidak ditemukan' : 'Belum ada Master Action' }}</h2>
-                        <p class="mt-2 text-sm text-prime-muted">{{ isFilterActive ? 'Coba ubah filter status atau kata kunci pencarian.' : 'Tambahkan pilihan action untuk standard pengecekan PM.' }}</p>
-                        <button v-if="!isFilterActive" type="button" class="mt-4 inline-flex min-h-11 items-center font-semibold text-prime-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-prime-primary" @click="startCreate">Tambah Master Action</button>
-                    </div>
-
-                    <template v-else>
-                        <div class="hidden md:block">
-                            <table class="w-full table-fixed border-collapse text-left text-sm">
-                                <caption class="sr-only">Daftar Master Action dan status</caption>
-                                <thead class="bg-prime-surface text-xs text-prime-muted">
-                                    <tr>
-                                        <th scope="col" class="w-16 px-4 py-3 font-semibold">No</th>
-                                        <th scope="col" class="px-4 py-3 font-semibold">Label Action</th>
-                                        <th scope="col" class="w-32 px-4 py-3 font-semibold">Status</th>
-                                        <th scope="col" class="w-48 px-4 py-3 text-right font-semibold">Aksi</th>
-                                    </tr>
-                                </thead>
-                                <tbody class="divide-y divide-prime-border">
-                                    <tr v-for="(action, index) in props.actions.data" :key="action.id" class="bg-white hover:bg-slate-50/70">
-                                        <td class="px-4 py-3.5 text-prime-muted">{{ (props.actions.current_page - 1) * props.actions.per_page + index + 1 }}</td>
-                                        <td class="break-words px-4 py-3.5 font-medium text-prime-ink">{{ action.action_label }}</td>
-                                        <td class="px-4 py-3.5">
-                                            <span class="inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold" :class="action.is_active ? 'border-green-200 bg-green-50 text-green-800' : 'border-prime-border bg-prime-soft text-prime-muted'">{{ action.is_active ? 'Aktif' : 'Nonaktif' }}</span>
-                                        </td>
-                                        <td class="px-4 py-3 text-right">
-                                            <div class="flex flex-wrap items-center justify-end gap-1">
-                                                <button type="button" class="inline-flex min-h-10 items-center rounded-micro px-3 text-sm font-semibold text-prime-primary hover:bg-prime-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-prime-primary" @click="startEdit(action)">Edit</button>
-                                                <button type="button" class="inline-flex min-h-10 items-center rounded-micro px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-prime-primary" :class="action.is_active ? 'text-prime-warning hover:bg-amber-50' : 'text-prime-success hover:bg-green-50'" @click="toggleStatus(action)">{{ action.is_active ? 'Nonaktifkan' : 'Aktifkan' }}</button>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                </tbody>
-                            </table>
+            <VAlert v-if="props.flash.success" type="success" variant="tonal" role="status" :text="props.flash.success" />
+            <VAlert v-else-if="props.flash.error" type="error" variant="tonal" role="alert" :text="props.flash.error" />
+            <VTabs v-model="activeTab" color="primary" aria-label="Master Action"><VTab value="actions">Daftar Action</VTab><VTab value="presets">Preset Action</VTab></VTabs>
+            <VWindow v-model="activeTab">
+                <VWindowItem value="actions">
+                    <section class="space-y-4" aria-label="Daftar Master Action">
+                        <div class="grid gap-3 md:grid-cols-3">
+                            <VTextField v-model="search" label="Cari label action" placeholder="Cari label action..." variant="outlined" density="comfortable" clearable @click:clear="resetSearch" />
+                            <VSelect :model-value="status" :items="[{ title: 'Semua status', value: 'all' }, { title: 'Aktif', value: 'active' }, { title: 'Nonaktif', value: 'inactive' }]" label="Status" variant="outlined" density="comfortable" @update:model-value="changeStatus" />
+                            <VSelect :model-value="category" :items="[{ title: 'Semua kategori', value: 'all' }, { title: 'Belum diklasifikasikan', value: 'legacy_unclassified' }, { title: 'Condition', value: 'condition' }, { title: 'Maintenance', value: 'maintenance' }]" label="Kategori" variant="outlined" density="comfortable" @update:model-value="changeCategory" />
                         </div>
-
-                        <div class="grid gap-3 p-3 md:hidden">
-                            <article v-for="(action, index) in props.actions.data" :key="action.id" class="min-w-0 rounded-card border border-prime-border p-4">
-                                <div class="flex items-start justify-between gap-3">
-                                    <div class="min-w-0">
-                                        <p class="text-xs font-medium text-prime-muted">{{ (props.actions.current_page - 1) * props.actions.per_page + index + 1 }}</p>
-                                        <h2 class="mt-1 break-words text-base font-semibold text-prime-ink">{{ action.action_label }}</h2>
-                                    </div>
-                                    <span class="shrink-0 rounded-full border px-2.5 py-1 text-xs font-semibold" :class="action.is_active ? 'border-green-200 bg-green-50 text-green-800' : 'border-prime-border bg-prime-soft text-prime-muted'">{{ action.is_active ? 'Aktif' : 'Nonaktif' }}</span>
-                                </div>
-                                <div class="mt-3 flex flex-wrap justify-end gap-1 border-t border-prime-border pt-2">
-                                    <button type="button" class="inline-flex min-h-10 items-center rounded-micro px-3 text-sm font-semibold text-prime-primary hover:bg-prime-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-prime-primary" @click="startEdit(action)">Edit</button>
-                                    <button type="button" class="inline-flex min-h-10 items-center rounded-micro px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-prime-primary" :class="action.is_active ? 'text-prime-warning hover:bg-amber-50' : 'text-prime-success hover:bg-green-50'" @click="toggleStatus(action)">{{ action.is_active ? 'Nonaktifkan' : 'Aktifkan' }}</button>
-                                </div>
-                            </article>
-                        </div>
-
-                        <footer class="flex flex-col gap-3 border-t border-prime-border px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
-                            <p class="text-sm text-prime-muted">Menampilkan {{ props.actions.from ?? 0 }}-{{ props.actions.to ?? 0 }} dari total {{ props.actions.total }} data</p>
-                            <nav class="flex flex-wrap items-center gap-1" aria-label="Navigasi halaman Master Action">
-                                <button v-for="link in props.actions.links" :key="`${link.label}-${link.url}`" type="button" class="inline-flex min-h-10 min-w-10 items-center justify-center rounded-micro border px-2 text-sm" :class="link.active ? 'border-prime-primary bg-prime-primary text-white' : 'border-prime-border bg-white text-prime-text hover:bg-prime-surface'" :disabled="!link.url || link.active || link.label === '...'" :aria-current="link.active ? 'page' : undefined" :aria-label="pageLinkAriaLabel(link)" @click="goPage(link.url)">{{ pageLinkText(link) }}</button>
-                            </nav>
-                        </footer>
-                    </template>
-                </div>
-            </section>
+                        <VDataTableServer :headers="[{ title: 'Label Action', key: 'action_label' }, { title: 'Kategori', key: 'category' }, { title: 'Kode', key: 'semantic_code' }, { title: 'Status', key: 'is_active' }, { title: 'Aksi', key: 'actions', sortable: false }]" :items="props.actions.data" :items-length="props.actions.total" :items-per-page="props.actions.per_page" item-value="id" hide-default-footer class="rounded-card border" no-data-text="Belum ada Action yang sesuai.">
+                            <template #item.category="{ item }"><VChip size="small" :color="item.category === 'legacy_unclassified' ? 'warning' : 'primary'">{{ item.category === 'legacy_unclassified' ? 'Belum diklasifikasikan' : item.category }}</VChip></template>
+                            <template #item.semantic_code="{ item }">{{ item.semantic_code?.toUpperCase() ?? '—' }}</template>
+                            <template #item.is_active="{ item }"><VChip size="small" :color="item.is_active ? 'success' : undefined">{{ item.is_active ? 'Aktif' : 'Nonaktif' }}</VChip></template>
+                            <template #item.actions="{ item }"><div class="flex flex-wrap gap-1"><VBtn size="small" variant="text" color="primary" @click="startEdit(item)">Edit</VBtn><VBtn size="small" variant="text" :color="item.is_active ? 'warning' : 'success'" @click="toggleStatus(item)">{{ item.is_active ? 'Nonaktifkan' : 'Aktifkan' }}</VBtn></div></template>
+                        </VDataTableServer>
+                        <div class="flex flex-wrap items-center justify-between gap-3"><span class="text-sm text-prime-muted">Menampilkan {{ props.actions.from ?? 0 }}-{{ props.actions.to ?? 0 }} dari {{ props.actions.total }} data</span><div class="flex flex-wrap gap-1" aria-label="Navigasi halaman Master Action"><VBtn v-for="link in props.actions.links" :key="`${link.label}-${link.url}`" size="small" variant="text" :disabled="!link.url || link.active || link.label === '...'" :aria-current="link.active ? 'page' : undefined" :aria-label="pageLinkAriaLabel(link)" @click="goPage(link.url)">{{ pageLinkText(link) }}</VBtn></div></div>
+                    </section>
+                </VWindowItem>
+                <VWindowItem value="presets">
+                    <section class="space-y-4" aria-label="Preset Action">
+                        <div class="flex flex-col gap-3 sm:flex-row sm:items-center"><VTextField v-model="presetSearch" label="Cari preset" placeholder="Cari nama preset..." variant="outlined" density="comfortable" clearable class="sm:max-w-md" /><VBtn variant="outlined" color="primary" prepend-icon="mdi-plus" @click="startPresetCreate">Tambah Preset</VBtn></div>
+                        <VAlert v-if="presetError" type="error" variant="tonal" :text="presetError" />
+                        <div v-if="presetLoading" class="py-8 text-center text-prime-muted" role="status">Memuat preset…</div>
+                        <div v-else-if="presets.length === 0" class="rounded-card border border-prime-border bg-white px-6 py-12 text-center text-prime-muted">Belum ada Preset Action.</div>
+                        <div v-else class="grid gap-4 lg:grid-cols-2"><article v-for="preset in presets" :key="preset.id" class="rounded-card border border-prime-border bg-white p-4"><div class="flex items-start justify-between gap-3"><div><h2 class="font-semibold text-prime-ink">{{ preset.preset_name }}</h2><p class="mt-1 text-sm text-prime-muted">{{ preset.description || 'Tanpa deskripsi' }}</p></div><VChip size="small" :color="preset.is_active ? 'success' : undefined">{{ preset.is_active ? 'Aktif' : 'Nonaktif' }}</VChip></div><div class="mt-3 flex flex-wrap gap-2"><VChip v-for="action in preset.actions" :key="action.id" size="small" variant="outlined">{{ action.action_label }}</VChip></div><div class="mt-4 flex flex-wrap justify-end gap-2 border-t border-prime-border pt-3"><VBtn size="small" variant="text" color="primary" @click="startPresetEdit(preset)">Edit</VBtn><VBtn size="small" variant="text" :color="preset.is_active ? 'warning' : 'success'" @click="requestStatusChange(props.presetToggleUrlTemplate.replace('__ID__', String(preset.id)), preset.preset_name, preset.is_active)">{{ preset.is_active ? 'Nonaktifkan' : 'Aktifkan' }}</VBtn></div></article></div>
+                        <div v-if="presetLastPage > 1" class="flex items-center justify-between gap-3" aria-label="Navigasi halaman Preset Action"><VBtn variant="text" :disabled="presetPage <= 1 || presetLoading" aria-label="Halaman preset sebelumnya" @click="changePresetPage(presetPage - 1)">Sebelumnya</VBtn><span class="text-sm text-prime-muted">Halaman {{ presetPage }} dari {{ presetLastPage }}</span><VBtn variant="text" :disabled="presetPage >= presetLastPage || presetLoading" aria-label="Halaman preset berikutnya" @click="changePresetPage(presetPage + 1)">Berikutnya</VBtn></div>
+                    </section>
+                </VWindowItem>
+            </VWindow>
         </section>
-
-        <MachineDialog v-model="showForm" :title="formTitle">
-            <form class="space-y-4" novalidate @submit.prevent="submitAction">
-                <div>
-                    <label for="master-action-label" class="mb-1.5 block text-sm font-semibold text-prime-text">Label Action <span class="text-prime-danger" aria-hidden="true">*</span></label>
-                    <input id="master-action-label" v-model="form.action_label" name="action_label" type="text" maxlength="50" required autofocus class="action-input" :aria-invalid="Boolean(form.errors.action_label)" :aria-describedby="labelDescribedBy">
-                    <p id="master-action-help" class="mt-1.5 text-xs leading-5 text-prime-muted">1 Master Action = 1 pilihan di PM Executor. Buat pilihan satu per satu, misalnya: OK / NG / TAMBAH OLI.</p>
-                    <!-- Live region tetap tersedia agar perubahan panduan koma diumumkan pembaca layar. -->
-                    <div role="status" aria-live="polite">
-                        <p v-if="commaGuidance" id="master-action-comma-guidance" class="mt-1 text-xs leading-5 text-amber-800">Label ini mengandung koma. Jika Anda bermaksud membuat beberapa pilihan, buat setiap pilihan sebagai Master Action terpisah.</p>
-                    </div>
-                    <p v-if="form.errors.action_label" id="master-action-error" class="mt-1 text-sm font-medium text-prime-error" role="alert">{{ form.errors.action_label }}</p>
-                </div>
-                <div class="flex flex-wrap justify-end gap-2 border-t border-prime-border pt-4">
-                    <button type="button" class="inline-flex min-h-11 items-center rounded-micro border border-prime-border bg-white px-4 text-sm font-semibold text-prime-ink hover:bg-prime-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-prime-primary" :disabled="form.processing" @click="showForm = false">Batal</button>
-                    <button type="submit" class="inline-flex min-h-11 items-center rounded-micro bg-prime-primary px-4 text-sm font-semibold text-white hover:bg-prime-primary-active focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-prime-primary disabled:cursor-not-allowed disabled:opacity-60" :disabled="form.processing">{{ form.processing ? 'Menyimpan…' : 'Simpan' }}</button>
-                </div>
-            </form>
-        </MachineDialog>
+        <MachineDialog v-model="showForm" :title="formTitle"><VForm @submit.prevent="submitAction"><div class="space-y-4"><VTextField v-model="form.action_label" label="Label Action" maxlength="50" :error-messages="form.errors.action_label" autofocus /><VSelect v-model="form.category" :items="[{ title: 'Belum diklasifikasikan', value: 'legacy_unclassified' }, { title: 'Condition', value: 'condition' }, { title: 'Maintenance', value: 'maintenance' }]" label="Kategori" :error-messages="form.errors.category" /><VSelect v-if="form.category === 'condition'" v-model="form.semantic_code" :items="[{ title: 'OK', value: 'ok' }, { title: 'NG', value: 'ng' }]" label="Kode semantic" :error-messages="form.errors.semantic_code" /><VAlert v-if="commaGuidance" type="warning" variant="tonal" text="Buat setiap pilihan sebagai Master Action terpisah." /><div class="flex justify-end gap-2"><VBtn variant="text" :disabled="form.processing" @click="showForm = false">Batal</VBtn><VBtn type="submit" color="primary" :loading="form.processing">Simpan</VBtn></div></div></VForm></MachineDialog>
+        <VDialog v-model="presetDialog" max-width="640" persistent><VCard><VCardTitle>{{ presetFormTitle }}</VCardTitle><VCardText><VForm @submit.prevent="submitPreset"><div class="space-y-4"><VTextField v-model="presetForm.preset_name" label="Nama preset" :error-messages="presetForm.errors.preset_name" /><VTextarea v-model="presetForm.description" label="Deskripsi" :error-messages="presetForm.errors.description" /><VAutocomplete v-model="selectedActionIds" :items="props.presetActions" item-title="action_label" item-value="id" label="Pilih Action aktif" multiple chips closable-chips :error-messages="presetForm.errors.actions" /><div class="grid gap-4 sm:grid-cols-2"><div><h3 class="mb-2 font-semibold">Condition</h3><div v-for="action in conditionPresetActions" :key="action.id" class="mb-2 flex items-center justify-between rounded border p-2"><VChip size="small">{{ action.semantic_code?.toUpperCase() }} · {{ action.action_label }}</VChip><span><VBtn icon="mdi-arrow-up" size="x-small" :aria-label="`Naikkan ${action.action_label}`" @click="movePresetAction(action.id, -1)" /><VBtn icon="mdi-arrow-down" size="x-small" :aria-label="`Turunkan ${action.action_label}`" @click="movePresetAction(action.id, 1)" /></span></div></div><div><h3 class="mb-2 font-semibold">Maintenance</h3><div v-for="action in maintenancePresetActions" :key="action.id" class="mb-2 flex items-center justify-between rounded border p-2"><VChip size="small">{{ action.action_label }}</VChip><span><VBtn icon="mdi-arrow-up" size="x-small" :aria-label="`Naikkan ${action.action_label}`" @click="movePresetAction(action.id, -1)" /><VBtn icon="mdi-arrow-down" size="x-small" :aria-label="`Turunkan ${action.action_label}`" @click="movePresetAction(action.id, 1)" /></span></div></div></div><div class="flex justify-end gap-2"><VBtn variant="text" :disabled="presetForm.processing" @click="presetDialog = false">Batal</VBtn><VBtn type="submit" color="primary" :loading="presetForm.processing">Simpan preset</VBtn></div></div></VForm></VCardText></VCard></VDialog>
+        <VDialog v-model="statusDialog" max-width="480" persistent><VCard><VCardTitle>{{ pendingStatusActive ? 'Nonaktifkan item?' : 'Aktifkan item?' }}</VCardTitle><VCardText>Konfirmasi perubahan status untuk <strong>{{ pendingStatusLabel }}</strong>.</VCardText><VCardActions><VSpacer /><VBtn variant="text" @click="statusDialog = false">Batal</VBtn><VBtn color="primary" @click="confirmStatusChange">Konfirmasi</VBtn></VCardActions></VCard></VDialog>
     </AppShell>
 </template>
 
