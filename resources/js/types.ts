@@ -130,23 +130,32 @@ export interface MasterMachineProps extends PageProps {
 }
 
 /** Kontrak props halaman Master Action; Laravel tetap otoritas validasi dan lifecycle. */
+export type MasterActionCategory = 'legacy_unclassified' | 'condition' | 'maintenance';
+export type MasterActionConditionCode = 'ok' | 'ng';
+export type PresetActionCategory = Exclude<MasterActionCategory, 'legacy_unclassified'>;
+
 export interface MasterAction {
     id: number;
     action_label: string;
-    category: 'legacy_unclassified' | 'condition' | 'maintenance';
-    semantic_code: 'ok' | 'ng' | null;
+    category: MasterActionCategory;
+    semantic_code: MasterActionConditionCode | null;
     is_active: boolean;
     update_url: string;
     activate_url: string;
     deactivate_url: string;
 }
 
-export interface PresetActionChoice {
+/** Item katalog Action yang tersedia untuk dipilih ke Preset. */
+export interface PresetActionCatalogItem {
     id: number;
     action_label: string;
-    category: 'condition' | 'maintenance';
-    semantic_code: 'ok' | 'ng' | null;
+    category: MasterActionCategory;
     is_active?: boolean;
+}
+
+/** Anggota Preset dengan penilaian kontekstual dari pivot Preset. */
+export interface PresetActionMember extends PresetActionCatalogItem {
+    semantic_code: MasterActionConditionCode | null;
 }
 
 export interface MasterActionPreset {
@@ -154,7 +163,7 @@ export interface MasterActionPreset {
     preset_name: string;
     description: string | null;
     is_active: boolean;
-    actions: PresetActionChoice[];
+    actions: PresetActionMember[];
 }
 
 export interface MasterActionPresetPage {
@@ -162,6 +171,7 @@ export interface MasterActionPresetPage {
     current_page: number;
     last_page: number;
 }
+
 
 export interface MasterActionProps extends PageProps {
     auth: AuthProps;
@@ -178,9 +188,9 @@ export interface MasterActionProps extends PageProps {
         next_page_url: string | null;
         prev_page_url: string | null;
     };
-    filters: { search: string; status: 'all' | 'active' | 'inactive'; category: 'all' | MasterAction['category'] };
+    filters: { search: string; status: 'all' | 'active' | 'inactive'; category: 'all' | MasterActionCategory };
     storeUrl: string;
-    presetActions: PresetActionChoice[];
+    presetActions: PresetActionCatalogItem[];
     presetIndexUrl: string;
     presetStoreUrl: string;
     presetUpdateUrlTemplate: string;

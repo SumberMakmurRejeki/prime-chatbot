@@ -30,7 +30,7 @@ class PmActionPresetController extends Controller
                     'id' => $action->id,
                     'action_label' => $action->action_label,
                     'category' => $action->category,
-                    'semantic_code' => $action->semantic_code,
+                    'semantic_code' => $action->pivot->semantic_code,
                     'is_active' => (bool) $action->is_active,
                 ])->all(),
             ]);

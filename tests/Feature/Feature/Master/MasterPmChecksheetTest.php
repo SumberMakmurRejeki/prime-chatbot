@@ -1585,7 +1585,7 @@ class MasterPmChecksheetTest extends TestCase
         $actions = collect(['PROOF BAIK', 'PROOF BERSIHKAN', 'PROOF GANTI'])
             ->map(function (string $label): PmAction {
                 $this->actingAs($this->admin)
-                    ->post('/pm/master-checksheet/actions', ['action_label' => $label])
+                    ->post('/pm/master-checksheet/actions', ['action_label' => $label, 'category' => 'maintenance'])
                     ->assertRedirect('/pm/master-checksheet/actions')
                     ->assertSessionHasNoErrors();
 
@@ -1667,7 +1667,7 @@ class MasterPmChecksheetTest extends TestCase
         $actions = collect(['PROOF BAIK', 'PROOF BERSIHKAN', 'PROOF GANTI'])
             ->map(function (string $label): PmAction {
                 $this->actingAs($this->admin)
-                    ->post('/pm/master-checksheet/actions', ['action_label' => $label])
+                    ->post('/pm/master-checksheet/actions', ['action_label' => $label, 'category' => 'maintenance'])
                     ->assertRedirect('/pm/master-checksheet/actions')
                     ->assertSessionHasNoErrors();
 

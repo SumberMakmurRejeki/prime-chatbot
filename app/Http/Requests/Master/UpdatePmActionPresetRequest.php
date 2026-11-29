@@ -23,7 +23,7 @@ class UpdatePmActionPresetRequest extends FormRequest
             'description' => ['nullable', 'string', 'max:2000'],
             'actions' => ['required', 'array', 'min:1', 'max:100'],
             'actions.*.id' => ['required', 'integer', 'distinct', 'exists:pm_actions,id'],
-            'actions.*.category' => ['required', 'in:condition,maintenance'],
+            'actions.*.semantic_code' => ['present', 'nullable', 'in:ok,ng'],
         ];
     }
 }

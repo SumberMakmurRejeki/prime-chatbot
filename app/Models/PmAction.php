@@ -48,7 +48,7 @@ class PmAction extends Model
     public function presets(): BelongsToMany
     {
         return $this->belongsToMany(PmActionPreset::class, 'pm_action_preset_actions')
-            ->withPivot(['category', 'position']);
+            ->withPivot(['category', 'position', 'semantic_code']);
     }
 
     public function scopeActive(Builder $query): void

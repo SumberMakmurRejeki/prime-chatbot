@@ -11,17 +11,18 @@ class StorePmActionRequest extends FormRequest
         return true;
     }
 
-    protected function prepareForValidation(): void
-    {
-        $this->merge(['action_label' => (string) $this->input('action_label', '')]);
-    }
-
+    /**
+     * Action baru dibuat Admin dengan kategori Condition atau Maintenance dan
+     * tanpa semantic global; penilaian kontekstual disimpan pada pivot Preset.
+     *
+     * @return array<string, array<int, string>>
+     */
     public function rules(): array
     {
         return [
             'action_label' => ['required', 'string', 'max:50'],
-            'category' => ['sometimes', 'required', 'in:legacy_unclassified,condition,maintenance'],
-            'semantic_code' => ['nullable', 'required_if:category,condition', 'prohibited_unless:category,condition', 'string', 'max:30', 'in:ok,ng'],
+            'category' => ['required', 'string', 'in:condition,maintenance'],
+            'semantic_code' => ['prohibited'],
         ];
     }
 }

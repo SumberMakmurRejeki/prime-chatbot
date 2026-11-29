@@ -129,7 +129,14 @@ class MasterPmActionController extends Controller
 
     public function activate(Request $request, PmAction $action): RedirectResponse
     {
-        $this->actionService->activate($request, $action);
+        try {
+            $this->actionService->activate($request, $action);
+        } catch (ValidationException $exception) {
+            return redirect()
+                ->route('master-checksheet.actions.index')
+                ->with('flash_error', $exception->getMessage())
+                ->withErrors($exception->errors());
+        }
 
         return redirect()->route('master-checksheet.actions.index')->with('flash_success', 'Master Action berhasil diaktifkan.');
     }
@@ -139,7 +146,10 @@ class MasterPmActionController extends Controller
         try {
             $this->actionService->deactivate($request, $action);
         } catch (ValidationException $exception) {
-            return redirect()->route('master-checksheet.actions.index')->with('flash_error', $exception->getMessage());
+            return redirect()
+                ->route('master-checksheet.actions.index')
+                ->with('flash_error', $exception->getMessage())
+                ->withErrors($exception->errors());
         }
 
         return redirect()->route('master-checksheet.actions.index')->with('flash_success', 'Master Action berhasil dinonaktifkan.');
