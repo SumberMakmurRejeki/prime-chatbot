@@ -154,6 +154,35 @@ class MasterPmActionTest extends TestCase
         $this->assertDatabaseHas('pm_actions', ['action_label' => 'OK, NG, TAMBAH OLI']);
     }
 
+    public function test_inline_action_creation_returns_catalog_data_and_json_validation_errors(): void
+    {
+        $created = $this->actingAs($this->admin)
+            ->postJson('/pm/master-checksheet/actions', [
+                'action_label' => '  TAMBAH OLI  ',
+                'category' => 'maintenance',
+            ])
+            ->assertCreated()
+            ->assertJsonStructure(['id', 'action_label', 'category', 'semantic_code', 'is_active'])
+            ->assertJsonPath('action_label', 'TAMBAH OLI')
+            ->assertJsonPath('category', 'maintenance')
+            ->assertJsonPath('semantic_code', null)
+            ->assertJsonPath('is_active', true);
+
+        $this->assertDatabaseHas('pm_actions', [
+            'id' => $created->json('id'),
+            'action_label' => 'TAMBAH OLI',
+            'category' => 'maintenance',
+            'semantic_code' => null,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->postJson('/pm/master-checksheet/actions', ['action_label' => '', 'category' => 'condition'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('action_label');
+
+        $this->assertDatabaseCount('pm_actions', 1);
+    }
+
     /**
      * Kontrak props Inertia: pencarian tetap dieksekusi server dan hanya baris
      * yang cocok yang dikirim ke halaman Vue.
@@ -571,6 +600,149 @@ class MasterPmActionTest extends TestCase
         $this->assertTrue($first->fresh()->is_active);
     }
 
+    public function test_contextual_standard_blocks_deactivation_that_removes_ok_or_ng(): void
+    {
+        $ok = PmAction::query()->create(['action_label' => 'STABIL', 'category' => PmAction::CATEGORY_CONDITION]);
+        $ng = PmAction::query()->create(['action_label' => 'BERGETAR', 'category' => PmAction::CATEGORY_CONDITION]);
+        $this->standard->forceFill(['selection_mode' => 'contextual'])->save();
+        $this->standard->actions()->sync([
+            $ok->id => ['position' => 1, 'semantic_code' => 'ok'],
+            $ng->id => ['position' => 2, 'semantic_code' => 'ng'],
+        ]);
+
+        // Menonaktifkan satu-satunya pemegang NG akan menyisakan kelompok tanpa
+        // penilaian NG, sehingga Standard tersimpan tidak lagi valid.
+        $this->actingAs($this->admin)
+            ->patch('/pm/master-checksheet/actions/'.$ng->id.'/nonaktifkan')
+            ->assertRedirect('/pm/master-checksheet/actions')
+            ->assertSessionHas('flash_error');
+
+        $this->assertTrue($ng->fresh()->is_active);
+    }
+
+    public function test_deactivation_cannot_hide_persisted_condition_group_with_no_active_condition_members(): void
+    {
+        $ok = PmAction::query()->create(['action_label' => 'STABIL-OLD', 'category' => PmAction::CATEGORY_CONDITION]);
+        $ng = PmAction::query()->create(['action_label' => 'BERGETAR-OLD', 'category' => PmAction::CATEGORY_CONDITION, 'is_active' => false]);
+        $maintenance = PmAction::query()->create(['action_label' => 'LUBRIKASI', 'category' => PmAction::CATEGORY_MAINTENANCE]);
+        $this->standard->forceFill(['selection_mode' => 'contextual'])->save();
+        $this->standard->actions()->sync([
+            $ok->id => ['position' => 1, 'semantic_code' => 'ok'],
+            $ng->id => ['position' => 2, 'semantic_code' => 'ng'],
+            $maintenance->id => ['position' => 3, 'semantic_code' => null],
+        ]);
+
+        // Kelompok Condition tersimpan tetap ada meski hanya OK yang aktif;
+        // menonaktifkan OK akan menyisakan kelompok tanpa penilaian aktif.
+        $this->actingAs($this->admin)
+            ->patch('/pm/master-checksheet/actions/'.$ok->id.'/nonaktifkan')
+            ->assertRedirect('/pm/master-checksheet/actions')
+            ->assertSessionHas('flash_error');
+
+        $this->assertTrue($ok->fresh()->is_active);
+        $this->assertFalse($ng->fresh()->is_active);
+        $this->assertTrue($maintenance->fresh()->is_active);
+    }
+
+    public function test_maintenance_only_contextual_standard_allows_deactivation_until_last_member(): void
+    {
+        $lubrikasi = PmAction::query()->create(['action_label' => 'LUBRIKASI', 'category' => PmAction::CATEGORY_MAINTENANCE]);
+        $repair = PmAction::query()->create(['action_label' => 'REPAIR', 'category' => PmAction::CATEGORY_MAINTENANCE]);
+        $this->standard->forceFill(['selection_mode' => 'contextual'])->save();
+        $this->standard->actions()->sync([
+            $lubrikasi->id => ['position' => 1, 'semantic_code' => null],
+            $repair->id => ['position' => 2, 'semantic_code' => null],
+        ]);
+
+        // Tidak ada Condition, sehingga penonaktifan tidak boleh menuntut OK/NG.
+        $this->actingAs($this->admin)
+            ->patch('/pm/master-checksheet/actions/'.$repair->id.'/nonaktifkan')
+            ->assertRedirect('/pm/master-checksheet/actions')
+            ->assertSessionHas('flash_success');
+
+        $this->assertFalse($repair->fresh()->is_active);
+
+        // Anggota aktif terakhir tetap dilindungi agar membership tidak kosong.
+        $this->actingAs($this->admin)
+            ->patch('/pm/master-checksheet/actions/'.$lubrikasi->id.'/nonaktifkan')
+            ->assertRedirect('/pm/master-checksheet/actions')
+            ->assertSessionHas('flash_error');
+
+        $this->assertTrue($lubrikasi->fresh()->is_active);
+    }
+
+    public function test_deactivating_maintenance_member_preserves_active_condition_group(): void
+    {
+        $ok = PmAction::query()->create(['action_label' => 'STABIL', 'category' => PmAction::CATEGORY_CONDITION]);
+        $ng = PmAction::query()->create(['action_label' => 'BERGETAR', 'category' => PmAction::CATEGORY_CONDITION]);
+        $maintenance = PmAction::query()->create(['action_label' => 'LUBRIKASI', 'category' => PmAction::CATEGORY_MAINTENANCE]);
+        $this->standard->forceFill(['selection_mode' => 'contextual'])->save();
+        $this->standard->actions()->sync([
+            $ok->id => ['position' => 1, 'semantic_code' => 'ok'],
+            $ng->id => ['position' => 2, 'semantic_code' => 'ng'],
+            $maintenance->id => ['position' => 3, 'semantic_code' => null],
+        ]);
+
+        $this->actingAs($this->admin)
+            ->patch('/pm/master-checksheet/actions/'.$maintenance->id.'/nonaktifkan')
+            ->assertSessionHas('flash_success');
+
+        // Kelompok Condition tetap lengkap dan pivot tidak berubah nilainya.
+        $this->assertFalse($maintenance->fresh()->is_active);
+        $this->assertTrue($ok->fresh()->is_active);
+        $this->assertTrue($ng->fresh()->is_active);
+        $this->assertSame([
+            1 => [$ok->id, 'ok'],
+            2 => [$ng->id, 'ng'],
+            3 => [$maintenance->id, null],
+        ], DB::table('pm_checksheet_standard_actions')
+            ->where('pm_checksheet_standard_id', $this->standard->id)
+            ->orderBy('position')
+            ->get()
+            ->mapWithKeys(fn ($row): array => [(int) $row->position => [(int) $row->pm_action_id, $row->semantic_code]])
+            ->all());
+    }
+
+    public function test_legacy_reclassification_cannot_invalidate_contextual_membership(): void
+    {
+        $legacy = PmAction::query()->create(['action_label' => 'LEGACY-OK']);
+        $ng = PmAction::query()->create(['action_label' => 'BERGETAR', 'category' => PmAction::CATEGORY_CONDITION]);
+        $this->standard->forceFill(['selection_mode' => 'contextual'])->save();
+        $this->standard->actions()->sync([
+            $legacy->id => ['position' => 1, 'semantic_code' => 'ok'],
+            $ng->id => ['position' => 2, 'semantic_code' => 'ng'],
+        ]);
+
+        // Semantic OK tersimpan tidak sesuai bila Action diklasifikasikan
+        // sebagai Maintenance, sehingga klasifikasi harus ditolak.
+        $this->actingAs($this->admin)
+            ->patch('/pm/master-checksheet/actions/'.$legacy->id, [
+                'action_label' => 'LEGACY-OK',
+                'category' => PmAction::CATEGORY_MAINTENANCE,
+            ])
+            ->assertSessionHasErrors('category');
+
+        $this->assertSame(PmAction::CATEGORY_LEGACY, $legacy->fresh()->category);
+        $this->assertSame('ok', DB::table('pm_checksheet_standard_actions')
+            ->where('pm_checksheet_standard_id', $this->standard->id)
+            ->where('pm_action_id', $legacy->id)
+            ->value('semantic_code'));
+    }
+
+    public function test_preset_reference_blocks_action_deactivation(): void
+    {
+        $ok = PmAction::query()->create(['action_label' => 'STABIL', 'category' => PmAction::CATEGORY_CONDITION]);
+        $preset = PmActionPreset::query()->create(['preset_name' => 'Preset Aktif', 'is_active' => true]);
+        $preset->actions()->sync([$ok->id => ['category' => 'condition', 'position' => 1, 'semantic_code' => 'ok']]);
+
+        $this->actingAs($this->admin)
+            ->patch('/pm/master-checksheet/actions/'.$ok->id.'/nonaktifkan')
+            ->assertRedirect('/pm/master-checksheet/actions')
+            ->assertSessionHas('flash_error');
+
+        $this->assertTrue($ok->fresh()->is_active);
+    }
+
     public function test_deactivation_of_unmapped_action_is_allowed_and_reactivation_restores_it(): void
     {
         $action = PmAction::query()->create(['action_label' => 'BEBAS']);
@@ -637,6 +809,32 @@ class MasterPmActionTest extends TestCase
         $this->assertSame(0, Artisan::call('pm:backfill-master-actions', ['--apply' => true]));
         $this->assertSame(2, PmAction::query()->count());
         $this->assertDatabaseCount('pm_checksheet_standard_actions', 2);
+    }
+
+    public function test_backfill_skips_contextual_condition_standards(): void
+    {
+        $this->standard->forceFill(['selection_mode' => 'contextual'])->save();
+        $ok = PmAction::query()->create(['action_label' => 'STABIL', 'category' => PmAction::CATEGORY_CONDITION]);
+        $ng = PmAction::query()->create(['action_label' => 'BERGETAR', 'category' => PmAction::CATEGORY_CONDITION]);
+        $this->standard->actions()->sync([
+            $ok->id => ['position' => 1, 'semantic_code' => 'ok'],
+            $ng->id => ['position' => 2, 'semantic_code' => 'ng'],
+        ]);
+        $before = DB::table('pm_checksheet_standard_actions')
+            ->where('pm_checksheet_standard_id', $this->standard->id)
+            ->orderBy('position')
+            ->get()
+            ->toArray();
+
+        $exitCode = Artisan::call('pm:backfill-master-actions', ['--apply' => true]);
+
+        $this->assertSame(0, $exitCode);
+        $this->assertStringContainsString('"action_standards":0', Artisan::output());
+        $this->assertEquals($before, DB::table('pm_checksheet_standard_actions')
+            ->where('pm_checksheet_standard_id', $this->standard->id)
+            ->orderBy('position')
+            ->get()
+            ->toArray());
     }
 
     public function test_backfill_rejects_malformed_standard_and_writes_nothing(): void

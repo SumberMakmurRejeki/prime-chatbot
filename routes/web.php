@@ -131,8 +131,11 @@ Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): 
     });
 
     Route::middleware('prime.role:admin')->prefix('/pm/master-checksheet')->group(function (): void {
-        Route::get('/', [MasterPmChecksheetController::class, 'index'])->name('master-checksheet.index');
-        Route::get('/create', [MasterPmChecksheetController::class, 'create'])->name('master-checksheet.create');
+        Route::middleware(HandleInertiaRequests::class)->group(function (): void {
+            Route::get('/', [MasterPmChecksheetController::class, 'index'])->name('master-checksheet.index');
+            Route::get('/create', [MasterPmChecksheetController::class, 'create'])->name('master-checksheet.create');
+            Route::get('/{id}/edit', [MasterPmChecksheetController::class, 'edit'])->whereNumber('id')->name('master-checksheet.edit');
+        });
         Route::post('/', [MasterPmChecksheetController::class, 'store'])->name('master-checksheet.store');
         Route::middleware(HandleInertiaRequests::class)->group(function (): void {
             Route::get('/vue-candidate/create', [MasterPmChecksheetVueCandidateController::class, 'createCandidate'])
@@ -176,7 +179,6 @@ Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): 
         Route::post('/{id}/preview-schedule-update', [MasterPmChecksheetController::class, 'previewScheduleUpdate'])->name('master-checksheet.preview-schedule-update');
         Route::post('/{id}/apply-schedule-update', [MasterPmChecksheetController::class, 'applyScheduleUpdate'])->name('master-checksheet.apply-schedule-update');
         Route::get('/{id}', [MasterPmChecksheetController::class, 'show'])->name('master-checksheet.show');
-        Route::get('/{id}/edit', [MasterPmChecksheetController::class, 'edit'])->name('master-checksheet.edit');
         Route::put('/{id}', [MasterPmChecksheetController::class, 'update'])->name('master-checksheet.update');
         Route::patch('/{id}/nonaktifkan', [MasterPmChecksheetController::class, 'deactivate'])->name('master-checksheet.deactivate');
         Route::patch('/{id}/aktifkan', [MasterPmChecksheetController::class, 'activate'])->name('master-checksheet.activate');

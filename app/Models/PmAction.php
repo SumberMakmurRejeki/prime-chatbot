@@ -41,7 +41,7 @@ class PmAction extends Model
     public function standards(): BelongsToMany
     {
         return $this->belongsToMany(PmChecksheetStandard::class, 'pm_checksheet_standard_actions', 'pm_action_id', 'pm_checksheet_standard_id')
-            ->withPivot('position')
+            ->withPivot(['position', 'semantic_code'])
             ->orderByPivot('position');
     }
 

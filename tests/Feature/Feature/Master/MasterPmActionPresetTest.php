@@ -114,6 +114,50 @@ class MasterPmActionPresetTest extends TestCase
         $this->assertSame([$actions['ok']->id, $actions['ng']->id], PmActionPreset::query()->firstOrFail()->actions->pluck('id')->all());
     }
 
+    public function test_preset_index_returns_condition_maintenance_and_mixed_presets(): void
+    {
+        $actions = $this->actions();
+        $condition = PmActionPreset::query()->create(['preset_name' => 'Kondisi', 'is_active' => true]);
+        $condition->actions()->sync([
+            $actions['ok']->id => ['category' => 'condition', 'position' => 1, 'semantic_code' => 'ok'],
+            $actions['ng']->id => ['category' => 'condition', 'position' => 2, 'semantic_code' => 'ng'],
+        ]);
+        $maintenance = PmActionPreset::query()->create(['preset_name' => 'Maintenance', 'is_active' => true]);
+        $maintenance->actions()->sync([
+            $actions['maintenance']->id => ['category' => 'maintenance', 'position' => 1, 'semantic_code' => null],
+        ]);
+        $mixed = PmActionPreset::query()->create(['preset_name' => 'Campuran', 'is_active' => true]);
+        $mixed->actions()->sync([
+            $actions['ok']->id => ['category' => 'condition', 'position' => 1, 'semantic_code' => 'ok'],
+            $actions['maintenance']->id => ['category' => 'maintenance', 'position' => 2, 'semantic_code' => null],
+            $actions['ng']->id => ['category' => 'condition', 'position' => 3, 'semantic_code' => 'ng'],
+        ]);
+        $inactive = PmActionPreset::query()->create(['preset_name' => 'Nonaktif', 'is_active' => false]);
+        $inactive->actions()->sync([
+            $actions['maintenance']->id => ['category' => 'maintenance', 'position' => 1, 'semantic_code' => null],
+        ]);
+
+        $this->actingAs($this->admin)
+            ->getJson(route('master-checksheet.action-presets.index'))
+            ->assertOk()
+            ->assertJsonCount(4, 'data')
+            ->assertJsonPath('data.0.preset_name', 'Campuran')
+            ->assertJsonPath('data.0.actions.0.semantic_code', 'ok')
+            ->assertJsonPath('data.0.actions.1.semantic_code', null)
+            ->assertJsonPath('data.0.actions.2.semantic_code', 'ng')
+            ->assertJsonPath('data.1.preset_name', 'Kondisi')
+            ->assertJsonPath('data.2.preset_name', 'Maintenance')
+            ->assertJsonPath('data.2.actions.0.category', 'maintenance')
+            ->assertJsonPath('data.2.actions.0.semantic_code', null)
+            ->assertJsonPath('data.3.is_active', false);
+
+        $this->actingAs($this->admin)
+            ->getJson(route('master-checksheet.action-presets.index', ['condition_only' => 1]))
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.preset_name', 'Kondisi');
+    }
+
     public function test_preset_creation_does_not_change_existing_execution_snapshot(): void
     {
         $actions = $this->actions();
@@ -206,6 +250,59 @@ class MasterPmActionPresetTest extends TestCase
         $this->actingAs($this->admin)->get('/pm/master-checksheet/action-presets')
             ->assertOk()
             ->assertJsonPath('data.0.actions.0.semantic_code', 'ok');
+    }
+
+    public function test_condition_only_index_returns_active_condition_presets_with_ordered_members(): void
+    {
+        $actions = $this->actions();
+        $conditionPreset = PmActionPreset::query()->create(['preset_name' => 'A Condition', 'is_active' => true]);
+        $conditionPreset->actions()->sync([
+            $actions['ng']->id => ['category' => 'condition', 'position' => 2, 'semantic_code' => 'ng'],
+            $actions['ok']->id => ['category' => 'condition', 'position' => 1, 'semantic_code' => 'ok'],
+        ]);
+        $mixedPreset = PmActionPreset::query()->create(['preset_name' => 'B Mixed', 'is_active' => true]);
+        $mixedPreset->actions()->sync([
+            $actions['ok']->id => ['category' => 'condition', 'position' => 1, 'semantic_code' => 'ok'],
+            $actions['maintenance']->id => ['category' => 'maintenance', 'position' => 2, 'semantic_code' => null],
+        ]);
+        PmActionPreset::query()->create(['preset_name' => 'C Empty', 'is_active' => true]);
+        $inactivePreset = PmActionPreset::query()->create(['preset_name' => 'D Inactive', 'is_active' => false]);
+        $inactivePreset->actions()->sync([
+            $actions['ok']->id => ['category' => 'condition', 'position' => 1, 'semantic_code' => 'ok'],
+            $actions['ng']->id => ['category' => 'condition', 'position' => 2, 'semantic_code' => 'ng'],
+        ]);
+
+        $this->actingAs($this->admin)
+            ->getJson('/pm/master-checksheet/action-presets?condition_only=1')
+            ->assertOk()
+            ->assertJsonPath('data.0.preset_name', 'A Condition')
+            ->assertJsonPath('data.0.actions.0.id', $actions['ok']->id)
+            ->assertJsonPath('data.0.actions.0.semantic_code', 'ok')
+            ->assertJsonPath('data.0.actions.1.id', $actions['ng']->id)
+            ->assertJsonPath('data.0.actions.1.semantic_code', 'ng')
+            ->assertJsonCount(1, 'data');
+    }
+
+    public function test_condition_only_index_exposes_later_matching_preset_pages(): void
+    {
+        $actions = $this->actions();
+        for ($index = 1; $index <= 11; $index++) {
+            $preset = PmActionPreset::query()->create([
+                'preset_name' => sprintf('Condition %02d', $index),
+                'is_active' => true,
+            ]);
+            $preset->actions()->sync([
+                $actions['ok']->id => ['category' => 'condition', 'position' => 1, 'semantic_code' => 'ok'],
+                $actions['ng']->id => ['category' => 'condition', 'position' => 2, 'semantic_code' => 'ng'],
+            ]);
+        }
+
+        $this->actingAs($this->admin)
+            ->getJson('/pm/master-checksheet/action-presets?condition_only=1&page=2')
+            ->assertOk()
+            ->assertJsonPath('current_page', 2)
+            ->assertJsonPath('last_page', 2)
+            ->assertJsonPath('data.0.preset_name', 'Condition 11');
     }
 
     public function test_valid_update_reorders_members_and_invalid_update_is_atomic(): void

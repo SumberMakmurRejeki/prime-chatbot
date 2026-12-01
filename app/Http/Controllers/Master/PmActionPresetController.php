@@ -18,6 +18,9 @@ class PmActionPresetController extends Controller
     {
         $presets = PmActionPreset::query()
             ->with(['actions' => fn ($query) => $query->orderByPivot('position')])
+            ->when($request->boolean('condition_only'), fn ($query) => $query->where('is_active', true)
+                ->whereHas('actions', fn ($actions) => $actions->where('pm_actions.category', 'condition'))
+                ->whereDoesntHave('actions', fn ($actions) => $actions->where('pm_actions.category', '!=', 'condition')))
             ->when($request->filled('search'), fn ($query) => $query->where('preset_name', 'like', '%'.$request->string('search').'%'))
             ->orderBy('preset_name')
             ->paginate(10)

@@ -219,10 +219,25 @@ export interface ChecksheetCandidateMachine {
     location: string | null;
 }
 
+export type ChecksheetConditionCode = 'ok' | 'ng';
+
 export interface ChecksheetCandidateAction {
     id: number;
     action_label: string;
+    category: MasterActionCategory;
     is_active: boolean;
+}
+
+export interface ChecksheetActionMember {
+    id: number;
+    semantic_code: ChecksheetConditionCode | null;
+    position?: number;
+}
+
+export interface ChecksheetCandidatePreset {
+    id: number;
+    preset_name: string;
+    actions: ChecksheetActionMember[];
 }
 
 export interface ChecksheetCandidate {
@@ -237,7 +252,7 @@ export interface ChecksheetCandidate {
 export interface WizardPayload {
     selected_machine_ids: number[];
     parts: Record<string, { id: string; name: string; description?: string }[]>;
-    standards: Record<string, unknown[]>;
+    standards: Record<string, (Record<string, unknown> & { draftKey?: string })[]>;
     schedule: {
         frequency_type: string;
         weekly_days: number[];
@@ -265,6 +280,45 @@ export interface ChecksheetCandidateProps extends PageProps {
     previewUrl: string | null;
     applyUrl: string | null;
     indexUrl: string;
+    presetIndexUrl: string;
     actionStoreUrl: string;
     notificationEndpoints: NotificationEndpoints;
+}
+
+export interface ChecksheetIndexRow {
+    id: number;
+    code: string;
+    name: string;
+    is_active: boolean;
+    machine_count: number;
+    part_count: number;
+    standard_count: number;
+    schedule_label: string | null;
+    show_url: string;
+    edit_url: string;
+    status_url: string;
+    delete_url: string;
+}
+
+export interface ChecksheetIndexProps extends PageProps {
+    auth: AuthProps;
+    manageAi: boolean;
+    notificationEndpoints: NotificationEndpoints;
+    checksheets: {
+        data: ChecksheetIndexRow[];
+        current_page: number;
+        last_page: number;
+        per_page: number;
+        total: number;
+    };
+    filters: {
+        search: string;
+        status: string;
+        location_id: number | null;
+        machine_id: number | null;
+    };
+    locations: { id: number; name: string }[];
+    machines: { id: number; code: string; name: string }[];
+    urls: { index: string; create: string; actions: string };
+    flash: { success: string | null; error: string | null };
 }

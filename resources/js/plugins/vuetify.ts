@@ -61,7 +61,8 @@ export default createVuetify({
         VTabs: { bgColor: 'surface', color: 'primary' },
         VTab: { rounded: '4px' },
 
-        VCard: { color: 'surface', rounded: 'xl' },
+        // Foreground kartu mengikuti tema (on-surface); warna surface hanya untuk background.
+        VCard: { rounded: 'xl' },
     },
     icons: {
         defaultSet: 'mdi',

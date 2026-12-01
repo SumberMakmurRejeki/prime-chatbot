@@ -179,6 +179,11 @@ class PmActionService
                 if ($locked->category !== PmAction::CATEGORY_LEGACY && $locked->standards()->exists()) {
                     throw ValidationException::withMessages(['category' => 'Action yang sudah dipakai Standard tidak dapat diubah kategorinya.']);
                 }
+                // Klasifikasi Legacy diizinkan, tetapi penilaian contextual yang
+                // tersimpan tetap harus sesuai kategori baru.
+                if ($locked->category === PmAction::CATEGORY_LEGACY) {
+                    $this->assertStandardMembershipAcceptsCategory($locked, $category);
+                }
             }
             if ($category === PmAction::CATEGORY_MAINTENANCE && $locked->semantic_code !== null) {
                 throw ValidationException::withMessages(['category' => 'Action dengan semantic global historis tidak dapat menjadi Maintenance.']);
@@ -228,6 +233,32 @@ class PmActionService
         }
     }
 
+    /**
+     * Memastikan klasifikasi Action Legacy tidak mengubah makna membership
+     * pada Standard contextual aktif yang sudah tersimpan.
+     */
+    private function assertStandardMembershipAcceptsCategory(PmAction $action, string $category): void
+    {
+        $memberships = DB::table('pm_checksheet_standard_actions as membership')
+            ->join('pm_checksheet_standards as standard', 'standard.id', '=', 'membership.pm_checksheet_standard_id')
+            ->where('membership.pm_action_id', $action->id)
+            ->where('standard.selection_mode', 'contextual')
+            ->where('standard.is_active', true)
+            ->get(['membership.semantic_code']);
+
+        foreach ($memberships as $membership) {
+            $valid = $category === PmAction::CATEGORY_CONDITION
+                ? in_array($membership->semantic_code, PmAction::CONDITION_CODES, true)
+                : $membership->semantic_code === null;
+
+            if (! $valid) {
+                throw ValidationException::withMessages([
+                    'category' => 'Kategori Action tidak sesuai dengan membership Standard contextual yang masih aktif.',
+                ]);
+            }
+        }
+    }
+
     public function activate(Request $request, PmAction $action): PmAction
     {
         return $this->transition($request, $action, true);
@@ -258,15 +289,48 @@ class PmActionService
             }
 
             foreach ($standardIds as $standardId) {
-                $hasOtherActive = DB::table('pm_checksheet_standard_actions as pcsa')
+                $standard = PmChecksheetStandard::query()->whereKey($standardId)->first(['selection_mode']);
+                $remainingMembers = DB::table('pm_checksheet_standard_actions as pcsa')
                     ->join('pm_actions as pa', 'pa.id', '=', 'pcsa.pm_action_id')
                     ->where('pcsa.pm_checksheet_standard_id', $standardId)
                     ->where('pa.id', '!=', $locked->id)
                     ->where('pa.is_active', true)
-                    ->exists();
-                if (! $hasOtherActive) {
+                    ->get(['pa.category', 'pcsa.semantic_code']);
+
+                if ($standard?->selection_mode !== 'contextual') {
+                    if ($remainingMembers->isEmpty()) {
+                        throw ValidationException::withMessages([
+                            'action' => 'Master Action tidak dapat dinonaktifkan karena menjadi opsi aktif terakhir pada standard action.',
+                        ]);
+                    }
+
+                    continue;
+                }
+
+                // Contextual membership tidak boleh kosong walaupun seluruh sisa
+                // anggota termasuk Maintenance.
+                if ($remainingMembers->isEmpty()) {
                     throw ValidationException::withMessages([
-                        'action' => 'Master Action tidak dapat dinonaktifkan karena menjadi opsi aktif terakhir pada standard action.',
+                        'action' => 'Master Action tidak dapat dinonaktifkan karena menjadi anggota aktif terakhir pada standard action.',
+                    ]);
+                }
+
+                $hasConditionMembership = DB::table('pm_checksheet_standard_actions as pcsa')
+                    ->join('pm_actions as pa', 'pa.id', '=', 'pcsa.pm_action_id')
+                    ->where('pcsa.pm_checksheet_standard_id', $standardId)
+                    ->where('pa.category', PmAction::CATEGORY_CONDITION)
+                    ->exists();
+                $remainingConditionCodes = $remainingMembers
+                    ->where('category', PmAction::CATEGORY_CONDITION)
+                    ->pluck('semantic_code')
+                    ->all();
+                // Keberadaan kelompok Condition mengikuti seluruh pivot tersimpan,
+                // sedangkan kelengkapannya dihitung hanya dari anggota aktif tersisa.
+                if ($hasConditionMembership
+                    && (! in_array('ok', $remainingConditionCodes, true) || ! in_array('ng', $remainingConditionCodes, true))
+                ) {
+                    throw ValidationException::withMessages([
+                        'action' => 'Master Action tidak dapat dinonaktifkan karena akan menghilangkan penilaian OK atau NG pada standard Condition.',
                     ]);
                 }
             }

@@ -166,8 +166,19 @@ class PmExecutionService
                 ->all()
             : [];
 
+        $parts = $this->activeChecksheetParts($scheduleDate);
+        foreach ($parts as $part) {
+            foreach ($part->standards as $standard) {
+                if ($standard->selection_mode === 'contextual') {
+                    throw ValidationException::withMessages([
+                        'machine' => 'Standard Condition contextual belum dapat dijalankan oleh PM Executor versi ini.',
+                    ]);
+                }
+            }
+        }
+
         $rows = [];
-        foreach ($this->activeChecksheetParts($scheduleDate) as $part) {
+        foreach ($parts as $part) {
             foreach ($part->standards as $standard) {
                 $item = $existingItems[$standard->id] ?? null;
                 $rows[] = [
@@ -1475,6 +1486,14 @@ class PmExecutionService
 
         foreach ($parts as $part) {
             foreach ($part->standards as $standard) {
+
+                // Standard contextual belum memiliki representasi snapshot V1;
+                // Start dan recovery legacy harus gagal sebelum menulis item parsial.
+                if ($standard->selection_mode === 'contextual') {
+                    throw ValidationException::withMessages([
+                        'machine' => 'Standard Condition contextual belum dapat dijalankan oleh PM Executor versi ini.',
+                    ]);
+                }
                 $actionOptions = $standard->input_type === 'action'
                     ? $this->definitionActionOptions($standard, $forNewStart)
                     : null;

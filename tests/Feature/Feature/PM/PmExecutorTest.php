@@ -819,6 +819,26 @@ class PmExecutorTest extends TestCase
         ]);
     }
 
+    public function test_legacy_executor_rejects_contextual_standard_without_partial_snapshot(): void
+    {
+        $this->actionStandard->forceFill(['selection_mode' => 'contextual'])->save();
+
+        $this->from("/pm/executor/{$this->machine->machine_code}")
+            ->actingAs($this->operator)
+            ->post("/pm/executor/{$this->machine->machine_code}/start")
+            ->assertRedirect("/pm/executor/{$this->machine->machine_code}")
+            ->assertSessionHasErrors([
+                'machine' => 'Standard Condition contextual belum dapat dijalankan oleh PM Executor versi ini.',
+            ]);
+
+        $this->assertDatabaseCount('pm_executions', 0);
+        $this->assertDatabaseCount('pm_execution_items', 0);
+        $this->assertDatabaseHas('pm_schedule_dates', [
+            'id' => $this->scheduleDate->id,
+            'status' => 'scheduled',
+        ]);
+    }
+
     public function test_start_pm_creates_in_progress_execution_without_result_side_effects(): void
     {
         // Start membekukan definisi checksheet tanpa menulis hasil operator.
