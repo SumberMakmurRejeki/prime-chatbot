@@ -2,8 +2,10 @@
 
 namespace App\Http\Requests\PM;
 
+use App\Services\PM\PmWarningService;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\ValidationException;
 
 class UpdatePmReviewRequest extends FormRequest
 {
@@ -84,7 +86,19 @@ class UpdatePmReviewRequest extends FormRequest
                     }
                 },
             ],
-            'items.*.number_value' => ['nullable', 'numeric'],
+            'items.*.number_value' => [
+                'nullable',
+                // Sintaks desimal tunggal mengikuti normalizer bersama agar
+                // validasi HTTP dan service tidak menyimpang.
+                function (string $attribute, mixed $value, Closure $fail): void {
+                    try {
+                        app(PmWarningService::class)->normalizeMeasuredValue($value, $attribute);
+                    } catch (ValidationException $exception) {
+                        $fail(collect($exception->errors())->flatten()->first()
+                            ?? 'Hasil harus berupa angka desimal dengan maksimal dua digit di belakang koma.');
+                    }
+                },
+            ],
             'part_notes' => ['nullable', 'array'],
             'part_notes.*' => ['nullable', 'string'],
             'submitted_at' => ['required', 'date'],

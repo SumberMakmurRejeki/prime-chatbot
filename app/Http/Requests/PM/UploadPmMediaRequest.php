@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\PM;
 
+use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UploadPmMediaRequest extends FormRequest
@@ -22,15 +23,15 @@ class UploadPmMediaRequest extends FormRequest
     }
 
     /**
-     * @return array<string, array<int, \Illuminate\Contracts\Validation\ValidationRule|string>|string>
+     * @return array<string, array<int, ValidationRule|string>|string>
      */
     public function rules(): array
     {
         return [
+            'execution_id' => ['nullable', 'integer', 'min:1'],
             'part_id' => ['nullable', 'integer'],
             'part_note' => ['nullable', 'string'],
             'media_file' => ['required', 'file'],
         ];
     }
 }
-

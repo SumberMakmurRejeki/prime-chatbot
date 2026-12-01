@@ -149,6 +149,13 @@ class PmReviewService
                 if (! $item) {
                     continue;
                 }
+                // Hasil contextual memiliki writer khusus dan tidak boleh diubah
+                // melalui editor koreksi single/multiple legacy.
+                if ($item->isFrozenContextual()) {
+                    throw ValidationException::withMessages([
+                        "items.{$item->id}" => 'Hasil Standard contextual tidak dapat dikoreksi melalui Review legacy.',
+                    ]);
+                }
 
                 // Hasil multiple yang tidak dikoreksi tetap utuh. Scalar tetap bukan otoritas:
                 // koreksi valid multiple hanya berupa daftar pilihan dari snapshot beku.
@@ -237,8 +244,10 @@ class PmReviewService
                     $item->is_warning = false;
                     $item->warning_message = null;
                 } else {
-                    $rawNumber = $editedItem['number_value'] ?? null;
-                    $numberValue = ($rawNumber === null || $rawNumber === '') ? null : (float) $rawNumber;
+                    $numberValue = $this->warningService->normalizeMeasuredValue(
+                        $editedItem['number_value'] ?? null,
+                        "items.{$item->id}.number_value",
+                    );
                     if ($numberValue === null) {
                         throw ValidationException::withMessages([
                             "items.{$item->id}.number_value" => 'Nilai number/range wajib diisi.',

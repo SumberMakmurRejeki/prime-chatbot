@@ -993,6 +993,38 @@ class PmReviewTest extends TestCase
         $this->assertSame(1, (int) $this->execution->fresh()->revision);
     }
 
+    public function test_review_accepts_decimal_comma_and_rejects_ambiguous_number_input(): void
+    {
+        $submittedAt = $this->execution->submitted_at->copy()->startOfMinute();
+
+        $this->actingAs($this->admin)->put("/pm/review/{$this->execution->id}", [
+            'expected_revision' => 0,
+            'items' => [$this->numberItem->id => ['number_value' => '55,25']],
+            'submitted_at' => $submittedAt->format('Y-m-d\TH:i'),
+            'change_note' => 'Koreksi koma desimal',
+        ])->assertRedirect("/pm/review/{$this->execution->id}")->assertSessionHasNoErrors();
+
+        $this->assertSame('55.25', $this->numberItem->fresh()->number_value);
+
+        $this->actingAs($this->admin)->put("/pm/review/{$this->execution->id}", [
+            'expected_revision' => $this->execution->fresh()->revision,
+            'items' => [$this->numberItem->id => ['number_value' => '1.234,56']],
+            'submitted_at' => $submittedAt->format('Y-m-d\TH:i'),
+            'change_note' => 'Input ambigu',
+        ])->assertSessionHasErrors("items.{$this->numberItem->id}.number_value");
+
+        $this->assertSame('55.25', $this->numberItem->fresh()->number_value);
+
+        $this->actingAs($this->admin)->put("/pm/review/{$this->execution->id}", [
+            'expected_revision' => $this->execution->fresh()->revision,
+            'items' => [$this->numberItem->id => ['number_value' => 45.5]],
+            'submitted_at' => $submittedAt->format('Y-m-d\TH:i'),
+            'change_note' => 'Koreksi float',
+        ])->assertRedirect("/pm/review/{$this->execution->id}")->assertSessionHasNoErrors();
+
+        $this->assertSame('45.50', $this->numberItem->fresh()->number_value);
+    }
+
     public function test_admin_can_correct_part_note_without_item_payload_for_legacy_multiple_scalar(): void
     {
         $this->actionItem->forceFill([
@@ -1385,6 +1417,37 @@ class PmReviewTest extends TestCase
             $submittedAt->format('Y-m-d H:i:s.u'),
             PmExecution::query()->findOrFail($this->execution->id)->submitted_at->format('Y-m-d H:i:s.u'),
         );
+    }
+
+    public function test_legacy_review_editor_rejects_frozen_contextual_item(): void
+    {
+        $this->actionItem->forceFill([
+            'selection_mode_snapshot' => 'contextual',
+            'definition_context_snapshot' => [
+                'version' => 'v2',
+                'actions' => [
+                    [
+                        'action_id' => 501,
+                        'label' => 'SEHAT',
+                        'category' => 'condition',
+                        'semantic_code' => 'ok',
+                        'position' => 1,
+                    ],
+                ],
+            ],
+        ])->save();
+
+        $this->actingAs($this->admin)
+            ->put("/pm/review/{$this->execution->id}", [
+                'expected_revision' => 0,
+                'items' => [$this->actionItem->id => ['action_value' => 'LUBRIKASI']],
+                'submitted_at' => $this->execution->submitted_at->format('Y-m-d\\TH:i'),
+                'change_note' => 'Koreksi hasil.',
+            ])
+            ->assertSessionHasErrors("items.{$this->actionItem->id}");
+
+        $this->assertSame('OK', $this->actionItem->fresh()->action_value);
+        $this->assertSame(0, $this->execution->history()->count());
     }
 
     public function test_admin_stale_multiple_correction_is_rejected_without_side_effects(): void

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\PM;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\PM\StartPmExecutionRequest;
 use App\Http\Requests\PM\StorePmExecutionRequest;
 use App\Http\Requests\PM\UploadPmMediaRequest;
 use App\Models\Machine;
@@ -47,6 +48,14 @@ class PmExecutorController extends Controller
                 ->with('flash_error', $exception->validator->errors()->first() ?: 'PM Executor belum siap.');
         }
 
+        if ($context['execution']?->hasV2Definition()) {
+            // Blade legacy tidak memiliki tampilan V2; jangan ekspos execution V2
+            // bahkan ketika gate konfigurasi diaktifkan.
+            return redirect()
+                ->route('machines.show', $machine)
+                ->with('flash_error', 'PM Executor V2 belum memiliki tampilan operasional.');
+        }
+
         return view('pages.pm.executor', [
             'actorName' => $this->primeAuth->name($request),
             'role' => $this->primeAuth->role($request),
@@ -64,7 +73,7 @@ class PmExecutorController extends Controller
      * BR-PM-EXEC-004: Mulai PM adalah satu-satunya aksi yang membuat execution
      * canonical; payload hasil tidak dibaca dari request Start.
      */
-    public function start(Request $request, Machine $machine): RedirectResponse
+    public function start(StartPmExecutionRequest $request, Machine $machine): RedirectResponse
     {
         $operator = $this->primeAuth->authenticatedUser();
 
@@ -72,12 +81,27 @@ class PmExecutorController extends Controller
             return redirect()->route('login');
         }
 
+        $expectedOccurrenceId = $request->validated('expected_occurrence_id') !== null
+            ? (int) $request->validated('expected_occurrence_id')
+            : null;
+
+        // Keberadaan expected_occurrence_id adalah sinyal start V2, bukan bukti
+        // otorisasi; tolak sebelum service saat gate dinonaktifkan.
+        if ($expectedOccurrenceId !== null && ! $this->executorV2Enabled()) {
+            throw ValidationException::withMessages([
+                'machine' => 'PM Executor V2 belum diaktifkan.',
+            ]);
+        }
+
         try {
             $this->pmExecutionService->startExecutionOnly(
                 request: $request,
                 machine: $machine,
                 operator: $operator,
+                expectedOccurrenceId: $expectedOccurrenceId,
             );
+        } catch (StalePmExecutionException $exception) {
+            return back()->with('flash_error', $exception->getMessage())->withInput();
         } catch (ValidationException $exception) {
             return back()->withErrors($exception->errors())->withInput();
         }
@@ -105,6 +129,9 @@ class PmExecutorController extends Controller
                 numberValues: (array) $request->validated('execution_number', []),
                 partNotes: (array) $request->validated('part_notes', []),
                 expectedRevision: (int) $request->validated('expected_revision'),
+                contextualValues: (array) $request->validated('execution_contextual', []),
+                standardNotes: (array) $request->validated('standard_notes', []),
+                executionId: $request->validated('execution_id') !== null ? (int) $request->validated('execution_id') : null,
             );
         } catch (StalePmExecutionException $exception) {
             return back()->with('flash_error', $exception->getMessage())->withInput();
@@ -135,6 +162,10 @@ class PmExecutorController extends Controller
                 numberValues: (array) $request->validated('execution_number', []),
                 partNotes: (array) $request->validated('part_notes', []),
                 expectedRevision: (int) $request->validated('expected_revision'),
+                contextualValues: (array) $request->validated('execution_contextual', []),
+                standardNotes: (array) $request->validated('standard_notes', []),
+                confirmMaintenanceNone: (bool) $request->validated('confirm_maintenance_none', false),
+                executionId: $request->validated('execution_id') !== null ? (int) $request->validated('execution_id') : null,
             );
         } catch (StalePmExecutionException $exception) {
             return back()->with('flash_error', $exception->getMessage())->withInput();
@@ -155,25 +186,73 @@ class PmExecutorController extends Controller
             return redirect()->route('login');
         }
 
-        // BR-PM-EXEC-004: context halaman bisa stale; resolver membaca ulang
-        // occurrence + execution canonical dan menolak bila PM belum dimulai.
-        $execution = $this->pmExecutionService->requireExistingInProgressExecution($machine);
-
-        $partId = (int) $request->validated('part_id');
+        $partId = $request->validated('part_id') !== null ? (int) $request->validated('part_id') : null;
         $file = $request->file('media_file');
-
         if (! $file) {
             return redirect()->route('pm-executor.show', $machine)->with('flash_error', 'File media tidak ditemukan.');
         }
-        // Service menerima ID mentah lalu memvalidasinya terhadap occurrence yang terkunci.
-        $media = $this->mediaService->storeForExecution(
-            execution: $execution,
-            part: null,
-            file: $file,
-            operator: $operator,
-            note: $request->validated('part_note'),
-            partId: $partId > 0 ? $partId : null,
-        );
+
+        $expectedExecutionId = $request->validated('execution_id') !== null
+            ? (int) $request->validated('execution_id')
+            : null;
+        $storedPath = null;
+        $storedExecutionId = null;
+
+        try {
+            $media = $this->pmExecutionService->withCanonicalInProgressExecution(
+                $machine,
+                $expectedExecutionId,
+                function ($execution) use ($request, $machine, $operator, $partId, $file, $expectedExecutionId, &$storedPath, &$storedExecutionId) {
+                    $storedExecutionId = (int) $execution->id;
+                    if ($execution->hasV2Definition() && $expectedExecutionId === null) {
+                        throw ValidationException::withMessages([
+                            'execution_id' => 'Identitas execution wajib dikirim untuk media PM V2.',
+                        ]);
+                    }
+
+                    return $this->mediaService->storeForExecution(
+                        execution: $execution,
+                        part: null,
+                        file: $file,
+                        operator: $operator,
+                        note: $request->validated('part_note'),
+                        partId: $partId,
+                        expectedExecutionId: $expectedExecutionId,
+                        machineId: (int) $machine->id,
+                        storedPath: $storedPath,
+                    );
+                },
+            );
+        } catch (\Throwable $exception) {
+            if (is_string($storedPath) && $storedPath !== '') {
+                $this->mediaService->cleanupFailedUpload($storedPath, (int) ($storedExecutionId ?? 0));
+            }
+
+            if ($exception instanceof ValidationException || $exception instanceof StalePmExecutionException) {
+                $errors = $exception instanceof ValidationException
+                    ? $exception->errors()
+                    : ['execution_id' => [$exception->getMessage()]];
+                $firstError = collect($errors)->flatten()->first();
+                if (in_array($firstError, [
+                    'PM untuk occurrence ini sudah diproses dan tidak dapat dimulai ulang.',
+                    'Status execution PM tidak dikenali; proses dihentikan.',
+                ], true)) {
+                    $errors = ['media' => ['Media PM hanya dapat diunggah saat PM sedang dikerjakan.']];
+                }
+
+                if ($request->expectsJson()) {
+                    return response()->json([
+                        'message' => collect($errors)->flatten()->first(),
+                        'errors' => $errors,
+                    ], 422);
+                }
+
+                return redirect()->route('pm-executor.show', $machine)->withErrors($errors);
+            }
+
+            throw $exception;
+        }
+
         if ($request->expectsJson()) {
             return response()->json([
                 'message' => 'Media PM berhasil diupload.',
@@ -186,9 +265,7 @@ class PmExecutorController extends Controller
             ]);
         }
 
-        return redirect()
-            ->route('pm-executor.show', $machine)
-            ->with('flash_success', 'Media PM berhasil diupload.');
+        return redirect()->route('pm-executor.show', $machine)->with('flash_success', 'Media PM berhasil diupload.');
     }
 
     public function deleteMedia(Request $request, Machine $machine, PmExecutionMedia $media): RedirectResponse|JsonResponse
@@ -198,33 +275,74 @@ class PmExecutorController extends Controller
             abort(404);
         }
 
-        // Lifecycle reject dari service (non-in_progress) diteruskan sebagai 422/flash, bukan error server.
-        try {
-            $this->mediaService->deleteMedia($media);
-        } catch (ValidationException $e) {
-            $errorMessage = collect($e->errors())->flatten()->first()
-                ?? 'Media PM tidak dapat dihapus.';
+        $rawExecutionId = $request->input('execution_id');
+        if ($rawExecutionId !== null && (! is_scalar($rawExecutionId) || filter_var($rawExecutionId, FILTER_VALIDATE_INT) === false)) {
+            throw ValidationException::withMessages(['execution_id' => 'Identitas execution tidak valid.']);
+        }
+        $expectedExecutionId = $rawExecutionId !== null ? (int) $rawExecutionId : null;
+        $pathsToCleanup = [];
 
-            if ($request->expectsJson()) {
-                return response()->json([
-                    'message' => $errorMessage,
-                    'errors' => $e->errors(),
-                ], 422);
+        try {
+            $this->pmExecutionService->withCanonicalInProgressExecution(
+                $machine,
+                $expectedExecutionId,
+                function ($execution) use ($media, $expectedExecutionId, &$pathsToCleanup): void {
+                    if ($execution->hasV2Definition() && $expectedExecutionId === null) {
+                        throw ValidationException::withMessages([
+                            'execution_id' => 'Identitas execution wajib dikirim untuk media PM V2.',
+                        ]);
+                    }
+
+                    if ((int) $media->pm_execution_id !== (int) $execution->id) {
+                        throw ValidationException::withMessages([
+                            'execution_id' => 'Media bukan milik execution canonical yang sedang dikerjakan.',
+                        ]);
+                    }
+
+                    $pathsToCleanup = $this->mediaService->deleteMedia(
+                        $media,
+                        expectedExecutionId: $expectedExecutionId,
+                        machineId: (int) $execution->machine_id,
+                        deferCleanup: true,
+                    );
+                },
+            );
+        } catch (\Throwable $exception) {
+            if ($exception instanceof ValidationException || $exception instanceof StalePmExecutionException) {
+                $errors = $exception instanceof ValidationException
+                    ? $exception->errors()
+                    : ['execution_id' => [$exception->getMessage()]];
+                $errorMessage = collect($errors)->flatten()->first() ?? 'Media PM tidak dapat dihapus.';
+                if (in_array($errorMessage, [
+                    'PM untuk occurrence ini sudah diproses dan tidak dapat dimulai ulang.',
+                    'Status execution PM tidak dikenali; proses dihentikan.',
+                ], true)) {
+                    $errorMessage = 'Media PM hanya dapat dihapus saat PM sedang dikerjakan.';
+                    $errors = ['media' => [$errorMessage]];
+                }
+
+                if ($request->expectsJson()) {
+                    return response()->json(['message' => $errorMessage, 'errors' => $errors], 422);
+                }
+
+                return redirect()->route('pm-executor.show', $machine)->with('flash_error', $errorMessage);
             }
 
-            return redirect()
-                ->route('pm-executor.show', $machine)
-                ->with('flash_error', $errorMessage);
+            throw $exception;
         }
+
+        // File hanya dibersihkan setelah wrapper mengembalikan sukses (commit outer selesai).
+        $this->mediaService->cleanupDeletedMediaFiles($pathsToCleanup, (int) $media->pm_execution_id, (int) $media->id);
 
         if ($request->expectsJson()) {
-            return response()->json([
-                'message' => 'Media PM berhasil dihapus.',
-            ]);
+            return response()->json(['message' => 'Media PM berhasil dihapus.']);
         }
 
-        return redirect()
-            ->route('pm-executor.show', $machine)
-            ->with('flash_success', 'Media PM berhasil dihapus.');
+        return redirect()->route('pm-executor.show', $machine)->with('flash_success', 'Media PM berhasil dihapus.');
+    }
+
+    private function executorV2Enabled(): bool
+    {
+        return (bool) config('pm.executor_v2_enabled', false);
     }
 }
