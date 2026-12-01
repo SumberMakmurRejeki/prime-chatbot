@@ -3,6 +3,7 @@
 namespace App\Services\PM;
 
 use App\Models\Machine;
+use App\Models\PmAction;
 use App\Models\PmChecksheet;
 use App\Models\PmChecksheetPart;
 use App\Models\PmChecksheetStandard;
@@ -37,6 +38,7 @@ class PmExecutionService
         protected AdminNotificationService $notificationService,
         protected PmActionService $actionService,
         protected LifecyclePolicy $lifecyclePolicy,
+        protected PmContextualResultService $contextualResultService,
     ) {}
 
     /**
@@ -62,6 +64,10 @@ class PmExecutionService
         $scheduleDate = $this->findScheduleDateForExecutor($machine);
         $execution = $this->findCanonicalExecution($machine, $scheduleDate, false);
 
+        if ($execution?->hasV2Definition() && ! config('pm.executor_v2_enabled', false)) {
+            throw ValidationException::withMessages(['machine' => 'PM Executor V2 belum diaktifkan.']);
+        }
+
         // Execution soft-deleted tetap identity histori dan bukan pekerjaan live;
         // jangan expose kembali sebagai checklist/editable executor.
         if ($execution?->trashed()) {
@@ -78,16 +84,15 @@ class PmExecutionService
             ]);
         }
 
-        // Header checksheet berasal dari identity occurrence, bukan master hidup.
         $scheduleDate->loadMissing('schedule.checksheetMachine.checksheet');
         $checksheetMachine = $scheduleDate->schedule?->checksheetMachine;
+        $hasFrozenDefinition = $execution?->definition_snapshot_at !== null;
 
-        if (! $checksheetMachine) {
+        if (! $checksheetMachine && ! $hasFrozenDefinition) {
             throw ValidationException::withMessages([
                 'machine' => 'Relasi checksheet mesin tidak ditemukan.',
             ]);
         }
-
         $itemKeyMode = $execution && $execution->definition_snapshot_at !== null ? 'snapshot' : 'legacy';
         $parts = $this->executorDefinitionParts($scheduleDate, $execution, $itemKeyMode);
 
@@ -106,12 +111,45 @@ class PmExecutionService
             : [];
 
         return [
-            'schedule_date' => $scheduleDate,
             'execution' => $execution,
-            'checksheet_code' => (string) ($checksheetMachine->checksheet?->checksheet_code ?? '-'),
-            'checksheet_name' => (string) ($checksheetMachine->checksheet?->checksheet_name ?? '-'),
+            'schedule_date' => $scheduleDate,
+            'checksheet_code' => $execution?->definition_snapshot_at !== null
+                ? (string) $execution->checksheet_code_snapshot
+                : (string) ($checksheetMachine->checksheet?->checksheet_code ?? '-'),
+            'checksheet_name' => $execution?->definition_snapshot_at !== null
+                ? (string) $execution->checksheet_name_snapshot
+                : (string) ($checksheetMachine->checksheet?->checksheet_name ?? '-'),
+
             'parts' => $parts,
             'item_key_mode' => $itemKeyMode,
+            'identity' => [
+                'machine' => [
+                    'id' => (int) $machine->id,
+                    'code' => (string) $machine->machine_code,
+                    'name' => (string) $machine->machine_name,
+                ],
+                'occurrence' => [
+                    'id' => (int) $scheduleDate->id,
+                    'scheduled_date' => $scheduleDate->scheduled_date?->toDateString(),
+                    'status' => $scheduleDate->status,
+                ],
+                'execution' => $execution === null ? null : [
+                    'id' => (int) $execution->id,
+                    'revision' => (int) $execution->revision,
+                    'status' => $execution->status,
+                    'operator_id' => (int) $execution->operator_id,
+                    'operator_name' => $execution->operator_name_snapshot,
+                    'definition_version' => $execution->hasV2Definition() ? 'v2' : 'legacy',
+                ],
+                'checksheet' => [
+                    'code' => $execution?->definition_snapshot_at !== null
+                        ? (string) $execution->checksheet_code_snapshot
+                        : (string) ($checksheetMachine->checksheet?->checksheet_code ?? '-'),
+                    'name' => $execution?->definition_snapshot_at !== null
+                        ? (string) $execution->checksheet_name_snapshot
+                        : (string) ($checksheetMachine->checksheet?->checksheet_name ?? '-'),
+                ],
+            ],
             'media_by_part' => $mediaByPart,
         ];
     }
@@ -149,7 +187,14 @@ class PmExecutionService
                     ? $this->presentedSelectedActionValues($item) : [],
                 'number_value' => $item->number_value,
                 'warning_message' => $item->warning_message,
+                'is_warning' => (bool) $item->is_warning,
+                'standard_note' => $item->standard_note,
                 'note' => $item->note,
+                'definition_version' => $item->hasV2Definition() ? 'v2' : 'legacy',
+                'contextual' => $item->isFrozenContextual()
+                    ? $this->contextualResultService->present($item, $item->actionResults)
+                    : null,
+                'definition' => $item->definition_context_snapshot,
             ])->all();
 
             return $this->groupExecutorDefinitionRows($rows);
@@ -166,8 +211,19 @@ class PmExecutionService
                 ->all()
             : [];
 
+        $parts = $this->activeChecksheetParts($scheduleDate);
+        foreach ($parts as $part) {
+            foreach ($part->standards as $standard) {
+                if ($standard->selection_mode === 'contextual') {
+                    throw ValidationException::withMessages([
+                        'machine' => 'Standard Condition contextual belum dapat dijalankan oleh PM Executor versi ini.',
+                    ]);
+                }
+            }
+        }
+
         $rows = [];
-        foreach ($this->activeChecksheetParts($scheduleDate) as $part) {
+        foreach ($parts as $part) {
             foreach ($part->standards as $standard) {
                 $item = $existingItems[$standard->id] ?? null;
                 $rows[] = [
@@ -297,8 +353,11 @@ class PmExecutionService
         array $partNotes,
         int $expectedRevision,
         array $clearValues = [],
+        array $contextualValues = [],
+        ?int $executionId = null,
+        array $standardNotes = [],
     ): PmExecution {
-        return $this->mutateOperatorResult($request, $machine, $operator, $actionValues, $numberValues, $partNotes, $expectedRevision, false, $clearValues);
+        return $this->mutateOperatorResult($request, $machine, $operator, $actionValues, $numberValues, $partNotes, $expectedRevision, false, $clearValues, $contextualValues, $executionId, $standardNotes);
     }
 
     /**
@@ -306,6 +365,7 @@ class PmExecutionService
      * @param  array<int|string, mixed>  $numberValues
      * @param  array<int|string, mixed>  $partNotes
      * @param  array<int|string, mixed>  $clearValues
+     * @param  array<int|string, mixed>  $contextualValues
      *
      * @throws ValidationException
      */
@@ -318,8 +378,12 @@ class PmExecutionService
         array $partNotes,
         int $expectedRevision,
         array $clearValues = [],
+        array $contextualValues = [],
+        ?int $executionId = null,
+        array $standardNotes = [],
+        bool $confirmMaintenanceNone = false,
     ): PmExecution {
-        return $this->mutateOperatorResult($request, $machine, $operator, $actionValues, $numberValues, $partNotes, $expectedRevision, true, $clearValues);
+        return $this->mutateOperatorResult($request, $machine, $operator, $actionValues, $numberValues, $partNotes, $expectedRevision, true, $clearValues, $contextualValues, $executionId, $standardNotes, $confirmMaintenanceNone);
     }
 
     /**
@@ -334,6 +398,7 @@ class PmExecutionService
      * @param  array<int|string, mixed>  $numberValues
      * @param  array<int|string, mixed>  $partNotes
      * @param  array<int|string, mixed>  $clearValues
+     * @param  array<int|string, mixed>  $contextualValues
      */
     private function mutateOperatorResult(
         Request $request,
@@ -345,8 +410,12 @@ class PmExecutionService
         int $expectedRevision,
         bool $submitting,
         array $clearValues,
+        array $contextualValues,
+        ?int $executionId,
+        array $standardNotes,
+        bool $confirmMaintenanceNone = false,
     ): PmExecution {
-        return DB::transaction(function () use ($request, $machine, $operator, $actionValues, $numberValues, $partNotes, $expectedRevision, $submitting, $clearValues): PmExecution {
+        return DB::transaction(function () use ($request, $machine, $operator, $actionValues, $numberValues, $partNotes, $expectedRevision, $submitting, $clearValues, $contextualValues, $executionId, $standardNotes, $confirmMaintenanceNone): PmExecution {
             $lockedMachine = Machine::query()->whereKey($machine->id)->lockForUpdate()->firstOrFail();
             $scheduleDate = $this->findScheduleDateForExecutor($lockedMachine, true, true);
             $execution = $this->findCanonicalExecution($lockedMachine, $scheduleDate, true);
@@ -355,6 +424,20 @@ class PmExecutionService
                 throw ValidationException::withMessages([
                     'machine' => self::MESSAGE_PM_NOT_STARTED,
                 ]);
+            }
+
+            if ($execution->hasV2Definition() && ! config('pm.executor_v2_enabled', false)) {
+                throw ValidationException::withMessages(['machine' => 'PM Executor V2 belum diaktifkan.']);
+            }
+
+            if ($execution->hasV2Definition() && $executionId === null) {
+                throw new StalePmExecutionException;
+            }
+
+            // Identitas halaman V2 divalidasi setelah canonical row terkunci agar
+            // request lama tidak menulis ke execution berikutnya.
+            if ($executionId !== null && (int) $execution->id !== $executionId) {
+                throw new StalePmExecutionException;
             }
 
             return $this->mutateLockedExecution(
@@ -368,6 +451,9 @@ class PmExecutionService
                 partNotes: $partNotes,
                 expectedRevision: $expectedRevision,
                 clearValues: $clearValues,
+                contextualValues: $contextualValues,
+                standardNotes: $standardNotes,
+                confirmMaintenanceNone: $confirmMaintenanceNone,
                 submitting: $submitting,
             );
         });
@@ -379,15 +465,24 @@ class PmExecutionService
         User $operator,
         PmScheduleDate $scheduleDate,
         PmExecution $execution,
+        int $expectedRevision,
         array $actionValues,
         array $numberValues,
         array $partNotes,
-        int $expectedRevision,
         bool $submitting,
         array $clearValues,
+        array $contextualValues,
+        array $standardNotes,
+        bool $confirmMaintenanceNone,
     ): PmExecution {
         $this->assertExpectedRevision($execution, $expectedRevision);
         $this->assertStartableExecution($execution);
+
+        if ($contextualValues !== [] && $execution->definition_snapshot_at === null) {
+            throw ValidationException::withMessages([
+                'execution_contextual' => 'Execution legacy belum memiliki definisi contextual beku.',
+            ]);
+        }
 
         // Execution ber-snapshot hanya memakai definisi item beku; hasil multiple berada di child rows.
         if ($execution->definition_snapshot_at !== null) {
@@ -400,8 +495,11 @@ class PmExecutionService
                 actionValues: $actionValues,
                 numberValues: $numberValues,
                 clearValues: $clearValues,
+                contextualValues: $contextualValues,
+                standardNotes: $standardNotes,
                 partNotes: $partNotes,
                 submitting: $submitting,
+                confirmMaintenanceNone: $confirmMaintenanceNone,
             );
         }
 
@@ -480,6 +578,9 @@ class PmExecutionService
         array $partNotes,
         bool $submitting,
         array $clearValues,
+        array $contextualValues,
+        array $standardNotes,
+        bool $confirmMaintenanceNone,
     ): PmExecution {
         $items = PmExecutionItem::query()
             ->where('pm_execution_id', $execution->id)
@@ -492,11 +593,33 @@ class PmExecutionService
         }
 
         $allowedItemIds = $items->pluck('id')->map(static fn (int $id): string => (string) $id)->all();
-        $submittedItemIds = collect(array_merge(array_keys($actionValues), array_keys($numberValues), array_keys($clearValues)))
-            ->map(static fn (int|string $id): string => (string) $id)->unique()->all();
+        $submittedItemIds = collect(array_merge(
+            array_keys($actionValues),
+            array_keys($numberValues),
+            array_keys($clearValues),
+            array_keys($contextualValues),
+            array_keys($standardNotes),
+        ))->map(static fn (int|string $id): string => (string) $id)->unique()->all();
         if (array_diff($submittedItemIds, $allowedItemIds) !== []) {
             throw ValidationException::withMessages([
                 'machine' => 'Item checklist tidak valid untuk execution ini. Muat ulang data terbaru.',
+            ]);
+        }
+
+        $legacyItemIds = array_merge(array_keys($actionValues), array_keys($numberValues), array_keys($clearValues));
+        $contextualItemIds = $items
+            ->filter(static fn (PmExecutionItem $item): bool => $item->isFrozenContextual())
+            ->modelKeys();
+        if (array_intersect($contextualItemIds, $legacyItemIds) !== []) {
+            throw ValidationException::withMessages([
+                'execution_contextual' => 'Payload legacy tidak boleh menargetkan item contextual yang dibekukan.',
+            ]);
+        }
+
+        $contextualItemIdsAsStrings = array_map('strval', $contextualItemIds);
+        if (array_diff(array_keys($contextualValues), $contextualItemIdsAsStrings) !== []) {
+            throw ValidationException::withMessages([
+                'execution_contextual' => 'Item payload contextual bukan Standard contextual yang dibekukan.',
             ]);
         }
 
@@ -505,12 +628,96 @@ class PmExecutionService
             ->whereIn('pm_execution_item_id', $items->modelKeys())
             ->orderBy('pm_execution_item_id')->orderBy('option_position_snapshot')
             ->lockForUpdate()->get()->groupBy('pm_execution_item_id');
+
+        // Submit memvalidasi seluruh kandidat contextual dan kelayakan Catatan
+        // Standard sebelum satu pun baris hasil atau catatan disimpan.
+        $this->assertSubmitCandidateWriteBoundary(
+            $items,
+            $contextualValues,
+            $standardNotes,
+            $resultsByItem,
+            $submitting,
+            $confirmMaintenanceNone,
+        );
         $changes = [];
         $changed = false;
         $candidates = [];
 
         foreach ($items as $item) {
+            if (array_key_exists($item->id, $standardNotes)) {
+                if (! $item->hasV2Definition()) {
+                    throw ValidationException::withMessages(['standard_notes' => 'Catatan Standard hanya berlaku untuk item V2.']);
+                }
+                $note = trim((string) ($standardNotes[$item->id] ?? ''));
+                $note = $note === '' ? null : $note;
+                if ($item->standard_note !== $note) {
+                    $changes[] = [
+                        'field_name' => sprintf('Catatan Standard [I%d]', $item->id),
+                        'old_value' => $item->standard_note,
+                        'new_value' => $note,
+                        'change_note' => $submitting ? 'Operator: Submit PM' : 'Operator: Simpan Draft',
+                    ];
+                    $item->standard_note = $note;
+                    $item->save();
+                    $changed = true;
+                }
+            }
             $existingRows = $resultsByItem->get($item->id, collect());
+
+            if ($item->isFrozenContextual()) {
+                $hasContextualEntry = array_key_exists((string) $item->id, $contextualValues);
+                $entry = $hasContextualEntry ? $contextualValues[(string) $item->id] : [];
+                if (! is_array($entry)) {
+                    throw ValidationException::withMessages([
+                        "execution_contextual.{$item->id}" => 'Payload contextual item tidak valid.',
+                    ]);
+                }
+
+                // Draft tanpa payload tidak menyentuh state. Submit selalu
+                // memakai merged candidate dari state tersimpan + payload
+                // terbaru agar konfirmasi implicit none dinilai konsisten.
+                if ($hasContextualEntry || $submitting) {
+                    $contextualResult = $this->contextualResultService->apply(
+                        $item,
+                        $entry,
+                        $existingRows,
+                        $submitting,
+                        $submitting ? 'Operator: Submit PM' : 'Operator: Simpan Draft',
+                        $confirmMaintenanceNone,
+                    );
+                    if ($contextualResult['changed']) {
+                        $changed = true;
+                        $changes = array_merge($changes, $contextualResult['changes']);
+                    }
+                }
+
+                $resultRows = $hasContextualEntry ? $item->actionResults()->get() : $existingRows;
+                $semantic = $this->contextualResultService->present($item, $resultRows)['result']['condition_semantic_code'];
+                $warning = $this->warningService->evaluateCondition($semantic);
+                $item->is_warning = $warning['is_warning'];
+                $item->warning_message = $warning['warning_message'];
+                $noteKey = $item->pm_checksheet_part_id !== null ? (string) $item->pm_checksheet_part_id : 'item'.$item->id;
+                if (array_key_exists($noteKey, $partNotes)) {
+                    $partNote = trim((string) $partNotes[$noteKey]);
+                    $partNote = $partNote === '' ? null : $partNote;
+                    if ($item->note !== $partNote) {
+                        $changes[] = [
+                            'field_name' => $this->historyService->formatHistoryFieldName('part_note', $item->pm_checksheet_part_id, null, $item->id, $item->part_name_snapshot, null),
+                            'old_value' => $item->note,
+                            'new_value' => $partNote,
+                            'change_note' => $submitting ? 'Operator: Submit PM' : 'Operator: Simpan Draft',
+                        ];
+                        $item->note = $partNote;
+                    }
+                }
+                if ($item->isDirty()) {
+                    $item->save();
+                    $changed = true;
+                }
+
+                continue;
+            }
+
             $oldState = $this->candidateState($item);
             $isMultiple = $item->effectiveSelectionMode() === 'multiple';
             if ($isMultiple) {
@@ -569,12 +776,10 @@ class PmExecutionService
                     throw ValidationException::withMessages(["execution_number.{$item->id}" => 'Bentuk perubahan angka tidak valid.']);
                 }
                 if ($hasNumber) {
-                    $value = $numberValues[$item->id];
-                    if ($value !== null && $value !== '' && ! is_numeric($value)) {
-                        throw ValidationException::withMessages(["execution_number.{$item->id}" => 'Hasil harus berupa angka.']);
-                    }
-                    $newState['number'] = $value === null || $value === ''
-                        ? null : number_format((float) $value, 2, '.', '');
+                    $newState['number'] = $this->warningService->normalizeMeasuredValue(
+                        $numberValues[$item->id],
+                        "execution_number.{$item->id}",
+                    );
                 }
                 if ($submitting && $item->is_required_snapshot && $newState['number'] === null) {
                     throw ValidationException::withMessages(["execution_number.{$item->id}" => sprintf('Standard "%s" wajib diisi angka.', $item->standard_name_snapshot)]);
@@ -671,6 +876,52 @@ class PmExecutionService
         return $execution->fresh(['items', 'media']) ?? $execution;
     }
 
+    /**
+     * Pastikan semua validasi yang dapat menggagalkan Submit lolos sebelum
+     * mutasi hasil dan catatan dimulai.
+     *
+     * @param  Collection<int, PmExecutionItem>  $items
+     * @param  array<int|string, mixed>  $contextualValues
+     * @param  array<int|string, mixed>  $standardNotes
+     * @param  Collection<int, Collection<int, PmExecutionItemActionResult>>  $resultsByItem
+     *
+     * @throws ValidationException
+     */
+    private function assertSubmitCandidateWriteBoundary(
+        Collection $items,
+        array $contextualValues,
+        array $standardNotes,
+        Collection $resultsByItem,
+        bool $submitting,
+        bool $confirmMaintenanceNone,
+    ): void {
+        foreach ($items as $item) {
+            if (array_key_exists($item->id, $standardNotes) && ! $item->hasV2Definition()) {
+                throw ValidationException::withMessages([
+                    'standard_notes' => 'Catatan Standard hanya berlaku untuk item V2.',
+                ]);
+            }
+
+            if (! $submitting || ! $item->isFrozenContextual()) {
+                continue;
+            }
+
+            $entry = $contextualValues[(string) $item->id] ?? [];
+            if (! is_array($entry)) {
+                throw ValidationException::withMessages([
+                    "execution_contextual.{$item->id}" => 'Payload contextual item tidak valid.',
+                ]);
+            }
+
+            $this->contextualResultService->validateSubmitCandidate(
+                $item,
+                $entry,
+                $resultsByItem->get($item->id, collect()),
+                $confirmMaintenanceNone,
+            );
+        }
+    }
+
     private function assertExpectedRevision(PmExecution $execution, int $expectedRevision): void
     {
         if ((int) $execution->revision !== $expectedRevision) {
@@ -715,11 +966,13 @@ class PmExecutionService
                     }
                 }
                 if (array_key_exists($standard->id, $numberValues)) {
-                    $value = $numberValues[$standard->id];
-                    if ($standard->input_type === 'action' || ($value !== null && $value !== '' && ! is_numeric($value))) {
+                    if ($standard->input_type === 'action') {
                         throw ValidationException::withMessages(["execution_number.{$standard->id}" => 'Bentuk perubahan angka tidak valid.']);
                     }
-                    $number = $value === null || $value === '' ? null : number_format((float) $value, 2, '.', '');
+                    $number = $this->warningService->normalizeMeasuredValue(
+                        $numberValues[$standard->id],
+                        "execution_number.{$standard->id}",
+                    );
                 }
 
                 if ($standard->input_type === 'action') {
@@ -1139,7 +1392,12 @@ class PmExecutionService
         Request $request,
         Machine $machine,
         User $operator,
+        ?int $expectedOccurrenceId = null,
     ): PmExecution {
+        if ($expectedOccurrenceId !== null && ! config('pm.executor_v2_enabled', false)) {
+            throw ValidationException::withMessages(['machine' => 'PM Executor V2 belum diaktifkan.']);
+        }
+
         // Discovery tanpa lock hanya menentukan parent pertama. Setelah Checksheet
         // dan Machine dikunci, occurrence serta provenance wajib dibaca ulang.
         $discoveredDate = $this->findScheduleDateForExecutor($machine, false, true);
@@ -1154,7 +1412,7 @@ class PmExecutionService
         $collisionScheduleDateId = null;
 
         try {
-            return DB::transaction(function () use ($request, $machine, $operator, $checksheetId, &$expectedCollision, &$collisionScheduleDateId): PmExecution {
+            return DB::transaction(function () use ($request, $machine, $operator, $checksheetId, $expectedOccurrenceId, &$expectedCollision, &$collisionScheduleDateId): PmExecution {
                 // Urutan yang sama dengan writer master: Checksheet -> Machine.
                 $lockedChecksheet = $this->lockChecksheetForStart((int) $checksheetId);
                 $lockedMachine = Machine::query()
@@ -1163,6 +1421,9 @@ class PmExecutionService
                     ->firstOrFail();
 
                 $scheduleDate = $this->findScheduleDateForExecutor($lockedMachine, true, true);
+                if ($expectedOccurrenceId !== null && (int) $scheduleDate->id !== $expectedOccurrenceId) {
+                    throw new StalePmExecutionException;
+                }
                 $this->assertStartChecksheetProvenance($lockedChecksheet, $scheduleDate);
                 $collisionScheduleDateId = $scheduleDate->id;
 
@@ -1183,7 +1444,7 @@ class PmExecutionService
                 }
 
                 try {
-                    $execution = $this->createExecutionForStart($scheduleDate, $lockedMachine, $operator);
+                    $execution = $this->createExecutionForStart($scheduleDate, $lockedMachine, $operator, $expectedOccurrenceId !== null);
                 } catch (UniqueConstraintViolationException $exception) {
                     // Hanya unique index canonical yang boleh masuk jalur pemulihan collision.
                     $expectedCollision = $this->isCanonicalScheduleDateCollision($exception);
@@ -1211,7 +1472,7 @@ class PmExecutionService
                 throw $exception;
             }
 
-            return DB::transaction(function () use ($machine, $checksheetId, $collisionScheduleDateId, $exception): PmExecution {
+            return DB::transaction(function () use ($machine, $checksheetId, $collisionScheduleDateId, $expectedOccurrenceId, $exception): PmExecution {
                 // Recovery tidak membuat execution baru dan memakai lock order yang sama.
                 $lockedChecksheet = $this->lockChecksheetForStart((int) $checksheetId);
                 $lockedMachine = Machine::query()
@@ -1227,6 +1488,9 @@ class PmExecutionService
 
                 if (! $scheduleDate) {
                     throw $exception;
+                }
+                if ($expectedOccurrenceId !== null && (int) $scheduleDate->id !== $expectedOccurrenceId) {
+                    throw new StalePmExecutionException;
                 }
 
                 $this->assertStartChecksheetProvenance($lockedChecksheet, $scheduleDate);
@@ -1306,6 +1570,41 @@ class PmExecutionService
     }
 
     /**
+     * Menjaga identitas occurrence dan execution tetap terkunci selama operasi media.
+     *
+     * @throws ValidationException
+     * @throws StalePmExecutionException
+     */
+    public function withCanonicalInProgressExecution(Machine $machine, ?int $expectedExecutionId, \Closure $callback): mixed
+    {
+        return DB::transaction(function () use ($machine, $expectedExecutionId, $callback): mixed {
+            $lockedMachine = Machine::query()
+                ->whereKey($machine->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $scheduleDate = $this->findScheduleDateForExecutor($lockedMachine, true, true);
+            $execution = $this->findCanonicalExecution($lockedMachine, $scheduleDate, true);
+
+            if (! $execution) {
+                throw ValidationException::withMessages(['machine' => self::MESSAGE_PM_NOT_STARTED]);
+            }
+
+            if ($expectedExecutionId !== null && (int) $execution->id !== $expectedExecutionId) {
+                throw new StalePmExecutionException;
+            }
+
+            if ($execution->hasV2Definition() && ! config('pm.executor_v2_enabled', false)) {
+                throw ValidationException::withMessages(['machine' => 'PM Executor V2 belum diaktifkan.']);
+            }
+
+            // Status dibaca setelah lock agar upload/delete tidak menempel ke execution selesai.
+            $this->assertStartableExecution($execution);
+
+            return $callback($execution, $lockedMachine, $scheduleDate);
+        });
+    }
+
+    /**
      * ADR-007 Slice A: mengumpulkan snapshot identitas transaksi dari parent authoritative.
      * Lokasi wajib; checksheet wajib; assignment provenance wajib sama dengan machine terkunci.
      * Semua kegagalan bersifat fail-closed SEBELUM insert execution.
@@ -1375,6 +1674,7 @@ class PmExecutionService
         PmScheduleDate $scheduleDate,
         Machine $machine,
         User $operator,
+        bool $v2Start = false,
     ): PmExecution {
         // BR-PM-SCH-001: occurrence future tidak boleh membuat execution
         // canonical sebelum tanggal jadwal pada boundary creation authoritative.
@@ -1400,6 +1700,9 @@ class PmExecutionService
                 'machine' => 'Jadwal PM tidak live; PM baru tidak dapat dimulai.',
             ]);
         }
+        if ($v2Start) {
+            $scheduleDate->loadMissing('schedule.checksheetMachine');
+        }
 
         $execution = PmExecution::query()->create([
             'pm_schedule_date_id' => $scheduleDate->id,
@@ -1408,12 +1711,13 @@ class PmExecutionService
             'operator_name_snapshot' => $operator->name,
             'status' => 'in_progress',
             'started_at' => now(),
+            'checksheet_id_snapshot' => $v2Start ? $scheduleDate->schedule?->checksheetMachine?->pm_checksheet_id : null,
             ...$this->resolveTransactionIdentitySnapshots($machine, $scheduleDate),
         ]);
 
         // Definisi dibekukan pada transaksi creation yang sama; sesudah ini Executor
         // hanya membaca pm_execution_items (snapshot), bukan master checksheet.
-        $this->captureDefinitionSnapshot($execution, $scheduleDate);
+        $this->captureDefinitionSnapshot($execution, $scheduleDate, $v2Start);
 
         return $execution;
     }
@@ -1425,10 +1729,10 @@ class PmExecutionService
      *
      * @throws ValidationException
      */
-    protected function captureDefinitionSnapshot(PmExecution $execution, PmScheduleDate $scheduleDate): void
+    protected function captureDefinitionSnapshot(PmExecution $execution, PmScheduleDate $scheduleDate, bool $v2Start = false): void
     {
         $parts = $this->activeChecksheetParts($scheduleDate);
-        $rows = $this->definitionRows($execution, $parts, true);
+        $rows = $this->definitionRows($execution, $scheduleDate, $parts, true, $v2Start);
 
         // Mulai PM wajib menghasilkan checklist yang dapat dikerjakan. Marker
         // snapshot tidak boleh ditulis ketika konfigurasi aktif tidak memiliki
@@ -1468,13 +1772,22 @@ class PmExecutionService
      * @param  Collection<int, PmChecksheetPart>  $parts
      * @return array<int, array<string, mixed>>
      */
-    private function definitionRows(PmExecution $execution, Collection $parts, bool $forNewStart = false): array
+    private function definitionRows(PmExecution $execution, PmScheduleDate $scheduleDate, Collection $parts, bool $forNewStart = false, bool $v2Start = false): array
     {
         $rows = [];
         $position = 0;
+        $partPosition = 0;
 
         foreach ($parts as $part) {
+            $partPosition++;
             foreach ($part->standards as $standard) {
+
+                // Guard contextual tetap aktif pada Start legacy.
+                if (! $v2Start && $standard->selection_mode === 'contextual') {
+                    throw ValidationException::withMessages([
+                        'machine' => 'Standard Condition contextual belum dapat dijalankan oleh PM Executor versi ini.',
+                    ]);
+                }
                 $actionOptions = $standard->input_type === 'action'
                     ? $this->definitionActionOptions($standard, $forNewStart)
                     : null;
@@ -1501,6 +1814,9 @@ class PmExecutionService
                 }
 
                 $position++;
+                $definitionContext = $v2Start
+                    ? $this->definitionContextSnapshot($execution, $scheduleDate, $part, $standard, $position, $partPosition)
+                    : null;
                 $rows[] = [
                     'pm_execution_id' => $execution->id,
                     'pm_checksheet_part_id' => $part->id,
@@ -1515,6 +1831,7 @@ class PmExecutionService
                     'max_value_snapshot' => $standard->max_value,
                     'unit_snapshot' => $standard->unit,
                     'is_required_snapshot' => (bool) $standard->is_required,
+                    'definition_context_snapshot' => $definitionContext,
                     'is_warning' => false,
                     'created_at' => now(),
                     'updated_at' => now(),
@@ -1523,6 +1840,132 @@ class PmExecutionService
         }
 
         return $rows;
+    }
+
+    /**
+     * Definisi V2 lengkap yang tidak bergantung pada master setelah Start.
+     *
+     * @return array<string, mixed>
+     */
+    private function definitionContextSnapshot(
+        PmExecution $execution,
+        PmScheduleDate $scheduleDate,
+        PmChecksheetPart $part,
+        PmChecksheetStandard $standard,
+        int $position,
+        int $partPosition,
+    ): array {
+        $actions = $standard->actions
+            ->filter(static fn (PmAction $action): bool => (bool) $action->is_active)
+            ->map(static fn (PmAction $action): array => [
+                'action_id' => (int) $action->id,
+                'label' => (string) $action->action_label,
+                'category' => (string) $action->category,
+                'semantic_code' => $action->pivot->semantic_code !== null
+                    ? (string) $action->pivot->semantic_code
+                    : null,
+                'position' => (int) $action->pivot->position,
+            ])->values()->all();
+
+        if ($standard->selection_mode === 'contextual') {
+            $this->assertContextualActions($standard, $actions);
+        }
+
+        return [
+            'version' => 'v2',
+            'checksheet' => [
+                'id' => (int) ($execution->checksheet_id_snapshot ?? $scheduleDate->schedule?->checksheetMachine?->pm_checksheet_id),
+                'code' => (string) $execution->checksheet_code_snapshot,
+                'name' => (string) $execution->checksheet_name_snapshot,
+            ],
+            'machine' => [
+                'id' => (int) $execution->machine_id,
+                'code' => (string) $execution->machine_code_snapshot,
+                'name' => (string) $execution->machine_name_snapshot,
+            ],
+            'part' => [
+                'id' => (int) $part->id,
+                'name' => (string) $part->part_name,
+                'description' => $part->description,
+                'position' => $partPosition,
+            ],
+            'standard' => [
+                'id' => (int) $standard->id,
+                'name' => (string) $standard->standard_name,
+                'description' => $standard->description,
+                'input_type' => (string) $standard->input_type,
+                'selection_mode' => $standard->effectiveSelectionMode(),
+                'is_required' => (bool) $standard->is_required,
+                'target_value' => $standard->target_value,
+                'min_value' => $standard->min_value,
+                'max_value' => $standard->max_value,
+                'unit' => $standard->unit,
+                'position' => $position,
+            ],
+            'actions' => $actions,
+        ];
+    }
+
+    /**
+     * @param  array<int, array{action_id:int,label:string,category:string,semantic_code:?string,position:int}>  $actions
+     *
+     * @throws ValidationException
+     */
+    private function assertContextualActions(PmChecksheetStandard $standard, array $actions): void
+    {
+        $hasCondition = false;
+        $activeConditionCodes = [];
+
+        if ($actions === []) {
+            throw ValidationException::withMessages([
+                'machine' => sprintf('Standard contextual "%s" wajib memiliki minimal satu Master Action aktif.', $standard->standard_name),
+            ]);
+        }
+
+        foreach ($actions as $action) {
+            if (! in_array($action['category'], [PmAction::CATEGORY_CONDITION, PmAction::CATEGORY_MAINTENANCE], true)) {
+                throw ValidationException::withMessages([
+                    'machine' => sprintf('Action "%s" bukan Condition atau Maintenance yang valid.', $action['label']),
+                ]);
+            }
+
+            if ($action['category'] === PmAction::CATEGORY_CONDITION
+                && ! in_array($action['semantic_code'], PmAction::CONDITION_CODES, true)
+            ) {
+                throw ValidationException::withMessages([
+                    'machine' => sprintf('Condition "%s" wajib memiliki semantic ok atau ng pada Standard.', $action['label']),
+                ]);
+            }
+            if ($action['category'] === PmAction::CATEGORY_CONDITION) {
+                $hasCondition = true;
+                $activeConditionCodes[] = $action['semantic_code'];
+            }
+
+            if ($action['category'] === PmAction::CATEGORY_MAINTENANCE && $action['semantic_code'] !== null) {
+                throw ValidationException::withMessages([
+                    'machine' => sprintf('Maintenance "%s" tidak boleh memiliki semantic Condition.', $action['label']),
+                ]);
+            }
+        }
+
+        if ($hasCondition && (! in_array('ok', $activeConditionCodes, true) || ! in_array('ng', $activeConditionCodes, true))) {
+            throw ValidationException::withMessages([
+                'machine' => sprintf('Condition Standard "%s" wajib memiliki Action aktif dengan penilaian OK dan NG.', $standard->standard_name),
+            ]);
+        }
+
+        foreach ([PmAction::CATEGORY_CONDITION, PmAction::CATEGORY_MAINTENANCE] as $category) {
+            $labels = array_column(array_values(array_filter(
+                $actions,
+                static fn (array $action): bool => $action['category'] === $category,
+            )), 'label');
+
+            if (! $this->actionService->hasUniqueLabelIdentities($labels)) {
+                throw ValidationException::withMessages([
+                    'machine' => sprintf('Action contextual "%s" memerlukan label unik per kategori.', $standard->standard_name),
+                ]);
+            }
+        }
     }
 
     /**
@@ -1537,6 +1980,9 @@ class PmExecutionService
         return array_map(static function (array $row): array {
             if (isset($row['action_options_snapshot']) && is_array($row['action_options_snapshot'])) {
                 $row['action_options_snapshot'] = json_encode($row['action_options_snapshot'], JSON_THROW_ON_ERROR);
+            }
+            if (isset($row['definition_context_snapshot']) && is_array($row['definition_context_snapshot'])) {
+                $row['definition_context_snapshot'] = json_encode($row['definition_context_snapshot'], JSON_THROW_ON_ERROR);
             }
 
             return $row;
@@ -1666,7 +2112,7 @@ class PmExecutionService
 
             // Recovery cutover untuk execution tanpa bukti item historis: hanya
             // pada jalur ini definisi master aktif saat ini boleh dibekukan.
-            $definitionRows = $this->definitionRows($execution, $this->activeChecksheetParts($scheduleDate));
+            $definitionRows = $this->definitionRows($execution, $scheduleDate, $this->activeChecksheetParts($scheduleDate));
             if ($definitionRows === []) {
                 $report['conflicts'][] = "Execution {$execution->id} tidak memiliki item maupun definisi master aktif.";
 

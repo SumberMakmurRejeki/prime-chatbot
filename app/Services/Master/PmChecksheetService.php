@@ -2,6 +2,7 @@
 
 namespace App\Services\Master;
 
+use App\Http\Requests\Master\UpdatePmChecksheetVueCandidateRequest;
 use App\Models\Machine;
 use App\Models\PmAction;
 use App\Models\PmChecksheet;
@@ -68,6 +69,8 @@ class PmChecksheetService
         return DB::transaction(function () use ($request, $checksheet, $payload, $scheduleAlreadyAppliedMachineIds): PmChecksheet {
             $checksheet = PmChecksheet::query()->whereKey($checksheet->id)->lockForUpdate()->firstOrFail();
             $oldValues = $checksheet->only(['checksheet_code', 'checksheet_name', 'description', 'is_active']);
+            $this->assertStandardIdentities($checksheet, $payload);
+            $this->assertLegacyUpdateProtectsContextualStandards($request, $checksheet, $payload);
 
             $checksheet->fill([
                 'checksheet_code' => $payload['checksheet_code'],
@@ -297,6 +300,79 @@ class PmChecksheetService
         });
     }
 
+    /**
+     * Memastikan identitas Standard payload unik dan hanya menunjuk Standard
+     * milik Checksheet ini sebelum data apa pun diubah.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function assertStandardIdentities(PmChecksheet $checksheet, array $payload): void
+    {
+        $standardIds = [];
+        foreach ($payload['standards'] as $rows) {
+            foreach ($rows as $row) {
+                if (! array_key_exists('id', $row)) {
+                    continue;
+                }
+
+                $id = filter_var($row['id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                if ($id === false || in_array($id, $standardIds, true)) {
+                    throw ValidationException::withMessages([
+                        'wizard_payload.standards' => 'ID standard tidak valid atau duplikat dalam payload checksheet.',
+                    ]);
+                }
+                $standardIds[] = $id;
+            }
+        }
+
+        if ($standardIds === []) {
+            return;
+        }
+
+        $ownedIds = DB::table('pm_checksheet_standards as standard')
+            ->join('pm_checksheet_parts as part', 'part.id', '=', 'standard.pm_checksheet_part_id')
+            ->join('pm_checksheet_machines as machine', 'machine.id', '=', 'part.pm_checksheet_machine_id')
+            ->where('machine.pm_checksheet_id', $checksheet->id)
+            ->whereIn('standard.id', $standardIds)
+            ->orderBy('standard.id')
+            ->lockForUpdate()
+            ->pluck('standard.id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
+
+        if (count($ownedIds) !== count($standardIds)) {
+            throw ValidationException::withMessages([
+                'wizard_payload.standards' => 'Standard yang diedit bukan milik Checksheet ini.',
+            ]);
+        }
+    }
+
+    /**
+     * Wizard lama tidak memiliki kontrak ID/membership contextual. Lindungi
+     * seluruh Standard contextual tersimpan dari update lewat jalur tersebut.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function assertLegacyUpdateProtectsContextualStandards(Request $request, PmChecksheet $checksheet, array $payload): void
+    {
+        if ($request instanceof UpdatePmChecksheetVueCandidateRequest) {
+            return;
+        }
+
+        $hasContextualStandards = PmChecksheetStandard::query()
+            ->where('selection_mode', 'contextual')
+            ->whereHas('part.checksheetMachine', fn (Builder $query) => $query
+                ->where('pm_checksheet_id', $checksheet->id)
+                ->whereIn('machine_id', $payload['selected_machine_ids']))
+            ->exists();
+
+        if ($hasContextualStandards) {
+            throw ValidationException::withMessages([
+                'wizard_payload.standards' => 'Checksheet dengan Standard contextual hanya dapat diperbarui melalui kandidat Vue.',
+            ]);
+        }
+    }
+
     public function toWizardPayload(PmChecksheet $checksheet): array
     {
         $selectedMachineIds = [];
@@ -319,6 +395,7 @@ class PmChecksheetService
 
                 $standards[$partId] = $part->standards->map(function (PmChecksheetStandard $standard): array {
                     $payload = [
+                        ...($standard->selection_mode === 'contextual' ? ['id' => (int) $standard->id] : []),
                         'name' => $standard->standard_name,
                         'input_type' => $standard->input_type,
                         'selection_mode' => $standard->selection_mode,
@@ -331,10 +408,15 @@ class PmChecksheetService
                         'is_required' => (bool) $standard->is_required,
                         'is_active' => (bool) $standard->is_active,
                     ];
+                    if ($standard->selection_mode === 'contextual') {
+                        return [...$payload, 'action_members' => $standard->actions->map(fn (PmAction $action): array => [
+                            'id' => (int) $action->id,
+                            'semantic_code' => $action->pivot->semantic_code,
+                        ])->all()];
+                    }
+
                     $actionIds = $standard->actions->pluck('id')->map(fn ($actionId) => (int) $actionId)->values()->all();
 
-                    // Legacy standard tanpa pivot tidak boleh menerima key kosong,
-                    // karena key tersebut berarti pilihan Master Action eksplisit.
                     return $actionIds === [] ? $payload : [...$payload, 'action_ids' => $actionIds];
                 })->all();
             }
@@ -448,6 +530,12 @@ class PmChecksheetService
                 $partKey = (string) ($partRow['id'] ?? '');
 
                 foreach (($standards[$partKey] ?? []) as $standardRow) {
+                    if (isset($standardRow['id']) && ! filter_var($standardRow['id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])) {
+                        throw ValidationException::withMessages([
+                            'wizard_payload.standards' => 'ID standard tidak valid dalam payload checksheet.',
+                        ]);
+                    }
+
                     $standardAttributes = [
                         'input_type' => $standardRow['input_type'],
                         'target_value' => $standardRow['input_type'] === 'number' ? $standardRow['target_value'] : null,
@@ -467,26 +555,156 @@ class PmChecksheetService
                         $standardAttributes['selection_mode'] = $standardRow['selection_mode'];
                     }
 
+                    // Payload contextual hanya sah dengan anggota Condition eksplisit
+                    // dan tanpa format membership legacy.
+                    $selectionMode = $standardAttributes['selection_mode'] ?? null;
+                    if ((array_key_exists('action_members', $standardRow) !== ($selectionMode === 'contextual'))
+                        || ($selectionMode === 'contextual'
+                            && (array_key_exists('action_ids', $standardRow) || array_key_exists('action_options', $standardRow)))
+                    ) {
+                        throw ValidationException::withMessages([
+                            'wizard_payload.standards' => 'Standard contextual wajib memakai action_members tanpa format membership legacy.',
+                        ]);
+                    }
+
                     // Payload dengan action_ids hanya menyinkronkan pivot; kolom
                     // legacy action_options tidak boleh ditulis ulang/dinormalisasi.
-                    if ($standardRow['input_type'] !== 'action' || ! array_key_exists('action_ids', $standardRow)) {
+                    if ($selectionMode !== 'contextual'
+                        && ($standardRow['input_type'] !== 'action' || ! array_key_exists('action_ids', $standardRow))
+                    ) {
                         $standardAttributes['action_options'] = $standardRow['input_type'] === 'action'
                             ? array_values($standardRow['action_options'] ?? [])
                             : null;
                     }
 
-                    $standard = PmChecksheetStandard::query()->updateOrCreate(
-                        [
+                    $standard = null;
+                    if (isset($standardRow['id'])) {
+                        $standard = PmChecksheetStandard::query()
+                            ->whereKey($standardRow['id'])
+                            ->where('pm_checksheet_part_id', $part->id)
+                            ->lockForUpdate()
+                            ->first();
+                        if ($standard === null) {
+                            throw ValidationException::withMessages([
+                                'wizard_payload.standards' => 'Standard yang diedit tidak ditemukan pada part terkait.',
+                            ]);
+                        }
+                    }
+                    // Standard baru dicocokkan dengan nama (kontrak wizard lama),
+                    // sedangkan Standard contextual yang diedit dikenali oleh ID
+                    // agar rename tidak membuat identitas baru. ID juga dipakai
+                    // untuk menolak nama yang sudah dipakai Standard lain.
+                    $standard ??= PmChecksheetStandard::query()
+                        ->where('pm_checksheet_part_id', $part->id)
+                        ->where('standard_name', $standardRow['name'])
+                        ->lockForUpdate()
+                        ->first();
+                    // State tersimpan diperiksa sebelum mutasi: format legacy tidak
+                    // boleh menurunkan atau menghapus Standard contextual beserta
+                    // semantik membership-nya.
+                    if ($standard?->selection_mode === 'contextual' && $selectionMode !== 'contextual') {
+                        throw ValidationException::withMessages([
+                            'wizard_payload.standards' => 'Standard contextual tersimpan hanya dapat diubah melalui format contextual.',
+                        ]);
+                    }
+
+                    if ($standard === null) {
+                        $standard = PmChecksheetStandard::query()->create([
                             'pm_checksheet_part_id' => $part->id,
                             'standard_name' => $standardRow['name'],
-                        ],
-                        $standardAttributes,
-                    );
+                            ...$standardAttributes,
+                        ]);
+                    } else {
+                        $standard->fill(['standard_name' => $standardRow['name'], ...$standardAttributes])->save();
+                    }
 
-                    if ($standardRow['input_type'] === 'action' && array_key_exists('action_ids', $standardRow)) {
-                        // Urutan pilihan pengguna dipertahankan untuk pivot position,
-                        // sedangkan lock selalu ascending by id agar urutan kunci
-                        // Standard → Action seragam dengan PmActionService::deactivate().
+                    if ($standardRow['input_type'] === 'action' && array_key_exists('action_members', $standardRow)) {
+                        $members = $standardRow['action_members'];
+                        $orderedActionIds = array_map('intval', array_column($members, 'id'));
+                        $lockOrderIds = $orderedActionIds;
+                        sort($lockOrderIds, SORT_NUMERIC);
+                        $lockedById = PmAction::query()->whereIn('id', $lockOrderIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+                        if ($lockedById->count() !== count($lockOrderIds)
+                            || $lockedById->contains(fn (PmAction $action): bool => ! in_array($action->category, [PmAction::CATEGORY_CONDITION, PmAction::CATEGORY_MAINTENANCE], true))
+                        ) {
+                            throw ValidationException::withMessages([
+                                'wizard_payload.standards' => 'Pilih Master Action Condition atau Maintenance yang sudah terklasifikasi.',
+                            ]);
+                        }
+
+                        $persistedSemantics = DB::table('pm_checksheet_standard_actions')
+                            ->where('pm_checksheet_standard_id', $standard->id)
+                            ->pluck('semantic_code', 'pm_action_id')
+                            ->all();
+                        $hasCondition = false;
+                        $activeConditionCodes = [];
+                        $activeMemberCount = 0;
+                        foreach ($members as $member) {
+                            $actionId = (int) $member['id'];
+                            $action = $lockedById->get($actionId);
+                            if ($action->category === PmAction::CATEGORY_CONDITION) {
+                                $hasCondition = true;
+                                if (! in_array($member['semantic_code'], ['ok', 'ng'], true)) {
+                                    throw ValidationException::withMessages([
+                                        'wizard_payload.standards' => 'Setiap anggota Condition wajib memiliki penilaian OK atau NG.',
+                                    ]);
+                                }
+                                if ($action->is_active) {
+                                    $activeConditionCodes[] = $member['semantic_code'];
+                                }
+                            } elseif ($member['semantic_code'] !== null) {
+                                throw ValidationException::withMessages([
+                                    'wizard_payload.standards' => 'Anggota Maintenance tidak boleh memiliki penilaian Condition.',
+                                ]);
+                            }
+
+                            // Anggota nonaktif hanya boleh dipertahankan sebagai relasi
+                            // yang sama dengan penilaian tersimpan yang tidak berubah.
+                            if (! $action->is_active
+                                && (! array_key_exists($actionId, $persistedSemantics)
+                                    || $persistedSemantics[$actionId] !== $member['semantic_code'])
+                            ) {
+                                throw ValidationException::withMessages([
+                                    'wizard_payload.standards' => 'Action nonaktif hanya dapat dipertahankan tanpa mengubah penilaian.',
+                                ]);
+                            }
+                            if ($action->is_active) {
+                                $activeMemberCount++;
+                            }
+                        }
+
+                        if ($activeMemberCount === 0) {
+                            throw ValidationException::withMessages([
+                                'wizard_payload.standards' => 'Standard contextual wajib memiliki minimal satu Master Action aktif.',
+                            ]);
+                        }
+
+                        // Maintenance-only tidak memerlukan Condition; jika Condition
+                        // ada, kelengkapan OK/NG dihitung dari Action yang masih aktif.
+                        if ($hasCondition
+                            && (! in_array('ok', $activeConditionCodes, true) || ! in_array('ng', $activeConditionCodes, true))
+                        ) {
+                            throw ValidationException::withMessages([
+                                'wizard_payload.standards' => 'Condition wajib memiliki minimal satu penilaian OK dan satu NG pada Action aktif.',
+                            ]);
+                        }
+
+                        DB::table('pm_checksheet_standard_actions')->where('pm_checksheet_standard_id', $standard->id)->delete();
+                        $now = now();
+                        DB::table('pm_checksheet_standard_actions')->insert(array_map(
+                            fn (array $member, int $index): array => [
+                                'pm_checksheet_standard_id' => $standard->id,
+                                'pm_action_id' => (int) $member['id'],
+                                'position' => $index + 1,
+                                'semantic_code' => $member['semantic_code'],
+                                'created_at' => $now,
+                                'updated_at' => $now,
+                            ],
+                            $members,
+                            array_keys($members),
+                        ));
+                    } elseif ($standardRow['input_type'] === 'action' && array_key_exists('action_ids', $standardRow)) {
+                        // Membership lama tetap disinkronkan melalui kontrak V1.
                         $orderedActionIds = array_values(array_unique(array_map('intval', (array) $standardRow['action_ids'])));
 
                         if ($orderedActionIds === []) {
@@ -495,39 +713,19 @@ class PmChecksheetService
                             ]);
                         }
 
-                        // Opsi nonaktif hanya boleh tetap berada pada Standard yang
-                        // memang sudah memetakan Action itu sebelum update ini.
                         PmChecksheetStandard::query()->whereKey($standard->id)->lockForUpdate()->firstOrFail();
-                        $existingActionIds = DB::table('pm_checksheet_standard_actions')
-                            ->where('pm_checksheet_standard_id', $standard->id)
-                            ->pluck('pm_action_id')
-                            ->map(fn ($actionId): int => (int) $actionId)
-                            ->all();
-
+                        $existingActionIds = DB::table('pm_checksheet_standard_actions')->where('pm_checksheet_standard_id', $standard->id)->pluck('pm_action_id')->map(fn ($actionId): int => (int) $actionId)->all();
                         $lockOrderIds = $orderedActionIds;
                         sort($lockOrderIds, SORT_NUMERIC);
-
-                        $lockedById = PmAction::query()
-                            ->whereIn('id', $lockOrderIds)
-                            ->orderBy('id')
-                            ->lockForUpdate()
-                            ->get()
-                            ->keyBy('id');
-
+                        $lockedById = PmAction::query()->whereIn('id', $lockOrderIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
                         if ($lockedById->count() !== count($lockOrderIds)
                             || $lockedById->contains(fn (PmAction $action): bool => ! $action->is_active && ! in_array($action->id, $existingActionIds, true))
                         ) {
-                            throw ValidationException::withMessages([
-                                'wizard_payload.standards' => 'Master Action terpilih tidak valid atau sudah nonaktif.',
-                            ]);
+                            throw ValidationException::withMessages(['wizard_payload.standards' => 'Master Action terpilih tidak valid atau sudah nonaktif.']);
                         }
-
                         if (! $lockedById->contains(fn (PmAction $action): bool => $action->is_active)) {
-                            throw ValidationException::withMessages([
-                                'wizard_payload.standards' => 'Standard action wajib memiliki minimal 1 Master Action aktif.',
-                            ]);
+                            throw ValidationException::withMessages(['wizard_payload.standards' => 'Standard action wajib memiliki minimal 1 Master Action aktif.']);
                         }
-
                         $actionRows = collect($orderedActionIds)->values()->map(fn (int $actionId, int $position): array => [
                             'pm_checksheet_standard_id' => $standard->id,
                             'pm_action_id' => $actionId,
@@ -535,15 +733,8 @@ class PmChecksheetService
                             'created_at' => now(),
                             'updated_at' => now(),
                         ])->all();
-
-                        // Hapus lalu isi ulang subset terkunci agar perubahan urutan
-                        // tidak bertabrakan dengan unique standard/position.
-                        DB::table('pm_checksheet_standard_actions')
-                            ->where('pm_checksheet_standard_id', $standard->id)
-                            ->delete();
-                        if ($actionRows !== []) {
-                            DB::table('pm_checksheet_standard_actions')->insert($actionRows);
-                        }
+                        DB::table('pm_checksheet_standard_actions')->where('pm_checksheet_standard_id', $standard->id)->delete();
+                        DB::table('pm_checksheet_standard_actions')->insert($actionRows);
                     }
 
                     // Standard yang bukan lagi tipe Action tidak memiliki pilihan

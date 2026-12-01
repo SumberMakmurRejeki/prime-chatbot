@@ -20,6 +20,7 @@ use App\Http\Controllers\Master\MasterMesinController;
 use App\Http\Controllers\Master\MasterPmActionController;
 use App\Http\Controllers\Master\MasterPmChecksheetController;
 use App\Http\Controllers\Master\MasterPmChecksheetVueCandidateController;
+use App\Http\Controllers\Master\PmActionPresetController;
 use App\Http\Controllers\Notification\AdminNotificationController;
 use App\Http\Controllers\PM\MachineLandingController;
 use App\Http\Controllers\PM\PmExecutorController;
@@ -130,8 +131,11 @@ Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): 
     });
 
     Route::middleware('prime.role:admin')->prefix('/pm/master-checksheet')->group(function (): void {
-        Route::get('/', [MasterPmChecksheetController::class, 'index'])->name('master-checksheet.index');
-        Route::get('/create', [MasterPmChecksheetController::class, 'create'])->name('master-checksheet.create');
+        Route::middleware(HandleInertiaRequests::class)->group(function (): void {
+            Route::get('/', [MasterPmChecksheetController::class, 'index'])->name('master-checksheet.index');
+            Route::get('/create', [MasterPmChecksheetController::class, 'create'])->name('master-checksheet.create');
+            Route::get('/{id}/edit', [MasterPmChecksheetController::class, 'edit'])->whereNumber('id')->name('master-checksheet.edit');
+        });
         Route::post('/', [MasterPmChecksheetController::class, 'store'])->name('master-checksheet.store');
         Route::middleware(HandleInertiaRequests::class)->group(function (): void {
             Route::get('/vue-candidate/create', [MasterPmChecksheetVueCandidateController::class, 'createCandidate'])
@@ -165,13 +169,16 @@ Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): 
         Route::patch('/actions/{action}', [MasterPmActionController::class, 'update'])->name('master-checksheet.actions.update');
         Route::patch('/actions/{action}/aktifkan', [MasterPmActionController::class, 'activate'])->name('master-checksheet.actions.activate');
         Route::patch('/actions/{action}/nonaktifkan', [MasterPmActionController::class, 'deactivate'])->name('master-checksheet.actions.deactivate');
+        Route::get('/action-presets', [PmActionPresetController::class, 'index'])->name('master-checksheet.action-presets.index');
+        Route::post('/action-presets', [PmActionPresetController::class, 'store'])->name('master-checksheet.action-presets.store');
+        Route::put('/action-presets/{preset}', [PmActionPresetController::class, 'update'])->name('master-checksheet.action-presets.update');
+        Route::patch('/action-presets/{preset}/toggle', [PmActionPresetController::class, 'toggle'])->name('master-checksheet.action-presets.toggle');
         Route::post('/{id}/reconcile-schedule-dates', [MasterPmChecksheetController::class, 'reconcileScheduleDates'])->name('master-checksheet.reconcile-schedule-dates');
         // Slice 2: preview (tanpa tulis DB) dan apply (dengan transaksi + lock)
         // untuk update jadwal PM dari halaman edit wizard.
         Route::post('/{id}/preview-schedule-update', [MasterPmChecksheetController::class, 'previewScheduleUpdate'])->name('master-checksheet.preview-schedule-update');
         Route::post('/{id}/apply-schedule-update', [MasterPmChecksheetController::class, 'applyScheduleUpdate'])->name('master-checksheet.apply-schedule-update');
         Route::get('/{id}', [MasterPmChecksheetController::class, 'show'])->name('master-checksheet.show');
-        Route::get('/{id}/edit', [MasterPmChecksheetController::class, 'edit'])->name('master-checksheet.edit');
         Route::put('/{id}', [MasterPmChecksheetController::class, 'update'])->name('master-checksheet.update');
         Route::patch('/{id}/nonaktifkan', [MasterPmChecksheetController::class, 'deactivate'])->name('master-checksheet.deactivate');
         Route::patch('/{id}/aktifkan', [MasterPmChecksheetController::class, 'activate'])->name('master-checksheet.activate');

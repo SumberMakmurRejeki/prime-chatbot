@@ -3,6 +3,7 @@
 namespace App\Services\Master;
 
 use App\Models\PmAction;
+use App\Models\PmActionPreset;
 use App\Models\PmChecksheetStandard;
 use App\Services\Auth\ActivityLogService;
 use Illuminate\Database\Eloquent\Builder;
@@ -37,12 +38,16 @@ class PmActionService
         $seen = [];
 
         foreach ($labels as $label) {
-            $canonical = $this->normalizeLabel($label);
-            if (isset($seen[$canonical])) {
+            if (! is_string($label)) {
                 return false;
             }
 
-            $seen[$canonical] = true;
+            $identity = $this->normalizeLabel($label);
+            if ($identity === '' || isset($seen[$identity])) {
+                return false;
+            }
+
+            $seen[$identity] = true;
         }
 
         return true;
@@ -98,45 +103,98 @@ class PmActionService
         return $selected;
     }
 
+    /**
+     * Action baru selalu memperoleh semantic global NULL; penilaian Condition
+     * ditentukan kontekstual pada pivot Preset oleh Admin.
+     */
     public function create(Request $request, string $label): PmAction
     {
         $canonical = $this->validatedLabel($label);
-
-        try {
-            $action = PmAction::query()->create([
-                'action_label' => $canonical,
-                'is_active' => true,
-            ]);
-        } catch (QueryException $exception) {
-            if ($this->isLabelUniqueViolation($exception)) {
-                throw ValidationException::withMessages(['action_label' => 'Master Action dengan label tersebut sudah tersedia.']);
-            }
-            throw $exception;
+        $category = $request->input('category');
+        if (! in_array($category, [PmAction::CATEGORY_CONDITION, PmAction::CATEGORY_MAINTENANCE], true)) {
+            throw ValidationException::withMessages(['category' => 'Kategori Action wajib dipilih sebagai Condition atau Maintenance.']);
         }
 
-        $this->activityLog->log(
-            request: $request,
-            moduleName: 'master_action',
-            action: 'create',
-            description: sprintf('Create Master Action %s', $action->action_label),
-            tableName: 'pm_actions',
-            recordId: $action->id,
-            newValues: $this->auditValues($action),
-        );
+        if ($request->input('semantic_code') !== null) {
+            throw ValidationException::withMessages(['semantic_code' => 'Action baru tidak boleh memiliki semantic_code global.']);
+        }
 
-        return $action;
+        return DB::transaction(function () use ($request, $canonical, $category): PmAction {
+            try {
+                $action = PmAction::query()->create([
+                    'action_label' => $canonical,
+                    'category' => $category,
+                    'semantic_code' => null,
+                    'is_active' => true,
+                ]);
+            } catch (QueryException $exception) {
+                if ($this->isLabelUniqueViolation($exception)) {
+                    throw ValidationException::withMessages(['action_label' => 'Master Action dengan label tersebut sudah tersedia.']);
+                }
+                throw $exception;
+            }
+
+            $this->activityLog->log(
+                request: $request,
+                moduleName: 'master_action',
+                action: 'create',
+                description: sprintf('Create Master Action %s', $action->action_label),
+                tableName: 'pm_actions',
+                recordId: $action->id,
+                newValues: $this->auditValues($action),
+            );
+
+            return $action;
+        }, attempts: 3);
     }
 
+    /**
+     * Memperbarui label dan kategori tanpa mengubah semantic global historis.
+     * Relasi Preset dan Standard tetap utuh ketika Legacy diklasifikasikan.
+     *
+     * @throws ValidationException
+     */
     public function update(Request $request, PmAction $action, string $label): PmAction
     {
+        if ($request->input('semantic_code') !== null) {
+            throw ValidationException::withMessages(['semantic_code' => 'Semantic global tidak dapat diubah melalui update Action.']);
+        }
+
         $canonical = $this->validatedLabel($label);
 
         return DB::transaction(function () use ($request, $action, $canonical): PmAction {
+            // Kunci Action terlebih dahulu; pemeriksaan membership tidak boleh
+            // mengambil lock Standard yang berlawanan dengan alur Checksheet.
             $locked = PmAction::query()->whereKey($action->id)->lockForUpdate()->firstOrFail();
-            $oldValues = $this->auditValues($locked);
+            $category = (string) $request->input('category', $locked->category);
+            $this->validateClassification($locked, $category);
 
+            $categoryChanged = $category !== (string) $locked->category;
+            if ($categoryChanged) {
+                // Pivot Preset dan Standard menyimpan kategori/posisi; perubahan
+                // kategori akan membuat relasi lama tidak konsisten.
+                if ($locked->presets()->lockForUpdate()->exists()) {
+                    throw ValidationException::withMessages(['category' => 'Action yang sudah dipakai Preset tidak dapat diubah kategorinya.']);
+                }
+                if ($locked->category !== PmAction::CATEGORY_LEGACY && $locked->standards()->exists()) {
+                    throw ValidationException::withMessages(['category' => 'Action yang sudah dipakai Standard tidak dapat diubah kategorinya.']);
+                }
+                // Klasifikasi Legacy diizinkan, tetapi penilaian contextual yang
+                // tersimpan tetap harus sesuai kategori baru.
+                if ($locked->category === PmAction::CATEGORY_LEGACY) {
+                    $this->assertStandardMembershipAcceptsCategory($locked, $category);
+                }
+            }
+            if ($category === PmAction::CATEGORY_MAINTENANCE && $locked->semantic_code !== null) {
+                throw ValidationException::withMessages(['category' => 'Action dengan semantic global historis tidak dapat menjadi Maintenance.']);
+            }
+            if ($canonical === $locked->action_label && ! $categoryChanged) {
+                return $locked;
+            }
+
+            $oldValues = $this->auditValues($locked);
             try {
-                $locked->forceFill(['action_label' => $canonical])->save();
+                $locked->forceFill(['action_label' => $canonical, 'category' => $category])->save();
             } catch (QueryException $exception) {
                 if ($this->isLabelUniqueViolation($exception)) {
                     throw ValidationException::withMessages(['action_label' => 'Master Action dengan label tersebut sudah tersedia.']);
@@ -156,7 +214,49 @@ class PmActionService
             );
 
             return $locked;
-        });
+        }, attempts: 3);
+    }
+
+    /** Memastikan kategori target sah dan Legacy tidak dipulihkan. */
+    private function validateClassification(PmAction $action, string $category): void
+    {
+        if (! in_array($category, [PmAction::CATEGORY_LEGACY, PmAction::CATEGORY_CONDITION, PmAction::CATEGORY_MAINTENANCE], true)) {
+            throw ValidationException::withMessages(['category' => 'Kategori Action tidak valid.']);
+        }
+
+        if ($category === PmAction::CATEGORY_LEGACY && $action->category !== PmAction::CATEGORY_LEGACY) {
+            throw ValidationException::withMessages(['category' => 'Action yang sudah diklasifikasikan tidak dapat dikembalikan ke Legacy.']);
+        }
+
+        if ($category !== PmAction::CATEGORY_LEGACY && $action->category === PmAction::CATEGORY_LEGACY && ! $action->is_active) {
+            throw ValidationException::withMessages(['category' => 'Action Legacy nonaktif tidak dapat diklasifikasikan.']);
+        }
+    }
+
+    /**
+     * Memastikan klasifikasi Action Legacy tidak mengubah makna membership
+     * pada Standard contextual aktif yang sudah tersimpan.
+     */
+    private function assertStandardMembershipAcceptsCategory(PmAction $action, string $category): void
+    {
+        $memberships = DB::table('pm_checksheet_standard_actions as membership')
+            ->join('pm_checksheet_standards as standard', 'standard.id', '=', 'membership.pm_checksheet_standard_id')
+            ->where('membership.pm_action_id', $action->id)
+            ->where('standard.selection_mode', 'contextual')
+            ->where('standard.is_active', true)
+            ->get(['membership.semantic_code']);
+
+        foreach ($memberships as $membership) {
+            $valid = $category === PmAction::CATEGORY_CONDITION
+                ? in_array($membership->semantic_code, PmAction::CONDITION_CODES, true)
+                : $membership->semantic_code === null;
+
+            if (! $valid) {
+                throw ValidationException::withMessages([
+                    'category' => 'Kategori Action tidak sesuai dengan membership Standard contextual yang masih aktif.',
+                ]);
+            }
+        }
     }
 
     public function activate(Request $request, PmAction $action): PmAction
@@ -167,8 +267,6 @@ class PmActionService
     public function deactivate(Request $request, PmAction $action): PmAction
     {
         return DB::transaction(function () use ($request, $action): PmAction {
-            // Lock standard terlebih dahulu, lalu action, agar seragam dengan
-            // sinkronisasi subset dan Start snapshot pada Package 2/3.
             $standardIds = PmChecksheetStandard::query()
                 ->where('input_type', 'action')
                 ->whereHas('actions', fn (Builder $query) => $query->whereKey($action->id))
@@ -177,17 +275,62 @@ class PmActionService
                 ->lockForUpdate()
                 ->pluck('id');
             $locked = PmAction::query()->whereKey($action->id)->lockForUpdate()->firstOrFail();
+            $activePreset = PmActionPreset::query()
+                ->join('pm_action_preset_actions', 'pm_action_preset_actions.pm_action_preset_id', '=', 'pm_action_presets.id')
+                ->where('pm_action_preset_actions.pm_action_id', $locked->id)
+                ->where('pm_action_presets.is_active', true)
+                ->orderBy('pm_action_presets.id')
+                ->lockForUpdate()
+                ->first(['pm_action_presets.id', 'pm_action_presets.preset_name']);
+            if ($activePreset) {
+                throw ValidationException::withMessages([
+                    'action' => sprintf('Master Action masih digunakan oleh Preset aktif "%s".', $activePreset->preset_name),
+                ]);
+            }
 
             foreach ($standardIds as $standardId) {
-                $hasOtherActive = DB::table('pm_checksheet_standard_actions as pcsa')
+                $standard = PmChecksheetStandard::query()->whereKey($standardId)->first(['selection_mode']);
+                $remainingMembers = DB::table('pm_checksheet_standard_actions as pcsa')
                     ->join('pm_actions as pa', 'pa.id', '=', 'pcsa.pm_action_id')
                     ->where('pcsa.pm_checksheet_standard_id', $standardId)
                     ->where('pa.id', '!=', $locked->id)
                     ->where('pa.is_active', true)
-                    ->exists();
-                if (! $hasOtherActive) {
+                    ->get(['pa.category', 'pcsa.semantic_code']);
+
+                if ($standard?->selection_mode !== 'contextual') {
+                    if ($remainingMembers->isEmpty()) {
+                        throw ValidationException::withMessages([
+                            'action' => 'Master Action tidak dapat dinonaktifkan karena menjadi opsi aktif terakhir pada standard action.',
+                        ]);
+                    }
+
+                    continue;
+                }
+
+                // Contextual membership tidak boleh kosong walaupun seluruh sisa
+                // anggota termasuk Maintenance.
+                if ($remainingMembers->isEmpty()) {
                     throw ValidationException::withMessages([
-                        'action' => 'Master Action tidak dapat dinonaktifkan karena menjadi opsi aktif terakhir pada standard action.',
+                        'action' => 'Master Action tidak dapat dinonaktifkan karena menjadi anggota aktif terakhir pada standard action.',
+                    ]);
+                }
+
+                $hasConditionMembership = DB::table('pm_checksheet_standard_actions as pcsa')
+                    ->join('pm_actions as pa', 'pa.id', '=', 'pcsa.pm_action_id')
+                    ->where('pcsa.pm_checksheet_standard_id', $standardId)
+                    ->where('pa.category', PmAction::CATEGORY_CONDITION)
+                    ->exists();
+                $remainingConditionCodes = $remainingMembers
+                    ->where('category', PmAction::CATEGORY_CONDITION)
+                    ->pluck('semantic_code')
+                    ->all();
+                // Keberadaan kelompok Condition mengikuti seluruh pivot tersimpan,
+                // sedangkan kelengkapannya dihitung hanya dari anggota aktif tersisa.
+                if ($hasConditionMembership
+                    && (! in_array('ok', $remainingConditionCodes, true) || ! in_array('ng', $remainingConditionCodes, true))
+                ) {
+                    throw ValidationException::withMessages([
+                        'action' => 'Master Action tidak dapat dinonaktifkan karena akan menghilangkan penilaian OK atau NG pada standard Condition.',
                     ]);
                 }
             }
@@ -197,7 +340,7 @@ class PmActionService
             $this->logTransition($request, 'deactivate', $locked, $oldValues);
 
             return $locked;
-        });
+        }, attempts: 3);
     }
 
     /** @return Builder<PmAction> */
@@ -217,7 +360,7 @@ class PmActionService
             $this->logTransition($request, $isActive ? 'activate' : 'deactivate', $locked, $oldValues);
 
             return $locked;
-        });
+        }, attempts: 3);
     }
 
     protected function validatedLabel(string $label): string
@@ -233,12 +376,14 @@ class PmActionService
         return $canonical;
     }
 
-    /** @return array{action_label:string,is_active:bool} */
+    /** @return array{action_label:string,is_active:bool,category:string,semantic_code:?string} */
     protected function auditValues(PmAction $action): array
     {
         return [
             'action_label' => (string) $action->action_label,
             'is_active' => (bool) $action->is_active,
+            'category' => (string) $action->category,
+            'semantic_code' => $action->semantic_code,
         ];
     }
 
@@ -272,6 +417,6 @@ class PmActionService
             || (int) ($exception->errorInfo[1] ?? 0) === 1062;
 
         return $isDuplicate
-            && (str_contains($evidence, 'pm_actions_label_unique') || str_contains($evidence, 'action_label'));
+            && (str_contains($evidence, 'pm_actions_label_unique') || str_contains($evidence, 'pm_actions.action_label'));
     }
 }

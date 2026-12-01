@@ -35,6 +35,8 @@ class PmExecution extends Model
         'checksheet_name_snapshot',
         // Marker definisi beku (pm_execution_items) saat Mulai PM.
         'definition_snapshot_at',
+        // Identitas Checksheet beku tanpa foreign key agar histori tetap utuh.
+        'checksheet_id_snapshot',
     ];
 
     protected function casts(): array
@@ -44,6 +46,7 @@ class PmExecution extends Model
             'started_at' => 'datetime',
             'submitted_at' => 'datetime',
             'definition_snapshot_at' => 'datetime',
+            'checksheet_id_snapshot' => 'integer',
             'approved_at' => 'datetime',
         ];
     }
@@ -86,6 +89,15 @@ class PmExecution extends Model
     public function scopeByStatus(Builder $query, string $status): void
     {
         $query->where('status', $status);
+    }
+
+    /**
+     * Execution V2 selalu membekukan identitas Checksheet saat Mulai; execution
+     * legacy tidak pernah menulis kolom ini meski snapshot item dibuat belakangan.
+     */
+    public function hasV2Definition(): bool
+    {
+        return $this->checksheet_id_snapshot !== null;
     }
 
     public function scopeByDateRange(Builder $query, string $startDate, string $endDate): void

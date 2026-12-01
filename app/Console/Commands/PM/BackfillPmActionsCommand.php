@@ -37,8 +37,13 @@ class BackfillPmActionsCommand extends Command
     {
         $apply = (bool) $this->option('apply');
 
+        // Standard contextual menyimpan penilaian per Standard; writer legacy
+        // tidak boleh menimpanya dengan mapping label dari JSON lama.
         $standardIds = PmChecksheetStandard::query()
             ->where('input_type', 'action')
+            ->where(function ($query): void {
+                $query->whereNull('selection_mode')->orWhere('selection_mode', '!=', 'contextual');
+            })
             ->orderBy('id')
             ->pluck('id');
 

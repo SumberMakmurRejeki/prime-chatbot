@@ -130,14 +130,48 @@ export interface MasterMachineProps extends PageProps {
 }
 
 /** Kontrak props halaman Master Action; Laravel tetap otoritas validasi dan lifecycle. */
+export type MasterActionCategory = 'legacy_unclassified' | 'condition' | 'maintenance';
+export type MasterActionConditionCode = 'ok' | 'ng';
+export type PresetActionCategory = Exclude<MasterActionCategory, 'legacy_unclassified'>;
+
 export interface MasterAction {
     id: number;
     action_label: string;
+    category: MasterActionCategory;
+    semantic_code: MasterActionConditionCode | null;
     is_active: boolean;
     update_url: string;
     activate_url: string;
     deactivate_url: string;
 }
+
+/** Item katalog Action yang tersedia untuk dipilih ke Preset. */
+export interface PresetActionCatalogItem {
+    id: number;
+    action_label: string;
+    category: MasterActionCategory;
+    is_active?: boolean;
+}
+
+/** Anggota Preset dengan penilaian kontekstual dari pivot Preset. */
+export interface PresetActionMember extends PresetActionCatalogItem {
+    semantic_code: MasterActionConditionCode | null;
+}
+
+export interface MasterActionPreset {
+    id: number;
+    preset_name: string;
+    description: string | null;
+    is_active: boolean;
+    actions: PresetActionMember[];
+}
+
+export interface MasterActionPresetPage {
+    data: MasterActionPreset[];
+    current_page: number;
+    last_page: number;
+}
+
 
 export interface MasterActionProps extends PageProps {
     auth: AuthProps;
@@ -154,8 +188,13 @@ export interface MasterActionProps extends PageProps {
         next_page_url: string | null;
         prev_page_url: string | null;
     };
-    filters: { search: string; status: 'all' | 'active' | 'inactive' };
+    filters: { search: string; status: 'all' | 'active' | 'inactive'; category: 'all' | MasterActionCategory };
     storeUrl: string;
+    presetActions: PresetActionCatalogItem[];
+    presetIndexUrl: string;
+    presetStoreUrl: string;
+    presetUpdateUrlTemplate: string;
+    presetToggleUrlTemplate: string;
     flash: { success: string | null; error: string | null };
     errors: Record<string, string>;
     notificationEndpoints: NotificationEndpoints | null;
@@ -180,10 +219,25 @@ export interface ChecksheetCandidateMachine {
     location: string | null;
 }
 
+export type ChecksheetConditionCode = 'ok' | 'ng';
+
 export interface ChecksheetCandidateAction {
     id: number;
     action_label: string;
+    category: MasterActionCategory;
     is_active: boolean;
+}
+
+export interface ChecksheetActionMember {
+    id: number;
+    semantic_code: ChecksheetConditionCode | null;
+    position?: number;
+}
+
+export interface ChecksheetCandidatePreset {
+    id: number;
+    preset_name: string;
+    actions: ChecksheetActionMember[];
 }
 
 export interface ChecksheetCandidate {
@@ -198,7 +252,7 @@ export interface ChecksheetCandidate {
 export interface WizardPayload {
     selected_machine_ids: number[];
     parts: Record<string, { id: string; name: string; description?: string }[]>;
-    standards: Record<string, unknown[]>;
+    standards: Record<string, (Record<string, unknown> & { draftKey?: string })[]>;
     schedule: {
         frequency_type: string;
         weekly_days: number[];
@@ -226,6 +280,45 @@ export interface ChecksheetCandidateProps extends PageProps {
     previewUrl: string | null;
     applyUrl: string | null;
     indexUrl: string;
+    presetIndexUrl: string;
     actionStoreUrl: string;
     notificationEndpoints: NotificationEndpoints;
+}
+
+export interface ChecksheetIndexRow {
+    id: number;
+    code: string;
+    name: string;
+    is_active: boolean;
+    machine_count: number;
+    part_count: number;
+    standard_count: number;
+    schedule_label: string | null;
+    show_url: string;
+    edit_url: string;
+    status_url: string;
+    delete_url: string;
+}
+
+export interface ChecksheetIndexProps extends PageProps {
+    auth: AuthProps;
+    manageAi: boolean;
+    notificationEndpoints: NotificationEndpoints;
+    checksheets: {
+        data: ChecksheetIndexRow[];
+        current_page: number;
+        last_page: number;
+        per_page: number;
+        total: number;
+    };
+    filters: {
+        search: string;
+        status: string;
+        location_id: number | null;
+        machine_id: number | null;
+    };
+    locations: { id: number; name: string }[];
+    machines: { id: number; code: string; name: string }[];
+    urls: { index: string; create: string; actions: string };
+    flash: { success: string | null; error: string | null };
 }

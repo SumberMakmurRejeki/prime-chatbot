@@ -22,3 +22,51 @@ export declare function buildCandidateApplyRequest(
 ): CandidateApplyRequest;
 
 export declare function normalizeCandidateStandards(input: unknown): Record<string, Record<string, unknown>[]>;
+
+export declare function serializeCandidateStandards(input: Record<string, unknown[]>): Record<string, Record<string, unknown>[]>;
+
+export declare function duplicateCandidateStandard(
+    source: Record<string, unknown>,
+    standards: unknown[],
+): Record<string, unknown>;
+
+export declare function presetMembersForDraft(
+    preset: { actions?: { id: unknown; semantic_code?: unknown }[] } | null,
+    catalog: unknown[],
+): { id: number; semantic_code: 'ok' | 'ng' | null }[];
+
+export declare function createCandidateStandardDraftKey(id?: unknown): string;
+
+export declare function withCandidateStandardDraftKeys(
+    standards: Record<string, unknown[]>,
+): Record<string, (Record<string, unknown> & { draftKey: string })[]>;
+
+export declare function duplicateCandidatePart(
+    part: { id?: unknown; name?: string; description?: string },
+    standards: unknown[],
+    existingParts: { name?: string }[],
+    partId: string,
+): { part: { id: string; name: string; description: string }; standards: Record<string, unknown>[] };
+
+export interface StandardActionCondition {
+    label: string;
+    assessment: string | null;
+}
+
+export interface StandardActionGroups {
+    condition: string[];
+    conditionEntries: StandardActionCondition[];
+    maintenance: string[];
+}
+
+export declare function groupStandardActions(
+    standard: Record<string, unknown>,
+    catalog: unknown[],
+): StandardActionGroups;
+
+export declare function candidateStandardSummary(
+    standard: Record<string, unknown>,
+    catalog: unknown[],
+): string;
+export declare function candidateRangeGuidance(standard: Record<string, unknown>): string;
+export declare function candidateErrorStep(errors: Record<string, unknown>): number;
