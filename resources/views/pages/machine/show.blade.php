@@ -6,8 +6,14 @@
     :show-operator-bottom-actions="false"
 >
     @php
-        $lastPmStatusLabel = $lastPm ? \Illuminate\Support\Str::headline((string) $lastPm->status) : 'Belum ada data';
-        $nextPmStatusLabel = $nextPm ? \Illuminate\Support\Str::headline((string) $nextPm->status) : 'Tidak ada jadwal';
+        // Label status Indonesia berasal dari satu sumber di controller agar
+        // profil Admin (Blade) dan Operator (Inertia) memakai copy yang sama.
+        $lastPmStatusLabel = $lastPm
+            ? \App\Http\Controllers\PM\MachineLandingController::statusLabel((string) $lastPm->status)
+            : 'Belum ada data';
+        $nextPmStatusLabel = $nextPm
+            ? \App\Http\Controllers\PM\MachineLandingController::statusLabel((string) $nextPm->status)
+            : 'Tidak ada jadwal';
         $openBreakdownCount = $openBreakdowns->count();
         $machineNameLength = \Illuminate\Support\Str::length((string) $machine->machine_name);
         $machineTitleClass = match (true) {

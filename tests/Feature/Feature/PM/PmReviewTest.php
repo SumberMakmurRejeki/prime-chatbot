@@ -27,6 +27,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Inertia\Testing\AssertableInertia as Assert;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -247,6 +248,32 @@ class PmReviewTest extends TestCase
         $response->assertOk();
         $response->assertSee('Kondisi Gearbox', false);
         $response->assertSee('Suhu Bearing', false);
+    }
+
+    public function test_review_detail_shows_item_bound_media_with_part_metadata(): void
+    {
+        Storage::disk('public')->put('pm-execution-media/item-bound.jpg', 'file-content');
+        PmExecutionMedia::query()->create([
+            'pm_execution_id' => $this->execution->id,
+            'pm_execution_item_id' => $this->actionItem->id,
+            'pm_checksheet_part_id' => $this->part->id,
+            'part_name_snapshot' => $this->actionItem->part_name_snapshot,
+            'file_type' => 'photo',
+            'file_path' => 'pm-execution-media/item-bound.jpg',
+            'original_file_path' => 'pm-execution-media/item-bound.jpg',
+            'file_name' => 'item-bound.jpg',
+            'mime_type' => 'image/jpeg',
+            'file_size' => 1000,
+            'original_file_size' => 1000,
+            'compressed_file_size' => 1000,
+            'uploaded_by' => $this->operator->id,
+            'uploaded_by_name_snapshot' => $this->operator->name,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->get("/pm/review/{$this->execution->id}")
+            ->assertOk()
+            ->assertSee('item-bound.jpg', false);
     }
 
     public function test_only_admin_can_access_pm_review_pages(): void
@@ -1892,10 +1919,14 @@ class PmReviewTest extends TestCase
             'review_note' => 'Tetap menunggu review',
         ])->assertRedirect("/pm/review/{$this->execution->id}");
 
+        // Profil Operator Inertia membawa tanggal ISO; format tampilan dihitung
+        // komponen, jadi kontrak yang diuji adalah nilai submittedDate.
         $this->actingAs($this->operator)
             ->get("/machines/{$this->machine->machine_code}")
             ->assertOk()
-            ->assertSee($updatedSubmittedAt->translatedFormat('d M Y'));
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Machine/Show')
+                ->where('lastPm.submittedDate', $updatedSubmittedAt->toDateString()));
     }
 
     public function test_admin_can_approve_pm_review(): void

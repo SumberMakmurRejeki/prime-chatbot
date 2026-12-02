@@ -322,3 +322,86 @@ export interface ChecksheetIndexProps extends PageProps {
     urls: { index: string; create: string; actions: string };
     flash: { success: string | null; error: string | null };
 }
+
+export interface ExecutorActionOption {
+    action_id: number;
+    label: string;
+    semantic_code: string | null;
+}
+
+export interface ExecutorContextualResult {
+    version: string;
+    selection_mode: string;
+    condition_actions: ExecutorActionOption[];
+    maintenance_actions: ExecutorActionOption[];
+    result: {
+        condition_action_id: number | null;
+        condition_semantic_code: string | null;
+        maintenance_state: 'performed' | 'none' | null;
+        maintenance_action_ids: number[];
+    };
+}
+
+/** Media dokumentasi Standard pada eksekusi V2; bentuk sama untuk semua konteks baca. */
+export interface ExecutorMedia {
+    id: number;
+    fileName: string;
+    fileType: 'photo' | 'video';
+    fileSize: number;
+    url: string;
+}
+
+export interface ExecutorStandard {
+    id: number;
+    name: string;
+    inputType: 'action' | 'number' | 'range';
+    selectionMode: 'single' | 'multiple' | 'contextual' | null;
+    required: boolean;
+    actionOptions: (string | ExecutorActionOption)[];
+    selectedActions: string[];
+    actionValue: string | null;
+    numberValue: string | number | null;
+    targetValue: string | number | null;
+    minValue: string | number | null;
+    maxValue: string | number | null;
+    unit: string | null;
+    warningMessage: string | null;
+    isWarning: boolean;
+    standardNote: string | null;
+    description: string | null;
+    contextual: ExecutorContextualResult | null;
+    media: ExecutorMedia[];
+}
+
+export interface ExecutorPart {
+    id: number | null;
+    key: string;
+    name: string;
+    description: string | null;
+    note: string | null;
+    standards: ExecutorStandard[];
+    historicalMedia: ExecutorMedia[];
+}
+
+export interface ExecutorProps extends PageProps {
+    mode: 'preview' | 'execution';
+    machine: { code: string; name: string; location: string; is_active: boolean };
+    identity: {
+        occurrence: { id: number; scheduled_date: string | null; status: string | null };
+        execution: { id: number; revision: number; status: string; operator_name: string | null; definition_version: string } | null;
+    };
+    checksheet: { code: string; name: string };
+    scheduledDate: string | null;
+    expectedOccurrenceId: number;
+    execution: { id: number; revision: number; status: string; operatorName: string | null } | null;
+    parts: (ExecutorPart | { part_id: number | null; name: string; standard_count: number; required_count: number })[];
+    unassignedMedia: (ExecutorMedia & { partNameSnapshot: string | null })[];
+    startUrl: string | null;
+    draftUrl: string | null;
+    submitUrl: string | null;
+    uploadUrl: string;
+    mediaDeleteUrlTemplate: string;
+    returnUrl: string;
+    showUrl: string;
+    flash: { success: string | null; error: string | null };
+}

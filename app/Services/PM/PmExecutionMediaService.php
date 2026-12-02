@@ -4,7 +4,6 @@ namespace App\Services\PM;
 
 use App\Models\PmChecksheetPart;
 use App\Models\PmExecution;
-use App\Models\PmExecutionItem;
 use App\Models\PmExecutionMedia;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
@@ -15,6 +14,20 @@ use Illuminate\Validation\ValidationException;
 
 class PmExecutionMediaService
 {
+    /**
+     * Allowlist MIME untuk media V2; jalur legacy tetap memakai kebijakan lama.
+     *
+     * @var array<int, string>
+     */
+    private const V2_MEDIA_MIME_ALLOWLIST = [
+        'image/jpeg',
+        'image/png',
+        'image/webp',
+        'video/mp4',
+        'video/webm',
+        'video/quicktime',
+    ];
+
     /**
      * Menyimpan media untuk execution canonical dan memvalidasi identitas V2.
      *
@@ -32,6 +45,7 @@ class PmExecutionMediaService
         ?int $partId = null,
         ?int $expectedExecutionId = null,
         ?int $machineId = null,
+        ?int $executionItemId = null,
         ?string &$storedPath = null,
     ): PmExecutionMedia {
         // Path harus berasal dari operasi ini; jangan mempercayai nilai lama
@@ -39,6 +53,8 @@ class PmExecutionMediaService
         $storedPath = null;
 
         $mimeType = (string) $file->getMimeType();
+        $fileType = null;
+        $maxSize = null;
 
         if (str_starts_with($mimeType, 'image/')) {
             $fileType = 'photo';
@@ -46,15 +62,11 @@ class PmExecutionMediaService
         } elseif (str_starts_with($mimeType, 'video/')) {
             $fileType = 'video';
             $maxSize = 50 * 1024 * 1024;
-        } else {
-            throw ValidationException::withMessages([
-                'media_files' => 'File harus berupa foto atau video.',
-            ]);
         }
 
         $fileSize = (int) $file->getSize();
 
-        if ($fileSize > $maxSize) {
+        if ($fileType !== null && $fileSize > $maxSize) {
             throw ValidationException::withMessages([
                 'media_files' => $fileType === 'photo'
                     ? 'Ukuran foto maksimal 5 MB.'
@@ -63,7 +75,7 @@ class PmExecutionMediaService
         }
 
         try {
-            return DB::transaction(function () use ($execution, $part, $partId, $file, $operator, $note, $fileType, $mimeType, $fileSize, $expectedExecutionId, $machineId, &$storedPath): PmExecutionMedia {
+            return DB::transaction(function () use ($execution, $part, $partId, $file, $operator, $note, $fileType, $mimeType, $fileSize, $expectedExecutionId, $machineId, $executionItemId, &$storedPath): PmExecutionMedia {
                 // Kunci execution lebih dahulu agar upload stale tidak mendahului submit.
                 $lockedExecution = PmExecution::query()
                     ->lockForUpdate()
@@ -87,24 +99,48 @@ class PmExecutionMediaService
                     ]);
                 }
 
-                // Part harus berasal dari definisi beku bila execution sudah memiliki
-                // snapshot, bukan dari master checksheet yang mungkin sudah berubah.
-                $requestedPartId = $partId ?? $part?->id;
-                $partNameSnapshot = null;
-                if ($requestedPartId) {
-                    if ($lockedExecution->hasV2Definition()) {
-                        $frozenItem = PmExecutionItem::query()
-                            ->where('pm_execution_id', $lockedExecution->id)
-                            ->where('pm_checksheet_part_id', $requestedPartId)
-                            ->orderBy('id')
-                            ->first();
-                        if (! $frozenItem) {
-                            throw ValidationException::withMessages([
-                                'part_id' => 'Part media tidak terdapat pada snapshot execution PM.',
-                            ]);
-                        }
-                        $partNameSnapshot = $frozenItem->part_name_snapshot;
-                    } else {
+                $persistedExecutionItemId = null;
+
+                if ($lockedExecution->hasV2Definition()) {
+                    if ($executionItemId === null) {
+                        throw ValidationException::withMessages([
+                            'execution_item_id' => 'Item pemeriksaan wajib dikirim untuk media PM V2.',
+                        ]);
+                    }
+
+                    $frozenItem = $lockedExecution->items()
+                        ->whereKey($executionItemId)
+                        ->first();
+
+                    if (! $frozenItem?->hasV2Definition()) {
+                        throw ValidationException::withMessages([
+                            'execution_item_id' => 'Standard media tidak sesuai dengan pemeriksaan ini.',
+                        ]);
+                    }
+
+                    if (! in_array($mimeType, self::V2_MEDIA_MIME_ALLOWLIST, true)) {
+                        throw ValidationException::withMessages([
+                            'media_file' => 'Format media tidak didukung. Gunakan foto JPG, PNG, WebP atau video MP4, WebM, MOV.',
+                        ]);
+                    }
+
+                    $persistedExecutionItemId = (int) $frozenItem->id;
+                    $requestedPartId = $frozenItem->pm_checksheet_part_id !== null
+                        ? (int) $frozenItem->pm_checksheet_part_id
+                        : null;
+                    $partNameSnapshot = (string) $frozenItem->part_name_snapshot;
+                } else {
+                    if ($fileType === null) {
+                        throw ValidationException::withMessages([
+                            'media_files' => 'File harus berupa foto atau video.',
+                        ]);
+                    }
+
+                    // Part harus berasal dari checksheet occurrence; client item id
+                    // pada execution legacy sengaja diabaikan.
+                    $requestedPartId = $partId ?? $part?->id;
+                    $partNameSnapshot = null;
+                    if ($requestedPartId) {
                         $lockedExecution->loadMissing('scheduleDate.schedule.checksheetMachine');
                         $checksheetMachineId = $lockedExecution->scheduleDate?->schedule?->pm_checksheet_machine_id;
                         $resolvedPart = PmChecksheetPart::query()
@@ -131,13 +167,13 @@ class PmExecutionMediaService
 
                 return PmExecutionMedia::query()->create([
                     'pm_execution_id' => $lockedExecution->id,
-                    'pm_execution_item_id' => null,
+                    'pm_execution_item_id' => $persistedExecutionItemId,
                     'pm_checksheet_part_id' => $requestedPartId,
                     'part_name_snapshot' => $partNameSnapshot,
                     'file_type' => $fileType,
                     'file_path' => $storedPath,
                     'original_file_path' => $storedPath,
-                    'file_name' => $file->getClientOriginalName(),
+                    'file_name' => mb_substr((string) $file->getClientOriginalName(), 0, 150),
                     'mime_type' => $mimeType,
                     'file_size' => $fileSize,
                     'original_file_size' => $fileSize,

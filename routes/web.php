@@ -53,15 +53,15 @@ Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): 
         ->name('dashboard');
     Route::get('/machine-access', [MachineAccessController::class, 'create'])
         ->name('machine-access')
-        ->middleware('prime.role:operator');
+        ->middleware([HandleInertiaRequests::class, 'prime.role:operator']);
     Route::post('/machine-access', [MachineAccessController::class, 'store'])
         ->name('machine-access.store')
         ->middleware('prime.role:operator');
     Route::get('/machines/{machine}', [MachineLandingController::class, 'show'])
-        ->middleware('prime.role:admin,operator')
+        ->middleware([HandleInertiaRequests::class, 'prime.role:admin,operator'])
         ->name('machines.show');
     Route::get('/pm/executor/{machine}', [PmExecutorController::class, 'show'])
-        ->middleware('prime.role:operator')
+        ->middleware([HandleInertiaRequests::class, 'prime.role:operator'])
         ->name('pm-executor.show');
     Route::post('/pm/executor/{machine}/start', [PmExecutorController::class, 'start'])
         ->middleware('prime.role:operator')

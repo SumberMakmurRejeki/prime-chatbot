@@ -53,13 +53,15 @@ class PmExecutionService
      *   checksheet_code: string,
      *   checksheet_name: string,
      *   parts: array<int, array{part_id: ?int, name: string, note: ?string, note_key: string, items: array<int, array<string, mixed>>}>,
-     *   item_key_mode: 'snapshot'|'legacy',
-     *   media_by_part: array<int, Collection<int, PmExecutionMedia>>
+     *   media_by_part: array<int|string, Collection<int, PmExecutionMedia>>,
+     *   media_by_item: array<int, array<int, PmExecutionMedia>>,
+     *   historical_media_by_part: array<int, array<int, PmExecutionMedia>>,
+     *   unassigned_media: array<int, PmExecutionMedia>
      * }
      *
      * @throws ValidationException
      */
-    public function getExecutorContext(Machine $machine): array
+    public function getExecutorContext(Machine $machine, bool $allowV2Preview = false): array
     {
         $scheduleDate = $this->findScheduleDateForExecutor($machine);
         $execution = $this->findCanonicalExecution($machine, $scheduleDate, false);
@@ -94,7 +96,12 @@ class PmExecutionService
             ]);
         }
         $itemKeyMode = $execution && $execution->definition_snapshot_at !== null ? 'snapshot' : 'legacy';
-        $parts = $this->executorDefinitionParts($scheduleDate, $execution, $itemKeyMode);
+        $parts = $this->executorDefinitionParts(
+            $scheduleDate,
+            $execution,
+            $itemKeyMode,
+            $allowV2Preview && (bool) config('pm.executor_v2_enabled', false),
+        );
 
         if ($parts === []) {
             throw ValidationException::withMessages([
@@ -102,13 +109,44 @@ class PmExecutionService
             ]);
         }
 
-        $mediaByPart = $execution
-            ? $execution->media()
-                ->orderByDesc('id')
-                ->get()
-                ->groupBy('pm_checksheet_part_id')
-                ->all()
-            : [];
+        $executionMedia = $execution
+            ? $execution->media()->orderByDesc('id')->get()
+            : collect();
+        $mediaByPart = $executionMedia->groupBy('pm_checksheet_part_id')->all();
+        $mediaByItem = [];
+        $historicalMediaByPart = [];
+        $unassignedMedia = [];
+
+        if ($execution?->hasV2Definition()) {
+            $validItemIds = [];
+            foreach ($execution->items()->pluck('id') as $itemId) {
+                $validItemIds[(int) $itemId] = true;
+            }
+            $validPartIds = [];
+
+            foreach ($parts as $part) {
+                if ($part['part_id'] !== null) {
+                    $validPartIds[(int) $part['part_id']] = true;
+                }
+            }
+
+            foreach ($executionMedia as $media) {
+                $itemId = $media->pm_execution_item_id !== null
+                    ? (int) $media->pm_execution_item_id
+                    : null;
+                $partId = $media->pm_checksheet_part_id !== null
+                    ? (int) $media->pm_checksheet_part_id
+                    : null;
+
+                if ($itemId !== null && isset($validItemIds[$itemId])) {
+                    $mediaByItem[$itemId][] = $media;
+                } elseif ($itemId === null && $partId !== null && isset($validPartIds[$partId])) {
+                    $historicalMediaByPart[$partId][] = $media;
+                } else {
+                    $unassignedMedia[] = $media;
+                }
+            }
+        }
 
         return [
             'execution' => $execution,
@@ -151,14 +189,21 @@ class PmExecutionService
                 ],
             ],
             'media_by_part' => $mediaByPart,
+            'media_by_item' => $mediaByItem,
+            'historical_media_by_part' => $historicalMediaByPart,
+            'unassigned_media' => $unassignedMedia,
         ];
     }
 
     /**
      * @return array<int, array{part_id: ?int, name: string, note: ?string, note_key: string, items: array<int, array<string, mixed>>}>
      */
-    private function executorDefinitionParts(PmScheduleDate $scheduleDate, ?PmExecution $execution, string $itemKeyMode): array
-    {
+    private function executorDefinitionParts(
+        PmScheduleDate $scheduleDate,
+        ?PmExecution $execution,
+        string $itemKeyMode,
+        bool $allowV2Preview,
+    ): array {
         if ($execution && $itemKeyMode === 'snapshot') {
             // Snapshot beku: satu-satunya sumber definisi adalah pm_execution_items.
             $items = PmExecutionItem::query()
@@ -214,7 +259,9 @@ class PmExecutionService
         $parts = $this->activeChecksheetParts($scheduleDate);
         foreach ($parts as $part) {
             foreach ($part->standards as $standard) {
-                if ($standard->selection_mode === 'contextual') {
+                if ($standard->selection_mode === 'contextual'
+                    && ! ($allowV2Preview && $execution === null)
+                ) {
                     throw ValidationException::withMessages([
                         'machine' => 'Standard Condition contextual belum dapat dijalankan oleh PM Executor versi ini.',
                     ]);
@@ -1235,6 +1282,48 @@ class PmExecutionService
         }
 
         return $execution;
+    }
+
+    /**
+     * Proyeksi read-only eligibility aksi PM untuk Machine Profile.
+     *
+     * Hanya membaca keadaan yang sudah dipakai jalur Executor: continuation
+     * canonical (resolveContinuableExecution) dan occurrence kandidat Start
+     * lewat resolver yang sama dengan getExecutorContext(). Tidak ada lock,
+     * transaksi, lifecycle, atau penulisan apa pun; keputusan akhir tetap
+     * dipegang endpoint Start.
+     *
+     * @return array{action: 'continue'|'start'|'unavailable', reason: string|null, occurrence_id: int|null}
+     */
+    public function resolvePmAction(Machine $machine): array
+    {
+        $continuable = $this->resolveContinuableExecution($machine);
+        if ($continuable !== null) {
+            return [
+                'action' => 'continue',
+                'reason' => null,
+                'occurrence_id' => (int) $continuable->pm_schedule_date_id,
+            ];
+        }
+
+        // Kandidat Start baru wajib Machine live dan sudah jatuh tempo.
+        // Resolver ini hanya proyeksi; guard tanggal memakai aturan bisnis yang
+        // sama dengan getExecutorContext/createExecutionForStart (BR-PM-SCH-001),
+        // sehingga Machine Profile tidak menawarkan Mulai PM untuk jadwal future.
+        if ($machine->is_active) {
+            $candidate = $this->findScheduleDateOrNull($machine, false, false);
+            if ($candidate !== null
+                && $candidate->status !== 'in_progress'
+                && ! $this->isFutureOccurrence($candidate)) {
+                return [
+                    'action' => 'start',
+                    'reason' => null,
+                    'occurrence_id' => (int) $candidate->id,
+                ];
+            }
+        }
+
+        return ['action' => 'unavailable', 'reason' => null, 'occurrence_id' => null];
     }
 
     protected function assertStartableExecution(?PmExecution $execution): void

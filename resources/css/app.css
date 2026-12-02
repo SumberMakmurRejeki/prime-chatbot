@@ -164,6 +164,17 @@
 
 
 /*
+ * Varian outlined bawaan Vuetify memakai `border: thin solid currentColor`
+ * sehingga teks gelap menghasilkan border hitam. Pada permukaan Operator
+ * border disamakan dengan Divider Ash tanpa mengubah theme global.
+ */
+.operator-shell .v-btn--variant-outlined,
+.operator-shell .v-chip--variant-outlined,
+.operator-shell .v-card--variant-outlined {
+    border-color: rgb(var(--v-theme-divider));
+}
+
+/*
  * Kartu konten Inertia memakai Divider Ash untuk varian flat dan elevated.
  * Varian flat tetap tanpa shadow agar pilihan varian komponen dihormati,
  * sedangkan varian elevated memakai shadow ringan desain.

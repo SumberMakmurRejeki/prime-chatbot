@@ -27,6 +27,7 @@
         "@inertiajs/vue3": "^3.9.1",
         "@mdi/font": "7.4.47",
         "chart.js": "4.4.3",
+        "jsqr": "1.4.0",
         "vue": "^3.5.44",
         "vuetify": "4.3.4"
     }

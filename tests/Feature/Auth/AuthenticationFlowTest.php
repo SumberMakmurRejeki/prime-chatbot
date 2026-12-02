@@ -8,6 +8,7 @@ use App\Models\Machine;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
 class AuthenticationFlowTest extends TestCase
@@ -300,6 +301,17 @@ class AuthenticationFlowTest extends TestCase
         $response = $this->get('/machines/MCH-001');
 
         $response->assertRedirect('/403');
+    }
+
+    public function test_operator_machine_access_page_renders_inertia_form_and_scanner(): void
+    {
+        $response = $this->actingAs($this->operator)->get('/machine-access');
+
+        // Akses Mesin sekarang Vue/Inertia; POST + CSRF tetap kontrak server.
+        $response->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->component('Auth/MachineAccess')
+            ->where('role', 'operator')
+            ->where('actorName', 'Operator PRIME'));
     }
 
     public function test_operator_session_expires_after_eight_hours(): void

@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFile } from 'node:fs/promises';
+import ts from 'typescript';
+
+const source = await readFile(new URL('../../resources/js/pages/PM/Executor/executor-form.ts', import.meta.url), 'utf8');
+const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const { assessNumericWarning, buildExecutorPayload, createExecutorForm, executorProgress, isStandardComplete, isValidDecimal, pendingMaintenanceStandards } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
+
+const contextual = (id, conditionActions, maintenanceActions, result = {}) => ({
+    id,
+    name: `Standard ${id}`,
+    inputType: 'action',
+    selectionMode: 'contextual',
+    required: true,
+    actionOptions: [],
+    selectedActions: [],
+    actionValue: null,
+    numberValue: null,
+    targetValue: null,
+    minValue: null,
+    maxValue: null,
+    unit: null,
+    warningMessage: null,
+    isWarning: false,
+    standardNote: null,
+    description: null,
+    contextual: {
+        version: 'v2', selection_mode: 'contextual', condition_actions: conditionActions, maintenance_actions: maintenanceActions,
+        result: { condition_action_id: null, condition_semantic_code: null, maintenance_state: null, maintenance_action_ids: [], ...result },
+    },
+    media: [],
+});
+const action = (id) => ({ action_id: id, label: `Aksi ${id}`, semantic_code: 'ok' });
+const part = (standards) => ({ id: 1, key: 'part-1', name: 'Part satu', description: null, note: null, standards, historicalMedia: [] });
+
+test('kategori contextual yang tidak tersedia dihilangkan dari payload', () => {
+    const conditionOnly = contextual(1, [action(10)], []);
+    const maintenanceOnly = contextual(2, [], [action(20)]);
+    const parts = [part([conditionOnly, maintenanceOnly])];
+    const form = createExecutorForm(parts);
+    form.contextual['1'].condition_action_id = 10;
+    form.contextual['2'].maintenance = { state: 'performed', action_ids: [20] };
+
+    const payload = buildExecutorPayload(parts, form, 3, 4);
+    assert.deepEqual(payload.execution_contextual['1'], { condition_action_id: 10 });
+    assert.deepEqual(payload.execution_contextual['2'], { maintenance: { state: 'performed', action_ids: [20] } });
+});
+
+test('Mixed memisahkan kondisi belum dipilih, Tanpa Tindakan, dan clear eksplisit', () => {
+    const standard = contextual(1, [action(10)], [action(20)]);
+    const parts = [part([standard])];
+    const form = createExecutorForm(parts);
+
+    assert.equal(isStandardComplete(standard, form), false);
+    form.contextual['1'].condition_action_id = 10;
+    assert.equal(isStandardComplete(standard, form), true);
+    form.contextual['1'].maintenance = { state: 'none' };
+    const nonePayload = buildExecutorPayload(parts, form, 3, 4);
+    assert.deepEqual(nonePayload.execution_contextual['1'].maintenance, { state: 'none' });
+
+    form.contextual['1'].maintenance = null;
+    const clearPayload = buildExecutorPayload(parts, form, 3, 4);
+    assert.equal(Object.hasOwn(clearPayload.execution_contextual['1'], 'maintenance'), true);
+    assert.equal(clearPayload.execution_contextual['1'].maintenance, null);
+});
+
+test('angka desimal mempertahankan batas dua digit dan progress tidak menerima nilai kosong', () => {
+    const standard = {
+        id: 5, name: 'Target', inputType: 'number', selectionMode: 'single', required: true, actionOptions: [], selectedActions: [],
+        actionValue: null, numberValue: null, targetValue: 12.5, minValue: null, maxValue: null, unit: 'bar', warningMessage: null,
+        isWarning: false, standardNote: null, description: null, contextual: null, media: [],
+    };
+    const form = createExecutorForm([part([standard])]);
+    assert.equal(isValidDecimal('12,50'), true);
+    assert.equal(isValidDecimal('12.555'), false);
+    assert.equal(isStandardComplete(standard, form), false);
+    form.numbers['5'] = '12,50';
+    assert.equal(isStandardComplete(standard, form), true);
+});
+
+test('warning numeric mengikuti hasil saat ini dan mengabaikan nilai tidak valid', () => {
+    const target = {
+        id: 5, name: 'Target', inputType: 'number', selectionMode: 'single', required: true, actionOptions: [], selectedActions: [],
+        actionValue: null, numberValue: null, targetValue: 12.5, minValue: null, maxValue: null, unit: 'bar', warningMessage: null,
+        isWarning: true, standardNote: null, description: null, contextual: null, media: [],
+    };
+    const range = { ...target, id: 6, inputType: 'range', targetValue: null, minValue: 2, maxValue: 3 };
+
+    assert.equal(assessNumericWarning(target, '12,50'), false);
+    assert.equal(assessNumericWarning(target, '13'), true);
+    assert.equal(assessNumericWarning(target, 'invalid'), false);
+    assert.equal(assessNumericWarning(range, '2.5'), false);
+    assert.equal(assessNumericWarning(range, '3.1'), true);
+    assert.equal(assessNumericWarning({ ...range, minValue: null }, '3.1'), false);
+});
+
+test('daftar konfirmasi hanya berisi Mixed dengan Condition terisi dan Maintenance kosong', () => {
+    const mixed = contextual(1, [action(10)], [action(20)]);
+    const conditionOnly = contextual(2, [action(11)], []);
+    const maintenanceOnly = contextual(3, [], [action(30)]);
+    const parts = [part([mixed, conditionOnly, maintenanceOnly])];
+    const contextualState = {
+        '1': { condition_action_id: 10, maintenance: null },
+        '2': { condition_action_id: 11 },
+        '3': { maintenance: null },
+    };
+
+    assert.deepEqual(pendingMaintenanceStandards(parts, contextualState), [
+        { id: 1, partName: 'Part satu', standardName: 'Standard 1' },
+    ]);
+    contextualState['1'].maintenance = { state: 'none' };
+    assert.deepEqual(pendingMaintenanceStandards(parts, contextualState), []);
+});
+
+test('progress memakai rasio aktual untuk fill dan tidak pernah penuh sebelum lengkap', () => {
+    assert.deepEqual(executorProgress(8, 0), { fill: 0, label: 0, hasRequired: true });
+    assert.deepEqual(executorProgress(8, 3), { fill: 37.5, label: 37, hasRequired: true });
+    assert.deepEqual(executorProgress(200, 199), { fill: 99.5, label: 99, hasRequired: true });
+    assert.deepEqual(executorProgress(200, 200), { fill: 100, label: 100, hasRequired: true });
+    assert.deepEqual(executorProgress(0, 0), { fill: 0, label: 0, hasRequired: false });
+});
+
+const mediaItem = { id: 71, fileName: 'kondisi-part.jpg', fileType: 'photo', fileSize: 2048, url: '/storage/pm/kondisi-part.jpg' };
+
+test('media dokumentasi tidak mempengaruhi kelengkapan maupun payload jawaban', () => {
+    const documented = { ...contextual(1, [action(10)], [action(20)]), media: [mediaItem] };
+    const plain = { ...contextual(1, [action(10)], [action(20)]), media: [] };
+    const documentedPart = { ...part([documented]), historicalMedia: [{ ...mediaItem, id: 72 }] };
+    const plainPart = { ...part([plain]), historicalMedia: [] };
+    const documentedForm = createExecutorForm([documentedPart]);
+    const plainForm = createExecutorForm([plainPart]);
+
+    assert.equal(isStandardComplete(documented, documentedForm), false);
+    assert.equal(isStandardComplete(documented, documentedForm), isStandardComplete(plain, plainForm));
+    assert.deepEqual(
+        buildExecutorPayload([documentedPart], documentedForm, 3, 4),
+        buildExecutorPayload([plainPart], plainForm, 3, 4),
+    );
+
+    documentedForm.contextual['1'] = { condition_action_id: 10, maintenance: { state: 'performed', action_ids: [20] } };
+    plainForm.contextual['1'] = { condition_action_id: 10, maintenance: { state: 'performed', action_ids: [20] } };
+
+    assert.equal(isStandardComplete(documented, documentedForm), true);
+    assert.equal(isStandardComplete(plain, plainForm), true);
+    assert.deepEqual(
+        buildExecutorPayload([documentedPart], documentedForm, 3, 4),
+        buildExecutorPayload([plainPart], plainForm, 3, 4),
+    );
+});
+
+test('payload tidak lagi membawa part_notes sehingga catatan Part historis tidak terhapus', () => {
+    const standard = contextual(1, [action(10)], [action(20)]);
+    const parts = [part([standard])];
+    const form = createExecutorForm(parts);
+
+    const payload = buildExecutorPayload(parts, form, 3, 4);
+    assert.equal(Object.hasOwn(payload, 'part_notes'), false);
+    assert.equal(Object.hasOwn(payload.standard_notes, '1'), true);
+    assert.equal(payload.standard_notes['1'], '');
+});

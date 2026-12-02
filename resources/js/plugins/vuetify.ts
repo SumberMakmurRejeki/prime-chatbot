@@ -41,8 +41,10 @@ export default createVuetify({
                     'on-warning': '#ffffff',
                 },
                 variables: {
-                    // Divider Ash menggantikan border hitam transparan bawaan Vuetify.
-                    'border-color': '#e6e6ea',
+                    // Vuetify merangkai border sebagai rgba(var(--v-border-color),
+                    // var(--v-border-opacity)), jadi kanal RGB harus dipakai
+                    // (bukan hex) agar Ash divider benar-benar berlaku.
+                    'border-color': '230, 230, 234',
                     'border-opacity': 1,
                 },
             },
