@@ -1,10 +1,5 @@
 import type { ExecutorPart, ExecutorStandard } from '../../../types';
 
-export interface PendingMaintenanceStandard {
-    id: number;
-    partName: string;
-    standardName: string;
-}
 
 /**
  * Proyeksi progress Standard wajib.
@@ -52,18 +47,6 @@ export function assessNumericWarning(standard: ExecutorStandard, rawValue: strin
         && (value < Number(standard.minValue) || value > Number(standard.maxValue));
 }
 
-export function pendingMaintenanceStandards(
-    parts: ExecutorPart[],
-    contextual: Record<string, ContextualInput>,
-): PendingMaintenanceStandard[] {
-    return parts.flatMap((part) => part.standards
-        .filter((standard) => standard.selectionMode === 'contextual'
-            && Boolean(standard.contextual?.condition_actions.length)
-            && Boolean(standard.contextual?.maintenance_actions.length)
-            && contextual[String(standard.id)]?.condition_action_id != null
-            && contextual[String(standard.id)]?.maintenance == null)
-        .map((standard) => ({ id: standard.id, partName: part.name, standardName: standard.name })));
-}
 
 export type MaintenanceInput =
     | { state: 'performed'; action_ids: number[] }

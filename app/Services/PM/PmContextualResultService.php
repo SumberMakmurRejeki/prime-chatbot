@@ -55,9 +55,9 @@ class PmContextualResultService
      *
      * @throws ValidationException
      */
-    public function apply(PmExecutionItem $item, array $submitted, Collection $rows, bool $submitting, string $changeNote, bool $confirmMaintenanceNone = false): array
+    public function apply(PmExecutionItem $item, array $submitted, Collection $rows, bool $submitting, string $changeNote, bool $confirmMaintenanceNone = false, bool $normalizeMissingMaintenance = true): array
     {
-        [$oldState, $newState] = $this->resolveCandidate($item, $submitted, $rows, $submitting, $confirmMaintenanceNone);
+        [$oldState, $newState] = $this->resolveCandidate($item, $submitted, $rows, $submitting, $confirmMaintenanceNone, $normalizeMissingMaintenance);
 
         if ($oldState === $newState) {
             return ['changed' => false, 'changes' => [], ...$newState];
@@ -107,7 +107,7 @@ class PmContextualResultService
      *
      * @throws ValidationException
      */
-    private function resolveCandidate(PmExecutionItem $item, array $submitted, Collection $rows, bool $submitting, bool $confirmMaintenanceNone): array
+    private function resolveCandidate(PmExecutionItem $item, array $submitted, Collection $rows, bool $submitting, bool $confirmMaintenanceNone, bool $normalizeMissingMaintenance = true): array
     {
         if (! $item->isFrozenContextual()) {
             throw ValidationException::withMessages([
@@ -178,8 +178,16 @@ class PmContextualResultService
             }
         }
 
+        // Konsistensi kombinasi hasil berlaku untuk Draft maupun Submit.
+        // Kelengkapan pemeriksaan wajib tetap diperiksa terpisah pada Submit.
+        if ($hasCondition && $hasMaintenance) {
+            $this->assertMixedCombinationConsistent($submitted, $oldState, $newState, $field);
+        }
+
         if ($submitting) {
-            $newState = $this->applySubmitMaintenancePolicy($item, $newState, $confirmMaintenanceNone);
+            if ($normalizeMissingMaintenance) {
+                $newState = $this->applySubmitMaintenancePolicy($item, $newState);
+            }
             $this->assertRequiredAnswered($item, $newState['condition_action_id'], $newState['maintenance_state']);
         }
 
@@ -220,30 +228,20 @@ class PmContextualResultService
     }
 
     /**
-     * Kebijakan Mixed Alternatif B saat Submit.
+     * Kebijakan Mixed saat Submit.
      *
-     * Condition terisi dengan Maintenance kosong adalah konversi implicit none
-     * yang hanya boleh terjadi setelah Operator mengonfirmasi. Optional Mixed
-     * yang kosong seluruhnya tetap unanswered dan tidak dikonversi.
+     * Submit dengan Condition terisi mengonversi Maintenance yang belum dijawab
+     * menjadi none. Optional Mixed yang kosong seluruhnya tetap unanswered.
      *
      * @param  array{condition_action_id:?int,maintenance_state:?string,maintenance_action_ids:array<int,int>}  $state
      * @return array{condition_action_id:?int,maintenance_state:?string,maintenance_action_ids:array<int,int>}
      *
      * @throws ValidationException
      */
-    private function applySubmitMaintenancePolicy(PmExecutionItem $item, array $state, bool $confirmMaintenanceNone): array
+    private function applySubmitMaintenancePolicy(PmExecutionItem $item, array $state): array
     {
         if (! $this->requiresImplicitMaintenanceNone($item, $state)) {
             return $state;
-        }
-
-        if (! $confirmMaintenanceNone) {
-            throw ValidationException::withMessages([
-                "execution_contextual.{$item->id}.maintenance" => sprintf(
-                    'Konfirmasi "Tidak Ada Tindakan" diperlukan untuk Standard "%s" karena Maintenance kosong.',
-                    $item->standard_name_snapshot,
-                ),
-            ]);
         }
 
         $state['maintenance_state'] = 'none';
@@ -268,10 +266,41 @@ class PmContextualResultService
     }
 
     /**
-     * Kebijakan Mixed Alternatif B: Condition wajib terisi pada Required Mixed,
-     * Maintenance boleh kosong (setelah konfirmasi Submit), dan Maintenance
-     * tidak boleh ada tanpa Condition. Optional Mixed yang kosong seluruhnya
-     * tetap unanswered.
+     * Tolak kombinasi Maintenance performed tanpa Condition pada Mixed Standard.
+     *
+     * Validasi memakai state hasil merge payload dengan state tersimpan, bukan
+     * hanya field request, agar partial update tidak melewati aturan. Pesan
+     * dibedakan ketika Operator secara eksplisit menghapus Condition yang masih
+     * memiliki Maintenance terpilih.
+     *
+     * @param  array<string, mixed>  $submitted
+     * @param  array{condition_action_id:?int,maintenance_state:?string,maintenance_action_ids:array<int,int>}  $oldState
+     * @param  array{condition_action_id:?int,maintenance_state:?string,maintenance_action_ids:array<int,int>}  $newState
+     *
+     * @throws ValidationException
+     */
+    private function assertMixedCombinationConsistent(array $submitted, array $oldState, array $newState, string $field): void
+    {
+        if ($newState['maintenance_state'] !== 'performed' || $newState['condition_action_id'] !== null) {
+            return;
+        }
+
+        // Condition dihapus eksplisit sementara Maintenance lama tetap terpilih.
+        $clearedCondition = array_key_exists('condition_action_id', $submitted)
+            && $submitted['condition_action_id'] === null
+            && $oldState['condition_action_id'] !== null;
+
+        throw ValidationException::withMessages([
+            $field.'.condition_action_id' => $clearedCondition
+                ? 'Hapus tindakan perawatan terlebih dahulu sebelum menghapus kondisi.'
+                : 'Pilih kondisi terlebih dahulu sebelum memilih tindakan perawatan.',
+        ]);
+    }
+
+    /**
+     * Kebijakan Mixed: Condition wajib terisi pada Required Mixed, Maintenance
+     * yang kosong dikonversi menjadi none saat Submit, dan Maintenance tidak
+     * boleh ada tanpa Condition. Optional Mixed yang kosong tetap unanswered.
      *
      * @throws ValidationException
      */

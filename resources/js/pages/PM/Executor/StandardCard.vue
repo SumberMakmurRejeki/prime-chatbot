@@ -30,6 +30,10 @@ const isNumeric = computed(() => props.standard.inputType === 'number' || props.
 const isContextual = computed(() => props.standard.selectionMode === 'contextual' && props.standard.contextual !== null);
 const conditionActions = computed(() => (isContextual.value ? props.standard.contextual?.condition_actions ?? [] : []));
 const maintenanceActions = computed(() => (isContextual.value ? props.standard.contextual?.maintenance_actions ?? [] : []));
+
+// Mixed memakai konversi implisit dari backend; Tanpa Tindakan eksplisit
+// hanya ditampilkan untuk Standard Maintenance-only.
+const isMixed = computed(() => conditionActions.value.length > 0 && maintenanceActions.value.length > 0);
 const unitSuffix = computed(() => (props.standard.unit ? ` ${props.standard.unit}` : ''));
 
 // Nol desimal yang tidak diperlukan dihilangkan, tetapi nilai pecahan tetap utuh.
@@ -244,17 +248,19 @@ function formatFileSize(bytes: number): string {
 
             <div v-if="maintenanceActions.length" class="standard-card__group">
                 <p class="standard-card__legend">Tindakan Perawatan</p>
+                <p v-if="isMixed" class="standard-card__hint">Centang tindakan yang benar-benar dilakukan.</p>
                 <VCheckbox
                     v-for="option in maintenanceActions"
                     :key="option.action_id"
                     :model-value="maintenanceSelection.includes(option.action_id)"
                     :label="option.label"
-                    :disabled="busy || maintenanceNone"
+                    :disabled="busy || (!isMixed && maintenanceNone)"
                     hide-details
                     class="standard-card__touch"
                     @update:model-value="(checked) => toggleMaintenance(option.action_id, checked)"
                 />
                 <VCheckbox
+                    v-if="!isMixed"
                     :model-value="maintenanceNone"
                     label="Tanpa Tindakan"
                     :disabled="busy"

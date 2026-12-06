@@ -7,7 +7,7 @@ const source = await readFile(new URL('../../resources/js/pages/PM/Executor/exec
 const compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText;
-const { assessNumericWarning, buildExecutorPayload, createExecutorForm, executorProgress, isStandardComplete, isValidDecimal, pendingMaintenanceStandards } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
+const { assessNumericWarning, buildExecutorPayload, createExecutorForm, executorProgress, isStandardComplete, isValidDecimal } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
 
 const contextual = (id, conditionActions, maintenanceActions, result = {}) => ({
     id,
@@ -54,7 +54,10 @@ test('Mixed memisahkan kondisi belum dipilih, Tanpa Tindakan, dan clear eksplisi
     const parts = [part([standard])];
     const form = createExecutorForm(parts);
 
+    const unanswered = buildExecutorPayload(parts, form, 3, 4);
+    assert.deepEqual(unanswered.execution_contextual['1'], { condition_action_id: null, maintenance: null });
     assert.equal(isStandardComplete(standard, form), false);
+
     form.contextual['1'].condition_action_id = 10;
     assert.equal(isStandardComplete(standard, form), true);
     form.contextual['1'].maintenance = { state: 'none' };
@@ -65,6 +68,70 @@ test('Mixed memisahkan kondisi belum dipilih, Tanpa Tindakan, dan clear eksplisi
     const clearPayload = buildExecutorPayload(parts, form, 3, 4);
     assert.equal(Object.hasOwn(clearPayload.execution_contextual['1'], 'maintenance'), true);
     assert.equal(clearPayload.execution_contextual['1'].maintenance, null);
+});
+
+test('clear Maintenance yang sudah tersimpan mengirim null agar backend dapat mengonversinya', () => {
+    const standard = contextual(1, [action(10)], [action(20)], {
+        condition_action_id: 10,
+        maintenance_state: 'performed',
+        maintenance_action_ids: [20],
+    });
+    const parts = [part([standard])];
+    const form = createExecutorForm(parts);
+
+    assert.deepEqual(form.contextual['1'].maintenance, { state: 'performed', action_ids: [20] });
+    form.contextual['1'].maintenance = null;
+
+    const payload = buildExecutorPayload(parts, form, 3, 4);
+    assert.equal(Object.hasOwn(payload.execution_contextual['1'], 'maintenance'), true);
+    assert.equal(payload.execution_contextual['1'].maintenance, null);
+});
+
+test('state none eksplisit legacy tetap diterima saat Draft dan tidak berubah menjadi unanswered', () => {
+    const standard = contextual(1, [], [action(20)], { maintenance_state: 'none' });
+    const parts = [part([standard])];
+    const form = createExecutorForm(parts);
+
+    assert.deepEqual(form.contextual['1'].maintenance, { state: 'none' });
+    assert.equal(isStandardComplete(standard, form), true);
+    assert.deepEqual(buildExecutorPayload(parts, form, 3, 4).execution_contextual['1'], {
+        maintenance: { state: 'none' },
+    });
+});
+
+test('Maintenance-only mempertahankan pilihan none eksplisit dan eksklusivitas', () => {
+    const standard = contextual(2, [], [action(20)]);
+    const parts = [part([standard])];
+    const form = createExecutorForm(parts);
+
+    form.contextual['2'].maintenance = { state: 'none' };
+    assert.deepEqual(buildExecutorPayload(parts, form, 3, 4).execution_contextual['2'], {
+        maintenance: { state: 'none' },
+    });
+
+    form.contextual['2'].maintenance = { state: 'performed', action_ids: [20] };
+    assert.deepEqual(buildExecutorPayload(parts, form, 3, 4).execution_contextual['2'], {
+        maintenance: { state: 'performed', action_ids: [20] },
+    });
+});
+
+test('Mixed optional yang kosong tetap unanswered dan maintenance tanpa Condition tetap dikirim untuk validasi server', () => {
+    const mixed = { ...contextual(3, [action(30)], [action(40)]), required: false };
+    const parts = [part([mixed])];
+    const form = createExecutorForm(parts);
+
+    assert.equal(isStandardComplete(mixed, form), false);
+    assert.deepEqual(buildExecutorPayload(parts, form, 3, 4).execution_contextual['3'], {
+        condition_action_id: null,
+        maintenance: null,
+    });
+
+    form.contextual['3'].maintenance = { state: 'performed', action_ids: [40] };
+    assert.equal(isStandardComplete(mixed, form), false);
+    assert.deepEqual(buildExecutorPayload(parts, form, 3, 4).execution_contextual['3'], {
+        condition_action_id: null,
+        maintenance: { state: 'performed', action_ids: [40] },
+    });
 });
 
 test('angka desimal mempertahankan batas dua digit dan progress tidak menerima nilai kosong', () => {
@@ -97,23 +164,7 @@ test('warning numeric mengikuti hasil saat ini dan mengabaikan nilai tidak valid
     assert.equal(assessNumericWarning({ ...range, minValue: null }, '3.1'), false);
 });
 
-test('daftar konfirmasi hanya berisi Mixed dengan Condition terisi dan Maintenance kosong', () => {
-    const mixed = contextual(1, [action(10)], [action(20)]);
-    const conditionOnly = contextual(2, [action(11)], []);
-    const maintenanceOnly = contextual(3, [], [action(30)]);
-    const parts = [part([mixed, conditionOnly, maintenanceOnly])];
-    const contextualState = {
-        '1': { condition_action_id: 10, maintenance: null },
-        '2': { condition_action_id: 11 },
-        '3': { maintenance: null },
-    };
 
-    assert.deepEqual(pendingMaintenanceStandards(parts, contextualState), [
-        { id: 1, partName: 'Part satu', standardName: 'Standard 1' },
-    ]);
-    contextualState['1'].maintenance = { state: 'none' };
-    assert.deepEqual(pendingMaintenanceStandards(parts, contextualState), []);
-});
 
 test('progress memakai rasio aktual untuk fill dan tidak pernah penuh sebelum lengkap', () => {
     assert.deepEqual(executorProgress(8, 0), { fill: 0, label: 0, hasRequired: true });

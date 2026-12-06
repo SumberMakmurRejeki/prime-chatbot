@@ -9,7 +9,6 @@ import {
     createExecutorForm,
     executorProgress,
     isStandardComplete,
-    pendingMaintenanceStandards,
 } from './executor-form';
 import type { ExecutorFormState, ExecutorPayload } from './executor-form';
 import type { AuthProps, ExecutorMedia, ExecutorPart, ExecutorProps, ExecutorStandard } from '../../../types';
@@ -101,7 +100,6 @@ const errorMessage = shallowRef(props.flash.error ?? '');
 const statusMessage = shallowRef(props.flash.success ?? '');
 const draftSavedAt = shallowRef<string | null>(null);
 const revision = shallowRef(props.execution?.revision ?? 0);
-const confirmingSubmit = shallowRef(false);
 const dirty = shallowRef(false);
 const http = useHttp({});
 
@@ -243,20 +241,14 @@ function handleFailure(error: unknown): void {
     errorMessage.value = 'Permintaan gagal diproses. Periksa koneksi lalu coba lagi.';
 }
 
-const pendingMaintenance = computed(() => pendingMaintenanceStandards(parts.value, form.contextual));
-async function requestSubmit(): Promise<void> {
-    if (mediaMutationActive.value) { return; }
-    if (pendingMaintenance.value.length > 0) { confirmingSubmit.value = true; return; }
-    await performSubmit(false);
-}
-
-async function performSubmit(confirmMaintenanceNone: boolean): Promise<void> {
+// Backend mengubah Maintenance Mixed yang kosong menjadi Tanpa Tindakan saat Submit.
+async function performSubmit(): Promise<void> {
     if (busy.value || mediaMutationActive.value || stale.value || submitUrl === null || execution === null) { return; }
     busy.value = true;
     errorMessage.value = '';
     try {
-        const response = await postJson(submitUrl, { ...buildExecutorPayload(parts.value, form, execution.id, revision.value), confirm_maintenance_none: confirmMaintenanceNone });
-        if (consumeValidationErrors()) { confirmingSubmit.value = false; return; }
+        const response = await postJson(submitUrl, buildExecutorPayload(parts.value, form, execution.id, revision.value));
+        if (consumeValidationErrors()) { return; }
         if (readRevision(response) === null) {
             stale.value = true;
             errorMessage.value = 'Respons Submit tidak valid. Muat ulang halaman sebelum melanjutkan.';
@@ -596,24 +588,10 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', confirmUnsavedC
                     <span class="action-bar__state">{{ stale ? 'Data berubah — muat ulang halaman' : mediaMutationActive ? 'Memproses media…' : busy ? 'Menyimpan…' : dirty ? 'Perubahan belum disimpan' : draftSavedAt ? `Draft tersimpan ${draftSavedAt}` : 'Belum ada perubahan tersimpan' }}</span>
                     <VBtn variant="outlined" :disabled="busy || mediaMutationActive || stale || !dirty" @click="saveDraft">Simpan Draft</VBtn>
                     <VBtn v-if="!isLastPart" color="primary" :disabled="busy || stale" @click="goToNextPart">Part berikutnya</VBtn>
-                    <VBtn v-else color="primary" :disabled="busy || mediaMutationActive || stale" @click="requestSubmit">Kirim Hasil PM</VBtn>
+                    <VBtn v-else color="primary" :disabled="busy || mediaMutationActive || stale" @click="performSubmit">Kirim Hasil PM</VBtn>
                 </footer>
             </template>
 
-            <VDialog v-model="confirmingSubmit" max-width="480">
-                <VCard>
-                    <VCardTitle>Konfirmasi Hasil Pemeriksaan</VCardTitle>
-                    <VCardText>Beberapa pemeriksaan belum memiliki tindakan perawatan. Jika dilanjutkan, hasilnya akan dicatat sebagai Tanpa Tindakan.
-                        <p>{{ pendingMaintenance.length }} pemeriksaan terdampak:</p>
-                        <ul><li v-for="item in pendingMaintenance" :key="item.id">{{ item.partName }} — {{ item.standardName }}</li></ul>
-                    </VCardText>
-                    <VCardActions>
-                        <VSpacer />
-                        <VBtn variant="text" @click="confirmingSubmit = false">Kembali Periksa</VBtn>
-                        <VBtn color="primary" :loading="busy" :disabled="mediaMutationActive" @click="performSubmit(true)">Konfirmasi &amp; Kirim</VBtn>
-                    </VCardActions>
-                </VCard>
-            </VDialog>
         </div>
     </OperatorLayout>
 </template>

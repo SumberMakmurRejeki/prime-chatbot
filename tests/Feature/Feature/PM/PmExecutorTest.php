@@ -936,35 +936,28 @@ class PmExecutorTest extends TestCase
             ->assertSessionHas('flash_error');
     }
 
-    public function test_required_mixed_submit_confirms_implicit_none_and_preserves_ng_warning(): void
+    public function test_required_mixed_submit_implicitly_selects_none_and_preserves_ng_warning(): void
     {
         $context = $this->startContextualExecution();
         $execution = $context['execution'];
         $item = $context['item'];
         $ngId = PmAction::query()->where('action_label', 'RUSAK')->value('id');
-        $numbers = [
-            $this->itemIdFor($this->numberStandard) => 60,
-            $this->itemIdFor($this->rangeStandard) => 120,
-        ];
         $url = "/pm/executor/{$this->machine->machine_code}/submit";
 
-        $payload = [
+        $this->actingAs($this->operator)->post($url, [
             'execution_id' => $execution->id,
             'expected_revision' => 0,
-            'execution_number' => $numbers,
+            'execution_number' => [
+                $this->itemIdFor($this->numberStandard) => 60,
+                $this->itemIdFor($this->rangeStandard) => 120,
+            ],
             'execution_contextual' => [$item->id => ['condition_action_id' => $ngId]],
-        ];
-        $this->actingAs($this->operator)->post($url, $payload)
-            ->assertSessionHasErrors("execution_contextual.{$item->id}.maintenance");
-        $this->assertSame('in_progress', $execution->fresh()->status);
-        $this->assertNull($item->fresh()->maintenance_state);
-
-        $payload['confirm_maintenance_none'] = true;
-        $this->actingAs($this->operator)->post($url, $payload)->assertSessionHasNoErrors();
+        ])->assertSessionHasNoErrors();
 
         $this->assertSame('waiting_review', $execution->fresh()->status);
         $this->assertTrue($item->fresh()->is_warning);
         $this->assertSame('none', $item->fresh()->maintenance_state);
+        $this->assertSame(0, $item->actionResults()->where('action_category_snapshot', 'maintenance')->count());
     }
 
     public function test_optional_mixed_empty_submit_stays_unanswered_without_confirmation(): void
@@ -988,7 +981,7 @@ class PmExecutorTest extends TestCase
         $this->assertSame(0, $item->actionResults()->count());
     }
 
-    public function test_condition_from_draft_and_maintenance_clear_require_submit_confirmation(): void
+    public function test_condition_from_draft_and_maintenance_clear_submit_implicitly_selects_none(): void
     {
         $context = $this->startContextualExecution();
         $execution = $context['execution'];
@@ -1015,21 +1008,13 @@ class PmExecutorTest extends TestCase
             'execution_contextual' => [$item->id => ['maintenance' => null]],
         ])->assertSessionHasNoErrors();
 
-        $submitPayload = [
+        $this->actingAs($this->operator)->post($submitUrl, [
             'execution_id' => $execution->id,
             'expected_revision' => $execution->fresh()->revision,
             'execution_number' => $numberValues,
-        ];
-        $this->actingAs($this->operator)->post($submitUrl, $submitPayload)
-            ->assertSessionHasErrors("execution_contextual.{$item->id}.maintenance");
-        $this->assertSame('in_progress', $execution->fresh()->status);
-        $this->assertNull($item->fresh()->maintenance_state);
-
-        $this->actingAs($this->operator)->post($submitUrl, [
-            ...$submitPayload,
-            'confirm_maintenance_none' => true,
         ])->assertSessionHasNoErrors();
 
+        $this->assertSame('waiting_review', $execution->fresh()->status);
         $this->assertSame('none', $item->fresh()->maintenance_state);
     }
 
@@ -1091,6 +1076,119 @@ class PmExecutorTest extends TestCase
         $this->assertSame(0, $item->actionResults()->where('action_category_snapshot', 'maintenance')->count());
     }
 
+    public function test_mixed_draft_rejects_maintenance_without_condition(): void
+    {
+        $context = $this->startContextualExecution();
+        $execution = $context['execution'];
+        $item = $context['item'];
+
+        $this->from("/pm/executor/{$this->machine->machine_code}")
+            ->actingAs($this->operator)
+            ->post("/pm/executor/{$this->machine->machine_code}/draft", [
+                'execution_id' => $execution->id,
+                'expected_revision' => 0,
+                'execution_contextual' => [$item->id => [
+                    'maintenance' => [
+                        'state' => 'performed',
+                        'action_ids' => [$context['maintenance']->id],
+                    ],
+                ]],
+            ])
+            ->assertRedirect("/pm/executor/{$this->machine->machine_code}")
+            ->assertSessionHasErrors([
+                "execution_contextual.{$item->id}.condition_action_id" => 'Pilih kondisi terlebih dahulu sebelum memilih tindakan perawatan.',
+            ]);
+
+        $this->assertSame(0, (int) $execution->fresh()->revision);
+        $this->assertNull($item->fresh()->maintenance_state);
+        $this->assertSame(0, $item->actionResults()->count());
+        $this->assertSame(0, DB::table('pm_execution_history')->where('pm_execution_id', $execution->id)->count());
+    }
+
+    public function test_mixed_draft_rejects_clearing_condition_while_maintenance_performed(): void
+    {
+        $context = $this->startContextualExecution();
+        $execution = $context['execution'];
+        $item = $context['item'];
+        $draftUrl = "/pm/executor/{$this->machine->machine_code}/draft";
+
+        $this->from("/pm/executor/{$this->machine->machine_code}")
+            ->actingAs($this->operator)
+            ->post($draftUrl, [
+                'execution_id' => $execution->id,
+                'expected_revision' => 0,
+                'execution_contextual' => [$item->id => [
+                    'condition_action_id' => $context['condition']->id,
+                    'maintenance' => [
+                        'state' => 'performed',
+                        'action_ids' => [$context['maintenance']->id],
+                    ],
+                ]],
+            ])->assertSessionHasNoErrors();
+
+        $revisionAfterDraft = (int) $execution->fresh()->revision;
+        $historyAfterDraft = DB::table('pm_execution_history')->where('pm_execution_id', $execution->id)->count();
+
+        $this->from("/pm/executor/{$this->machine->machine_code}")
+            ->actingAs($this->operator)
+            ->post($draftUrl, [
+                'execution_id' => $execution->id,
+                'expected_revision' => $revisionAfterDraft,
+                'execution_contextual' => [$item->id => ['condition_action_id' => null]],
+            ])
+            ->assertRedirect("/pm/executor/{$this->machine->machine_code}")
+            ->assertSessionHasErrors([
+                "execution_contextual.{$item->id}.condition_action_id" => 'Hapus tindakan perawatan terlebih dahulu sebelum menghapus kondisi.',
+            ]);
+
+        $this->assertSame($revisionAfterDraft, (int) $execution->fresh()->revision);
+        $this->assertSame('performed', $item->fresh()->maintenance_state);
+        $this->assertSame(1, $item->actionResults()->where('action_category_snapshot', 'condition')->count());
+        $this->assertSame($historyAfterDraft, DB::table('pm_execution_history')->where('pm_execution_id', $execution->id)->count());
+    }
+
+    public function test_maintenance_only_submit_accepts_explicit_none_with_legacy_confirmation(): void
+    {
+        $context = $this->startMaintenanceOnlyContextualExecution();
+
+        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+            'execution_id' => $context['execution']->id,
+            'expected_revision' => 0,
+            'execution_number' => [
+                $this->itemIdFor($this->numberStandard) => 60,
+                $this->itemIdFor($this->rangeStandard) => 120,
+            ],
+            'confirm_maintenance_none' => true,
+            'execution_contextual' => [$context['item']->id => [
+                'maintenance' => ['state' => 'none'],
+            ]],
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame('waiting_review', $context['execution']->fresh()->status);
+        $this->assertSame('none', $context['item']->fresh()->maintenance_state);
+        $this->assertSame(0, $context['item']->actionResults()->count());
+    }
+
+    public function test_maintenance_only_submit_accepts_explicit_none_without_confirmation(): void
+    {
+        $context = $this->startMaintenanceOnlyContextualExecution();
+
+        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+            'execution_id' => $context['execution']->id,
+            'expected_revision' => 0,
+            'execution_number' => [
+                $this->itemIdFor($this->numberStandard) => 60,
+                $this->itemIdFor($this->rangeStandard) => 120,
+            ],
+            'execution_contextual' => [$context['item']->id => [
+                'maintenance' => ['state' => 'none'],
+            ]],
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame('waiting_review', $context['execution']->fresh()->status);
+        $this->assertSame('none', $context['item']->fresh()->maintenance_state);
+    }
+
     public function test_mixed_submit_accepts_multiple_maintenance_actions(): void
     {
         $context = $this->startContextualExecution(secondMaintenanceAction: true);
@@ -1128,7 +1226,7 @@ class PmExecutorTest extends TestCase
         );
     }
 
-    public function test_optional_mixed_condition_only_submit_requires_confirmation_then_next_operator_completes(): void
+    public function test_optional_mixed_condition_only_submit_implicitly_selects_none_for_next_operator(): void
     {
         $this->actionStandard->forceFill(['is_required' => false])->save();
         $context = $this->startContextualExecution();
@@ -1156,21 +1254,12 @@ class PmExecutorTest extends TestCase
             'execution_id' => $execution->id,
             'expected_revision' => $execution->fresh()->revision,
             'execution_number' => $numbers,
-        ])->assertSessionHasErrors("execution_contextual.{$item->id}.maintenance");
-        $this->assertSame('in_progress', $execution->fresh()->status);
-
-        $this->actingAs($nextOperator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
-            'execution_id' => $execution->id,
-            'expected_revision' => $execution->fresh()->revision,
-            'execution_number' => $numbers,
-            'execution_contextual' => [$item->id => [
-                'condition_action_id' => $context['condition']->id,
-                'maintenance' => ['state' => 'none'],
-            ]],
         ])->assertSessionHasNoErrors();
 
         $execution->refresh();
         $this->assertSame('waiting_review', $execution->status);
+        $this->assertSame('none', $item->fresh()->maintenance_state);
+        $this->assertSame(0, $item->actionResults()->where('action_category_snapshot', 'maintenance')->count());
         $this->assertSame($this->operator->id, $execution->operator_id);
         $this->assertSame($this->operator->name, $execution->operator_name_snapshot);
         $this->assertTrue($execution->history()->where('changed_by', $nextOperator->id)->exists());
@@ -1294,12 +1383,11 @@ class PmExecutorTest extends TestCase
         $this->assertSame('performed', $item->fresh()->maintenance_state);
     }
 
-    public function test_v2_submit_rejects_mixed_partial_without_persisting_any_change(): void
+    public function test_v2_submit_implicitly_resolves_mixed_condition_only_without_partial_persistence(): void
     {
         $context = $this->startContextualExecution();
         $execution = $context['execution'];
         $item = $context['item'];
-        $submitUrl = "/pm/executor/{$this->machine->machine_code}/submit";
         $numbers = [
             'execution_number' => [
                 $this->itemIdFor($this->numberStandard) => 60,
@@ -1307,42 +1395,19 @@ class PmExecutorTest extends TestCase
             ],
         ];
 
-        $this->from("/pm/executor/{$this->machine->machine_code}")
-            ->actingAs($this->operator)
-            ->post($submitUrl, [
-                'execution_id' => $execution->id,
-                'expected_revision' => $execution->revision,
-                ...$numbers,
-                'execution_contextual' => [
-                    $item->id => ['condition_action_id' => $context['condition']->id],
-                ],
-            ])
-            ->assertRedirect("/pm/executor/{$this->machine->machine_code}")
-            ->assertSessionHasErrors("execution_contextual.{$item->id}.maintenance");
-
-        $this->assertSame(0, $item->actionResults()->count());
-        $this->assertNull($item->fresh()->maintenance_state);
-        $this->assertSame('in_progress', $execution->fresh()->status);
-        $this->assertSame(0, (int) $execution->fresh()->revision);
-
         $this->actingAs($this->operator)
-            ->post($submitUrl, [
+            ->post("/pm/executor/{$this->machine->machine_code}/submit", [
                 'execution_id' => $execution->id,
                 'expected_revision' => 0,
                 ...$numbers,
-                'execution_contextual' => [
-                    $item->id => [
-                        'condition_action_id' => $context['condition']->id,
-                        'maintenance' => ['state' => 'performed', 'action_ids' => [$context['maintenance']->id]],
-                    ],
-                ],
+                'execution_contextual' => [$item->id => ['condition_action_id' => $context['condition']->id]],
             ])
             ->assertRedirect("/machines/{$this->machine->machine_code}")
             ->assertSessionHasNoErrors();
 
         $this->assertSame('waiting_review', $execution->fresh()->status);
-        $this->assertSame('performed', $item->fresh()->maintenance_state);
-        $this->assertCount(2, $item->actionResults()->get());
+        $this->assertSame('none', $item->fresh()->maintenance_state);
+        $this->assertSame(['condition'], $item->actionResults()->pluck('action_category_snapshot')->all());
     }
 
     public function test_v2_draft_preserves_explicit_none_without_maintenance_action_rows(): void
@@ -1399,6 +1464,22 @@ class PmExecutorTest extends TestCase
             ->assertSessionHasNoErrors();
         $this->assertSame('none', $item->fresh()->maintenance_state);
         $this->assertSame(['condition'], $item->actionResults()->pluck('action_category_snapshot')->all());
+    }
+
+    public function test_v2_draft_keeps_new_form_null_maintenance_unanswered(): void
+    {
+        $context = $this->startContextualExecution();
+        $execution = $context['execution'];
+        $item = $context['item'];
+
+        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+            'execution_id' => $execution->id,
+            'expected_revision' => 0,
+            'execution_contextual' => [$item->id => ['maintenance' => null]],
+        ])->assertSessionHasNoErrors();
+
+        $this->assertNull($item->fresh()->maintenance_state);
+        $this->assertSame(0, $item->actionResults()->count());
     }
 
     public function test_v2_draft_rejects_stale_execution_identity_without_mutating_results(): void
@@ -4676,6 +4757,32 @@ class PmExecutorTest extends TestCase
             'maintenance' => $maintenance,
             'maintenance_second' => $maintenanceSecond,
         ];
+    }
+
+    private function startMaintenanceOnlyContextualExecution(): array
+    {
+        $maintenance = PmAction::query()->create([
+            'action_label' => 'PELUMASAN',
+            'category' => PmAction::CATEGORY_MAINTENANCE,
+            'semantic_code' => null,
+            'is_active' => true,
+        ]);
+        $this->actionStandard->forceFill(['selection_mode' => 'contextual'])->save();
+        $this->actionStandard->actions()->sync([
+            $maintenance->id => ['position' => 1, 'semantic_code' => null],
+        ]);
+
+        app(PmExecutionService::class)->startExecutionOnly(
+            request: $this->s1Request(),
+            machine: $this->machine,
+            operator: $this->operator,
+            expectedOccurrenceId: $this->scheduleDate->id,
+        );
+
+        $execution = PmExecution::query()->firstOrFail();
+        $item = $execution->items()->where('pm_checksheet_standard_id', $this->actionStandard->id)->firstOrFail();
+
+        return ['execution' => $execution, 'item' => $item];
     }
 
     private function startV2Execution(): PmExecution
