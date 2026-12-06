@@ -2338,6 +2338,145 @@ class PmExecutorTest extends TestCase
             ->count(), 'Tidak boleh ada occurrence sebelum boundary terbaru.');
     }
 
+    public function test_submit_restores_soft_deleted_next_schedule_date_with_original_id(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-09-10 08:00:00', 'Asia/Jakarta'));
+
+        $scheduleId = $this->scheduleDate->pm_schedule_id;
+        PmSchedule::query()->whereKey($scheduleId)->update([
+            'operational_from' => '2026-09-01',
+            'start_date' => '2026-09-01',
+            'generate_until' => '2026-10-01',
+        ]);
+        $this->scheduleDate->forceFill(['scheduled_date' => '2026-09-10'])->save();
+
+        // Occurrence tanggal berikutnya sudah pernah dibatalkan (soft delete).
+        $nextDate = PmScheduleDate::query()->create([
+            'pm_schedule_id' => $scheduleId,
+            'machine_id' => $this->machine->id,
+            'scheduled_date' => '2026-09-11',
+            'status' => 'scheduled',
+        ]);
+        $nextDateId = $nextDate->id;
+        $nextDate->delete();
+        PmScheduleDate::query()->create([
+            'pm_schedule_id' => $scheduleId,
+            'machine_id' => $this->machine->id,
+            'scheduled_date' => '2026-09-12',
+            'status' => 'scheduled',
+        ]);
+
+        $this->startCanonicalExecution();
+
+        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+            'expected_revision' => 0,
+            'execution_action' => [$this->itemIdFor($this->actionStandard) => 'OK'],
+            'execution_number' => [
+                $this->itemIdFor($this->numberStandard) => 60,
+                $this->itemIdFor($this->rangeStandard) => 120,
+            ],
+        ])->assertRedirect("/machines/{$this->machine->machine_code}")->assertSessionHasNoErrors();
+
+        $restored = PmScheduleDate::withTrashed()
+            ->where('pm_schedule_id', $scheduleId)
+            ->whereDate('scheduled_date', '2026-09-11')
+            ->sole();
+
+        $this->assertSame($nextDateId, $restored->id);
+        $this->assertNull($restored->deleted_at);
+        $this->assertSame('scheduled', $restored->status);
+        $this->assertSame(1, PmScheduleDate::query()
+            ->where('pm_schedule_id', $scheduleId)
+            ->whereDate('scheduled_date', '2026-09-11')
+            ->count());
+    }
+
+    public function test_submit_skips_soft_deleted_historical_collision_without_breaking_submit(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-09-10 08:00:00', 'Asia/Jakarta'));
+
+        $scheduleId = $this->scheduleDate->pm_schedule_id;
+        PmSchedule::query()->whereKey($scheduleId)->update([
+            'operational_from' => '2026-09-01',
+            'start_date' => '2026-09-01',
+            'generate_until' => '2026-10-01',
+        ]);
+        $this->scheduleDate->forceFill(['scheduled_date' => '2026-09-10'])->save();
+
+        // Overdue/missed adalah bukti historis: tidak boleh dipulihkan dengan ID
+        // yang sama, sehingga Submit harus tetap berhasil tanpa membuat duplikat.
+        $historical = PmScheduleDate::query()->create([
+            'pm_schedule_id' => $scheduleId,
+            'machine_id' => $this->machine->id,
+            'scheduled_date' => '2026-09-11',
+            'status' => 'overdue',
+        ]);
+        $historicalId = $historical->id;
+        $historical->delete();
+
+        $this->startCanonicalExecution();
+
+        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+            'expected_revision' => 0,
+            'execution_action' => [$this->itemIdFor($this->actionStandard) => 'OK'],
+            'execution_number' => [
+                $this->itemIdFor($this->numberStandard) => 60,
+                $this->itemIdFor($this->rangeStandard) => 120,
+            ],
+        ])->assertRedirect("/machines/{$this->machine->machine_code}")->assertSessionHasNoErrors();
+
+        $this->assertSame('waiting_review', PmExecution::query()->sole()->status);
+
+        $skipped = PmScheduleDate::onlyTrashed()->findOrFail($historicalId);
+        $this->assertSame('overdue', $skipped->status);
+        $this->assertNotNull($skipped->deleted_at);
+        $this->assertSame(0, PmScheduleDate::query()
+            ->where('pm_schedule_id', $scheduleId)
+            ->whereDate('scheduled_date', '2026-09-11')
+            ->count());
+    }
+
+    public function test_submit_with_inactive_checksheet_does_not_materialize_next_occurrence(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-09-10 08:00:00', 'Asia/Jakarta'));
+
+        $scheduleId = $this->scheduleDate->pm_schedule_id;
+        PmSchedule::query()->whereKey($scheduleId)->update([
+            'operational_from' => '2026-09-01',
+            'start_date' => '2026-09-01',
+            'generate_until' => '2026-10-01',
+        ]);
+        $this->scheduleDate->forceFill(['scheduled_date' => '2026-09-10'])->save();
+
+        $this->startCanonicalExecution();
+
+        $checksheet = PmChecksheet::query()->firstOrFail();
+        $this->actingAs($this->admin)
+            ->patch("/pm/master-checksheet/{$checksheet->id}/nonaktifkan")
+            ->assertRedirect('/pm/master-checksheet');
+
+        // Continuation tetap boleh disubmit, tetapi checksheet nonaktif otoritatif
+        // mencegah materialisasi occurrence berikutnya.
+        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+            'expected_revision' => 0,
+            'execution_action' => [$this->itemIdFor($this->actionStandard) => 'OK'],
+            'execution_number' => [
+                $this->itemIdFor($this->numberStandard) => 60,
+                $this->itemIdFor($this->rangeStandard) => 120,
+            ],
+        ])->assertRedirect("/machines/{$this->machine->machine_code}")->assertSessionHasNoErrors();
+
+        $this->assertFalse($checksheet->fresh()->is_active);
+        $this->assertSame('waiting_review', PmExecution::withTrashed()->sole()->status);
+        $this->assertSame(1, PmScheduleDate::withTrashed()
+            ->where('pm_schedule_id', $scheduleId)
+            ->count());
+        $this->assertSame(0, PmScheduleDate::withTrashed()
+            ->where('pm_schedule_id', $scheduleId)
+            ->whereDate('scheduled_date', '2026-09-11')
+            ->count());
+    }
+
     /**
      * Memastikan operator dapat menghapus media beserta dua file saat PM aktif.
      */

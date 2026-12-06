@@ -582,7 +582,7 @@ class PmExecutionService
         if ($submitting) {
             $execution->forceFill(['status' => 'waiting_review', 'submitted_at' => now()])->save();
             $scheduleDate->forceFill(['status' => 'waiting_review', 'status_changed_at' => now()])->save();
-            $this->ensureNextScheduleDateExists($scheduleDate);
+            $this->ensureNextScheduleDateExists($scheduleDate, $machine);
             $changes[] = [
                 'field_name' => 'Status PM',
                 'old_value' => 'in_progress',
@@ -901,7 +901,7 @@ class PmExecutionService
         if ($submitting) {
             $execution->forceFill(['status' => 'waiting_review', 'submitted_at' => now()])->save();
             $scheduleDate->forceFill(['status' => 'waiting_review', 'status_changed_at' => now()])->save();
-            $this->ensureNextScheduleDateExists($scheduleDate);
+            $this->ensureNextScheduleDateExists($scheduleDate, $machine);
             $changes[] = ['field_name' => 'Status PM', 'old_value' => 'in_progress', 'new_value' => 'waiting_review', 'change_note' => 'Operator: Submit PM'];
             $this->notificationService->createUnique(
                 notificationType: 'pm_waiting_review',
@@ -1351,61 +1351,34 @@ class PmExecutionService
         }
     }
 
-    protected function ensureNextScheduleDateExists(PmScheduleDate $scheduleDate): void
+    protected function ensureNextScheduleDateExists(PmScheduleDate $scheduleDate, Machine $lockedMachine): void
     {
-        // Keputusan lifecycle memakai state authoritative, bukan relasi yang
-        // mungkin sudah ter-cache: Schedule dibaca fresh dari database, dan row
-        // Machine sudah dikunci oleh startExecutionOnly() pada transaction yang sama.
+        // Submit sudah mengunci Machine. Baca konfigurasi terbaru, bukan
+        // relasi Schedule yang mungkin dimuat saat melanjutkan execution lama.
         $schedule = $scheduleDate->schedule()->first();
 
-        if (! $schedule) {
-            return;
-        }
-
-        $machine = Machine::query()
-            ->whereKey($scheduleDate->machine_id)
-            ->first(['id', 'lifecycle_status', 'effective_live_from']);
-
-        // Parent non-live tidak boleh menghasilkan occurrence baru, termasuk saat
-        // execution lama tetap diselesaikan.
-        if ($machine === null
+        if ($schedule === null
             || ! $this->lifecyclePolicy->isLive('schedule', (string) $schedule->lifecycle_status)
-            || ! $this->lifecyclePolicy->isLive('machine', (string) $machine->lifecycle_status)) {
-            return;
-        }
-
-        $nextExistingScheduleDate = PmScheduleDate::query()
-            ->where('pm_schedule_id', $scheduleDate->pm_schedule_id)
-            ->where('machine_id', $scheduleDate->machine_id)
-            ->whereDate('scheduled_date', '>', $scheduleDate->scheduled_date?->toDateString())
-            ->orderBy('scheduled_date')
-            ->first();
-
-        if ($nextExistingScheduleDate) {
+            || ! $this->lifecyclePolicy->isLive('machine', (string) $lockedMachine->lifecycle_status)) {
             return;
         }
 
         $nextScheduledDate = $this->resolveNextScheduledDate(
             $schedule,
             Carbon::parse((string) $scheduleDate->scheduled_date)->startOfDay(),
-            $machine->effective_live_from,
+            $lockedMachine->effective_live_from,
         );
 
         if (! $nextScheduledDate) {
             return;
         }
 
-        PmScheduleDate::query()->firstOrCreate(
-            [
-                'pm_schedule_id' => $scheduleDate->pm_schedule_id,
-                'machine_id' => $scheduleDate->machine_id,
-                'scheduled_date' => $nextScheduledDate->toDateString(),
-            ],
-            [
-                'status' => 'scheduled',
-                'status_changed_at' => null,
-                'generated_at' => now(),
-            ],
+        // Materialisasi berikutnya memakai kontrak reconciler bersama agar
+        // pemulihan occurrence soft-deleted tidak ditangani terpisah di sini.
+        app(PmScheduleDateReconciler::class)->materializeDate(
+            $schedule,
+            $lockedMachine,
+            $nextScheduledDate->toDateString(),
         );
     }
 

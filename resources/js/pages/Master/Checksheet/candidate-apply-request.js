@@ -307,3 +307,47 @@ export function candidateRangeGuidance(standard) {
 
     return `Nilai ${range} memenuhi standard.`;
 }
+
+/**
+ * Menentukan satu aksi utama langkah 6. Pratinjau hanya boleh dipakai bila
+ * snapshot-nya masih cocok dengan draft; keberadaan token saja tidak cukup.
+ * Status zero tetap dapat diterapkan karena hanya berarti tidak ada jadwal
+ * baru yang perlu dibuat.
+ * @param {{isCreate?: boolean, scheduleChanged?: boolean, newMachineSelected?: boolean, previewStatus?: string|null, previewToken?: string|null, previewMatchesSchedule?: boolean, processing?: boolean}} state
+ * @returns {{label: string, mode: 'post'|'put'|'apply', disabled: boolean, reloadVisible: boolean, reason: string}}
+ */
+export function resolveStep6Action(state = {}) {
+    const {
+        isCreate = false,
+        scheduleChanged = false,
+        newMachineSelected = false,
+        previewStatus = null,
+        previewToken = null,
+        previewMatchesSchedule = false,
+        processing = false,
+    } = state;
+
+    if (isCreate) {
+        return { label: 'Simpan checksheet', mode: 'post', disabled: processing, reloadVisible: false, reason: '' };
+    }
+    if (! scheduleChanged && ! newMachineSelected) {
+        return { label: 'Simpan checksheet', mode: 'put', disabled: processing, reloadVisible: false, reason: '' };
+    }
+
+    const status = typeof previewStatus === 'string' ? previewStatus : '';
+    const hasToken = typeof previewToken === 'string' && previewToken !== '';
+    const applicable = previewMatchesSchedule && hasToken && (status === 'normal' || status === 'zero');
+    const reason = status === 'conflict'
+        ? 'Ada konflik dengan jadwal atau data histori yang dilindungi. Sesuaikan jadwal lalu muat ulang pratinjau.'
+        : status === 'unresolved'
+            ? 'Jadwal lama belum memiliki tanggal awal operasional. Perbaiki jadwal lalu muat ulang pratinjau.'
+            : applicable ? '' : 'Pratinjau jadwal belum sesuai dengan data terbaru. Muat ulang pratinjau sebelum menerapkan.';
+
+    return {
+        label: 'Simpan & terapkan jadwal',
+        mode: 'apply',
+        disabled: processing || ! applicable,
+        reloadVisible: ! applicable,
+        reason,
+    };
+}

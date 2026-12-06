@@ -18,6 +18,7 @@ use App\Services\Master\PmChecksheetService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -1915,7 +1916,8 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
                 'New machine through preview and apply',
             ))
             ->assertOk()
-            ->assertJsonPath('status', 'applied');
+            ->assertJsonPath('status', 'applied')
+            ->assertJsonPath('counts.created', $preview['counts']['created']);
         $this->assertSame(1, PmChecksheetMachine::query()
             ->where('pm_checksheet_id', $checksheet->id)
             ->where('machine_id', $newMachine->id)
@@ -2174,6 +2176,405 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         ]);
     }
 
+    public function test_candidate_apply_rolls_back_all_assignments_if_the_last_machine_cannot_materialize(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-06-15 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $first = $this->createMachine('FIRST');
+        $last = $this->createMachine('LAST');
+        [$checksheet, $schedule] = $this->createChecksheetWithSchedule($machine);
+        $stale = $schedule->scheduleDates()->create([
+            'machine_id' => $machine->id,
+            'scheduled_date' => '2026-06-20',
+            'status' => 'scheduled',
+        ])->fresh();
+        $before = $stale->getAttributes();
+        $payload = $this->validSchedulePayload($machine, [
+            'frequency_type' => 'daily',
+            'weekly_days' => [],
+            'monthly_day' => null,
+            'operational_from' => '2026-07-01',
+        ]);
+        foreach ([$first, $last] as $additional) {
+            $partKey = 'addition-'.$additional->id;
+            $payload['selected_machine_ids'][] = $additional->id;
+            $payload['parts'][$additional->id] = [['id' => $partKey, 'name' => 'Additional pump']];
+            $payload['standards'][$partKey] = $payload['standards']['candidate-schedule-part'];
+        }
+
+        $preview = $this->actingAs($admin)->postJson(
+            route('master-checksheet.vue-candidate.preview-schedule-update', $checksheet->id),
+            ['wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR)],
+        )->assertOk()->json();
+        $this->assertSame(['2026-06-20'], $preview['impact']['removed']);
+        $this->assertSame(3, array_count_values($preview['impact']['created'])['2026-07-01']);
+        $requestBody = $this->candidateApplyRequestBody($checksheet, $payload, $preview['token'], 'Applied across machines', 'Atomic schedule apply');
+        $route = route('master-checksheet.vue-candidate.apply-schedule-update', $checksheet->id);
+
+        $event = 'eloquent.creating: '.PmScheduleDate::class;
+        Event::listen($event, function (PmScheduleDate $date) use ($first, $last, $stale): void {
+            if ((int) $date->machine_id === $last->id) {
+                $this->assertTrue(PmScheduleDate::withTrashed()->findOrFail($stale->id)->trashed());
+                $this->assertTrue(PmScheduleDate::query()->where('machine_id', $first->id)->exists());
+                throw ValidationException::withMessages(['schedule' => 'Simulasi materialisasi mesin terakhir gagal.']);
+            }
+        });
+        try {
+            $this->postJson($route, $requestBody)
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors('schedule');
+        } finally {
+            Event::forget($event);
+        }
+
+        $this->assertSame($before, $stale->fresh()->getAttributes());
+        $this->assertSame('weekly', $schedule->fresh()->frequency_type);
+        $this->assertSame('Preview Checksheet', $checksheet->fresh()->checksheet_name);
+        $this->assertSame([$machine->id], $checksheet->machineAssignments()->pluck('machine_id')->all());
+        $this->assertSame(1, PmSchedule::query()->count());
+        $this->assertSame(1, PmScheduleDate::withTrashed()->count());
+
+        $this->postJson($route, $requestBody)
+            ->assertOk()
+            ->assertJsonPath('counts.created', $preview['counts']['created']);
+        foreach ([$machine, $first, $last] as $expected) {
+            $this->assertSame(1, PmScheduleDate::withTrashed()
+                ->where('machine_id', $expected->id)
+                ->whereDate('scheduled_date', '2026-07-01')
+                ->count());
+        }
+    }
+
+    public function test_candidate_inactive_target_is_bound_to_preview_and_does_not_materialize_new_machine(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-06-15 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $additional = $this->createMachine('INACTIVE-TARGET');
+        [$checksheet, $schedule] = $this->createChecksheetWithSchedule($machine);
+        $schedule->update(['frequency_type' => 'daily', 'weekly_days' => null]);
+        $history = $schedule->scheduleDates()->create([
+            'machine_id' => $machine->id,
+            'scheduled_date' => '2026-06-13',
+            'status' => 'in_progress',
+        ]);
+        $execution = PmExecution::query()->create([
+            'pm_schedule_date_id' => $history->id,
+            'machine_id' => $machine->id,
+            'status' => 'in_progress',
+        ]);
+        $payload = $this->validSchedulePayload($machine, [
+            'frequency_type' => 'weekly',
+            'weekly_days' => [1, 4],
+            'monthly_day' => null,
+            'operational_from' => '2026-07-01',
+        ]);
+        $payload['selected_machine_ids'][] = $additional->id;
+        $payload['parts'][(string) $additional->id] = [['id' => 'inactive-target-part', 'name' => 'Additional pump']];
+        $payload['standards']['inactive-target-part'] = $payload['standards']['candidate-schedule-part'];
+        $wizardPayload = json_encode($payload, JSON_THROW_ON_ERROR);
+        $previewRoute = route('master-checksheet.vue-candidate.preview-schedule-update', $checksheet->id);
+        $applyRoute = route('master-checksheet.vue-candidate.apply-schedule-update', $checksheet->id);
+        $this->actingAs($admin);
+        $activePreview = $this->postJson($previewRoute, [
+            'wizard_payload' => $wizardPayload,
+            'is_active' => true,
+        ])->assertOk()->json();
+        $this->assertGreaterThan(0, $activePreview['counts']['created']);
+        $inactiveRequest = $this->candidateApplyRequestBody($checksheet, $payload, $activePreview['token'], 'Inactive target', 'No new occurrences');
+        $inactiveRequest['is_active'] = false;
+
+        $this->postJson($applyRoute, $inactiveRequest)
+            ->assertConflict()
+            ->assertJsonPath('status', 'stale')
+            ->assertJsonPath('preview.counts.created', 0);
+        $this->assertTrue($checksheet->fresh()->is_active);
+        $this->assertSame('daily', $schedule->fresh()->frequency_type);
+        $this->assertSame([$machine->id], $checksheet->machineAssignments()->pluck('machine_id')->all());
+        $this->assertSame([$history->id], PmScheduleDate::withTrashed()->pluck('id')->all());
+
+        $inactivePreview = $this->postJson($previewRoute, [
+            'wizard_payload' => $wizardPayload,
+            'is_active' => false,
+        ])->assertOk()->assertJsonPath('counts.created', 0)->json();
+        $inactiveRequest['token'] = $inactivePreview['token'];
+        $this->postJson($applyRoute, $inactiveRequest)
+            ->assertOk()
+            ->assertJsonPath('status', 'applied')
+            ->assertJsonPath('counts.created', 0);
+        $this->assertFalse($checksheet->fresh()->is_active);
+        $this->assertSame(2, PmSchedule::query()->count());
+        $updatedSchedule = $schedule->fresh();
+        $this->assertSame('weekly', $updatedSchedule->frequency_type);
+        $this->assertSame([1, 4], $updatedSchedule->weekly_days);
+        $this->assertSame('2026-07-01', $updatedSchedule->operational_from->toDateString());
+        $this->assertSame([$history->id], PmScheduleDate::withTrashed()->pluck('id')->all());
+        $this->assertSame('in_progress', $history->fresh()->status);
+        $this->assertNull($history->fresh()->deleted_at);
+        $this->assertSame('in_progress', $execution->fresh()->status);
+        $this->assertSame($history->id, $execution->fresh()->pm_schedule_date_id);
+    }
+
+    public function test_candidate_preview_apply_daily_to_weekly_preserves_protected_history_and_execution(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-06-15 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        [$checksheet, $schedule] = $this->createChecksheetWithSchedule($machine);
+        $schedule->forceFill([
+            'frequency_type' => 'daily',
+            'weekly_days' => null,
+            'monthly_day' => null,
+            'operational_from' => '2026-06-01',
+            'start_date' => '2026-06-01',
+            'generate_until' => '2026-09-01',
+        ])->save();
+        $approvedDate = PmScheduleDate::query()->create([
+            'pm_schedule_id' => $schedule->id,
+            'machine_id' => $machine->id,
+            'scheduled_date' => '2026-06-10',
+            'status' => 'approved',
+        ]);
+        $approvedExecution = PmExecution::query()->create([
+            'pm_schedule_date_id' => $approvedDate->id,
+            'machine_id' => $machine->id,
+            'status' => 'approved',
+        ]);
+        $inProgressDate = PmScheduleDate::query()->create([
+            'pm_schedule_id' => $schedule->id,
+            'machine_id' => $machine->id,
+            'scheduled_date' => '2026-06-17',
+            'status' => 'in_progress',
+        ]);
+        $inProgressExecution = PmExecution::query()->create([
+            'pm_schedule_date_id' => $inProgressDate->id,
+            'machine_id' => $machine->id,
+            'status' => 'in_progress',
+        ]);
+        $cancellableDate = PmScheduleDate::query()->create([
+            'pm_schedule_id' => $schedule->id,
+            'machine_id' => $machine->id,
+            'scheduled_date' => '2026-06-16',
+            'status' => 'scheduled',
+        ]);
+        $payload = $this->validSchedulePayload($machine, [
+            'frequency_type' => 'weekly',
+            'weekly_days' => [1, 4],
+            'monthly_day' => null,
+            'operational_from' => '2026-06-01',
+        ]);
+
+        $preview = $this->actingAs($admin)
+            ->postJson(route('master-checksheet.vue-candidate.preview-schedule-update', $checksheet->id), [
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+                'is_active' => true,
+            ])
+            ->assertOk()
+            ->assertJsonPath('status', 'normal')
+            ->json();
+        $this->assertContains('2026-06-16', $preview['impact']['removed']);
+        $this->assertContains('2026-06-17', $preview['impact']['protected']);
+        $this->assertNotContains('2026-06-10', $preview['impact']['removed']);
+        $this->assertSame(1, $preview['counts']['removed']);
+        $this->assertSame(1, $preview['counts']['protected']);
+        $this->assertGreaterThan(0, $preview['counts']['created']);
+
+        $apply = $this->actingAs($admin)
+            ->postJson(route('master-checksheet.vue-candidate.apply-schedule-update', $checksheet->id), $this->candidateApplyRequestBody(
+                $checksheet,
+                $payload,
+                $preview['token'],
+                'Applied daily to weekly',
+                'Protected history and execution',
+            ))
+            ->assertOk()
+            ->assertJsonPath('status', 'applied')
+            ->json();
+        $this->assertSame(1, $apply['counts']['removed']);
+        $this->assertSame(1, $apply['counts']['protected']);
+        $this->assertSame($preview['counts']['created'], $apply['counts']['created']);
+
+        $freshSchedule = $schedule->fresh();
+        $this->assertSame('weekly', $freshSchedule->frequency_type);
+        $this->assertSame([1, 4], array_map('intval', $freshSchedule->weekly_days));
+        $this->assertSame('approved', $approvedDate->fresh()->status);
+        $this->assertNull($approvedDate->fresh()->deleted_at);
+        $this->assertSame('approved', $approvedExecution->fresh()->status);
+        $this->assertNull($approvedExecution->fresh()->deleted_at);
+        $this->assertSame('in_progress', $inProgressDate->fresh()->status);
+        $this->assertNull($inProgressDate->fresh()->deleted_at);
+        $this->assertSame('in_progress', $inProgressExecution->fresh()->status);
+        $this->assertNull($inProgressExecution->fresh()->deleted_at);
+        $this->assertSoftDeleted('pm_schedule_dates', ['id' => $cancellableDate->id]);
+        $this->assertSame(
+            0,
+            DB::table('pm_schedule_dates')
+                ->where('pm_schedule_id', $schedule->id)
+                ->whereNull('deleted_at')
+                ->selectRaw('scheduled_date, COUNT(*) AS aggregate')
+                ->groupBy('scheduled_date')
+                ->havingRaw('COUNT(*) > 1')
+                ->get()
+                ->count(),
+        );
+    }
+
+    public function test_candidate_weekly_to_daily_reactivation_uses_lifecycle_floor_without_inactive_gap_or_duplicates(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-06-15 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        [$checksheet, $schedule] = $this->createChecksheetWithSchedule($machine);
+        $approvedDate = PmScheduleDate::query()->create([
+            'pm_schedule_id' => $schedule->id,
+            'machine_id' => $machine->id,
+            'scheduled_date' => '2026-06-08',
+            'status' => 'approved',
+        ]);
+        $approvedExecution = PmExecution::query()->create([
+            'pm_schedule_date_id' => $approvedDate->id,
+            'machine_id' => $machine->id,
+            'status' => 'approved',
+        ]);
+        $retainedDate = PmScheduleDate::query()->create([
+            'pm_schedule_id' => $schedule->id,
+            'machine_id' => $machine->id,
+            'scheduled_date' => '2026-06-18',
+            'status' => 'scheduled',
+        ]);
+        $weeklyPayload = $this->validSchedulePayload($machine, [
+            'frequency_type' => 'weekly',
+            'weekly_days' => [1, 4],
+            'monthly_day' => null,
+            'operational_from' => '2026-06-01',
+        ]);
+
+        $this->actingAs($admin)
+            ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
+                'checksheet_code' => $checksheet->checksheet_code,
+                'checksheet_name' => 'Deactivated before reactivation',
+                'description' => 'Status-only deactivation through ordinary update',
+                'is_active' => false,
+                'wizard_payload' => json_encode($weeklyPayload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertRedirect(route('master-checksheet.show', $checksheet->id));
+        $this->assertFalse($checksheet->fresh()->is_active);
+        $this->assertSame('weekly', $schedule->fresh()->frequency_type);
+        $this->assertSame(1, PmSchedule::query()->count());
+        $this->assertSame(2, PmScheduleDate::query()->where('pm_schedule_id', $schedule->id)->count());
+
+        Carbon::setTestNow(Carbon::parse('2026-06-18 00:00:00', 'Asia/Jakarta'));
+        $dailyPayload = $this->validSchedulePayload($machine, [
+            'frequency_type' => 'daily',
+            'weekly_days' => [],
+            'monthly_day' => null,
+            'operational_from' => '2026-06-01',
+        ]);
+        $preview = $this->actingAs($admin)
+            ->postJson(route('master-checksheet.vue-candidate.preview-schedule-update', $checksheet->id), [
+                'wizard_payload' => json_encode($dailyPayload, JSON_THROW_ON_ERROR),
+                'is_active' => true,
+            ])
+            ->assertOk()
+            ->assertJsonPath('status', 'normal')
+            ->json();
+        $this->assertGreaterThan(0, $preview['counts']['created']);
+        $this->assertSame([], $preview['impact']['removed']);
+        $this->assertContains('2026-06-18', $preview['impact']['retained']);
+        $this->assertNotContains('2026-06-16', $preview['impact']['created']);
+        $this->assertNotContains('2026-06-17', $preview['impact']['created']);
+
+        $apply = $this->actingAs($admin)
+            ->postJson(route('master-checksheet.vue-candidate.apply-schedule-update', $checksheet->id), $this->candidateApplyRequestBody(
+                $checksheet,
+                $dailyPayload,
+                $preview['token'],
+                'Reactivated weekly to daily',
+                'Reactivation respects the lifecycle floor',
+            ))
+            ->assertOk()
+            ->json();
+        $this->assertSame('applied', $apply['status']);
+        $this->assertSame($preview['counts']['created'], $apply['counts']['created']);
+        $this->assertTrue($checksheet->fresh()->is_active);
+        $freshSchedule = $schedule->fresh();
+        $this->assertSame('daily', $freshSchedule->frequency_type);
+        $this->assertNull($freshSchedule->weekly_days);
+        $this->assertSame(1, PmSchedule::query()->count());
+        $this->assertFalse(PmScheduleDate::withTrashed()
+            ->where('pm_schedule_id', $schedule->id)
+            ->whereDate('scheduled_date', '2026-06-16')
+            ->exists());
+        $this->assertFalse(PmScheduleDate::withTrashed()
+            ->where('pm_schedule_id', $schedule->id)
+            ->whereDate('scheduled_date', '2026-06-17')
+            ->exists());
+        $this->assertSame(1, PmScheduleDate::query()
+            ->where('pm_schedule_id', $schedule->id)
+            ->whereDate('scheduled_date', '2026-06-18')
+            ->count());
+        $this->assertSame($retainedDate->id, PmScheduleDate::query()
+            ->where('pm_schedule_id', $schedule->id)
+            ->whereDate('scheduled_date', '2026-06-18')
+            ->value('id'));
+        $this->assertTrue(PmScheduleDate::query()
+            ->where('pm_schedule_id', $schedule->id)
+            ->whereDate('scheduled_date', '2026-06-19')
+            ->exists());
+        $this->assertSame('approved', $approvedDate->fresh()->status);
+        $this->assertNull($approvedDate->fresh()->deleted_at);
+        $this->assertSame('approved', $approvedExecution->fresh()->status);
+        $this->assertNull($approvedExecution->fresh()->deleted_at);
+        $this->assertSame(
+            0,
+            DB::table('pm_schedule_dates')
+                ->where('pm_schedule_id', $schedule->id)
+                ->whereNull('deleted_at')
+                ->selectRaw('scheduled_date, COUNT(*) AS aggregate')
+                ->groupBy('scheduled_date')
+                ->havingRaw('COUNT(*) > 1')
+                ->get()
+                ->count(),
+        );
+    }
+
+    public function test_candidate_status_only_roundtrip_does_not_reopen_an_ended_schedule(): void
+    {
+        $this->travelTo(Carbon::parse('2026-06-15 00:00:00', 'Asia/Jakarta'));
+        $machine = $this->createMachine();
+        [$checksheet, $schedule] = $this->createChecksheetWithSchedule($machine);
+        $schedule->update(['lifecycle_status' => 'ended', 'is_active' => false]);
+        $historicalDate = $schedule->scheduleDates()->create([
+            'machine_id' => $machine->id,
+            'scheduled_date' => '2026-06-11',
+            'status' => 'missed',
+        ]);
+        $payload = $this->validSchedulePayload($machine, [
+            'frequency_type' => 'weekly',
+            'weekly_days' => [1, 4],
+            'monthly_day' => null,
+            'operational_from' => '2026-06-01',
+        ]);
+        $this->actingAs($this->createUser('admin'));
+
+        foreach ([false, true] as $status) {
+            $this->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
+                'checksheet_code' => $checksheet->checksheet_code,
+                'checksheet_name' => $checksheet->checksheet_name,
+                'is_active' => $status,
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])->assertSessionHasNoErrors()->assertRedirect(route('master-checksheet.show', $checksheet->id));
+
+            $this->assertSame($status, $checksheet->fresh()->is_active);
+            $this->assertSame('ended', $schedule->fresh()->lifecycle_status);
+            $this->assertSame([$schedule->id], PmSchedule::withTrashed()->pluck('id')->all());
+            $this->assertSame([$historicalDate->id], PmScheduleDate::withTrashed()->pluck('id')->all());
+            $this->assertSame('missed', $historicalDate->fresh()->status);
+            $this->assertNull($historicalDate->fresh()->deleted_at);
+        }
+    }
+
     /**
      * @param  array<string, mixed>  $wizardPayload
      * @return array<string, mixed>
@@ -2189,7 +2590,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'checksheet_code' => $checksheet->checksheet_code,
             'checksheet_name' => $checksheetName,
             'description' => $description,
-            'is_active' => '1',
+            'is_active' => true,
             'wizard_payload' => json_encode($wizardPayload, JSON_THROW_ON_ERROR),
             'token' => $token,
             'confirmed' => 1,

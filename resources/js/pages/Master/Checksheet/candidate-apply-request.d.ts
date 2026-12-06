@@ -70,3 +70,23 @@ export declare function candidateStandardSummary(
 ): string;
 export declare function candidateRangeGuidance(standard: Record<string, unknown>): string;
 export declare function candidateErrorStep(errors: Record<string, unknown>): number;
+
+export interface Step6ActionState {
+    isCreate?: boolean;
+    scheduleChanged?: boolean;
+    newMachineSelected?: boolean;
+    previewStatus?: string | null;
+    previewToken?: string | null;
+    previewMatchesSchedule?: boolean;
+    processing?: boolean;
+}
+
+export interface Step6Action {
+    label: string;
+    mode: 'post' | 'put' | 'apply';
+    disabled: boolean;
+    reloadVisible: boolean;
+    reason: string;
+}
+
+export declare function resolveStep6Action(state?: Step6ActionState): Step6Action;

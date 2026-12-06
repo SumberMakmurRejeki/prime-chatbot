@@ -18,6 +18,7 @@ use App\Services\PM\PmScheduleDateReconciler;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -35,6 +36,12 @@ class PmChecksheetService
     public function create(Request $request, array $payload): PmChecksheet
     {
         return DB::transaction(function () use ($request, $payload): PmChecksheet {
+            // Status awal ditulis setelah seluruh Machine terkait dikunci
+            // ascending. Materialisasi occurrence memakai Machine sebagai
+            // boundary serialisasi, sehingga status baru tidak pernah terlihat
+            // sebelum lock Machine dilepas.
+            $lockedMachines = $this->lockMachinesAscending($payload['selected_machine_ids'] ?? []);
+
             $checksheet = PmChecksheet::query()->create([
                 'checksheet_code' => $payload['checksheet_code'],
                 'checksheet_name' => $payload['checksheet_name'],
@@ -44,7 +51,9 @@ class PmChecksheetService
                 'assignment_history_known' => true,
             ]);
 
-            $this->syncWizardData($checksheet, $payload, $request);
+            // Baris Checksheet baru belum terlihat transaksi lain sehingga tidak
+            // perlu dikunci; lock Checksheet setelah Machine terkunci dilarang.
+            $this->syncWizardData($checksheet, $payload, $request, [], $lockedMachines);
 
             $this->activityLog->log(
                 request: $request,
@@ -72,6 +81,20 @@ class PmChecksheetService
             $this->assertStandardIdentities($checksheet, $payload);
             $this->assertLegacyUpdateProtectsContextualStandards($request, $checksheet, $payload);
 
+            // Writer status wajib mengunci seluruh Machine terkait ascending
+            // sebelum mengubah is_active. Gabungan assignment existing, mesin
+            // terpilih, dan skip list Apply memastikan boundary serialisasi
+            // materialisasi occurrence mencakup mesin yang tidak ikut diubah.
+            $lockedMachines = $this->lockMachinesAscending(array_merge(
+                PmChecksheetMachine::query()
+                    ->where('pm_checksheet_id', $checksheet->id)
+                    ->orderBy('machine_id')
+                    ->pluck('machine_id')
+                    ->all(),
+                (array) ($payload['selected_machine_ids'] ?? []),
+                $scheduleAlreadyAppliedMachineIds,
+            ));
+
             $checksheet->fill([
                 'checksheet_code' => $payload['checksheet_code'],
                 'checksheet_name' => $payload['checksheet_name'],
@@ -79,7 +102,10 @@ class PmChecksheetService
                 'is_active' => array_key_exists('is_active', $payload) ? (bool) $payload['is_active'] : (bool) $checksheet->is_active,
             ])->save();
 
-            $this->syncWizardData($checksheet, $payload, $request, $scheduleAlreadyAppliedMachineIds);
+            // Status hasil simpan sudah otoritatif; sync memakai instance
+            // terkunci ini agar reconcile membaca status tujuan, bukan snapshot
+            // lama.
+            $this->syncWizardData($checksheet, $payload, $request, $scheduleAlreadyAppliedMachineIds, $lockedMachines);
 
             $this->activityLog->log(
                 request: $request,
@@ -102,6 +128,12 @@ class PmChecksheetService
             $checksheet = PmChecksheet::query()->whereKey($checksheet->id)->lockForUpdate()->firstOrFail();
             $oldValues = $checksheet->only(['checksheet_code', 'checksheet_name', 'description', 'is_active']);
 
+            // Kunci seluruh Machine assignment ascending sebelum menulis status.
+            $this->lockMachinesAscending(PmChecksheetMachine::query()
+                ->where('pm_checksheet_id', $checksheet->id)
+                ->pluck('machine_id')
+                ->all());
+
             $checksheet->forceFill(['is_active' => false])->save();
 
             $this->activityLog->log(
@@ -122,6 +154,12 @@ class PmChecksheetService
         DB::transaction(function () use ($request, $checksheet): void {
             $checksheet = PmChecksheet::query()->whereKey($checksheet->id)->lockForUpdate()->firstOrFail();
             $oldValues = $checksheet->only(['checksheet_code', 'checksheet_name', 'description', 'is_active']);
+
+            // Kunci seluruh Machine assignment ascending sebelum menulis status.
+            $this->lockMachinesAscending(PmChecksheetMachine::query()
+                ->where('pm_checksheet_id', $checksheet->id)
+                ->pluck('machine_id')
+                ->all());
 
             $checksheet->forceFill(['is_active' => true])->save();
 
@@ -466,25 +504,17 @@ class PmChecksheetService
         PmChecksheet $checksheet,
         array $payload,
         Request $request,
-        array $scheduleAlreadyAppliedMachineIds = [],
+        array $scheduleAlreadyAppliedMachineIds,
+        EloquentCollection $lockedMachines,
     ): void {
-        // Kunci Checksheet terlebih dahulu untuk menjaga urutan lock konsisten
-        // (Checksheet → Machine ascending) dan mencegah deadlock.
-        // Gunakan instance terkunci sebagai sumber kebenaran untuk marker decision.
-        $lockedChecksheet = PmChecksheet::query()
-            ->whereKey($checksheet->id)
-            ->lockForUpdate()
-            ->firstOrFail();
+        // Pemanggil wajib sudah mengunci Checksheet (atau baru membuatnya) lalu
+        // seluruh Machine terkait ascending sebelum memanggil method ini.
+        // Jangan mengambil lock Checksheet lagi setelah Machine terkunci.
+        $lockedChecksheet = $checksheet;
 
-        // Normalisasi ID lalu kunci semua Machine sebelum mutation child/config.
-        $selectedMachineIds = array_values(array_unique(array_map('intval', $payload['selected_machine_ids'])));
-        sort($selectedMachineIds, SORT_NUMERIC);
-        $lockedMachines = Machine::query()
-            ->whereIn('id', $selectedMachineIds)
-            ->orderBy('id', 'asc')
-            ->lockForUpdate()
-            ->get()
-            ->keyBy('id');
+        // Normalisasi ID terpilih; Machine yang tidak terpilih tetap sudah
+        // dikunci oleh pemanggil sebagai assignment existing.
+        $selectedMachineIds = $this->normalizeMachineIds($payload['selected_machine_ids']);
 
         $parts = $payload['parts'];
         $standards = $payload['standards'];
@@ -886,6 +916,47 @@ class PmChecksheetService
             'start_date' => $existingSchedule?->start_date?->toDateString() ?? $schedule['start_date'] ?? null,
             'generate_until' => $existingSchedule?->generate_until?->toDateString() ?? $schedule['generate_until'] ?? null,
         ];
+    }
+
+    /**
+     * @param  array<int, int|string>  $machineIds
+     * @return array<int, int>
+     */
+    private function normalizeMachineIds(array $machineIds): array
+    {
+        $normalized = [];
+        foreach ($machineIds as $machineId) {
+            $id = (int) $machineId;
+            $normalized[$id] = $id;
+        }
+
+        $normalized = array_values($normalized);
+        sort($normalized, SORT_NUMERIC);
+
+        return $normalized;
+    }
+
+    /**
+     * Kunci Machine dalam urutan ID ascending agar writer status dan
+     * materialisasi occurrence memakai boundary serialisasi yang sama tanpa
+     * memegang ID tinggi sebelum ID rendah.
+     *
+     * @param  array<int, int|string>  $machineIds
+     * @return EloquentCollection<int, Machine>
+     */
+    private function lockMachinesAscending(array $machineIds): EloquentCollection
+    {
+        $ids = $this->normalizeMachineIds($machineIds);
+        if ($ids === []) {
+            return new EloquentCollection;
+        }
+
+        return Machine::query()
+            ->whereIn('id', $ids)
+            ->orderBy('id', 'asc')
+            ->lockForUpdate()
+            ->get()
+            ->keyBy('id');
     }
 
     /** @return Builder<PmSchedule> */

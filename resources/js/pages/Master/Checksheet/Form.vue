@@ -16,6 +16,7 @@ import {
     duplicateCandidateStandard,
     groupStandardActions,
     normalizeCandidateStandards,
+    resolveStep6Action,
     serializeCandidateStandards,
     withCandidateStandardDraftKeys,
 } from './candidate-apply-request.js';
@@ -32,7 +33,7 @@ const copyPartOpen = shallowRef(false);
 const copySourceMachineId = shallowRef<number | null>(null);
 const copySourcePartId = shallowRef<string | null>(null);
 const preview = shallowRef<Record<string, unknown> | null>(null);
-const previewPayloadSnapshot = shallowRef<string | null>(null);
+const previewDraftSnapshot = shallowRef<{ wizard_payload: string; is_active: boolean } | null>(null);
 const previewBusy = shallowRef(false);
 const applyBusy = shallowRef(false);
 const status = shallowRef('');
@@ -104,6 +105,17 @@ const originalMachineIds = computed(() => new Set(props.value.originalMachineIds
 const scheduleChanged = computed(() => JSON.stringify(scheduleSignature(payload.value.schedule)) !== JSON.stringify(scheduleSignature(originalSchedule)));
 const newMachineSelected = computed(() => payload.value.selected_machine_ids.some((id) => !originalMachineIds.value.has(Number(id))));
 const scheduleApprovalRequired = computed(() => scheduleChanged.value || newMachineSelected.value);
+const previewDraft = computed(() => ({ wizard_payload: serialize(), is_active: form.is_active === '1' }));
+const previewMatchesSchedule = computed(() => previewDraftSnapshot.value === previewDraft.value);
+const step6Action = computed(() => resolveStep6Action({
+    isCreate: ! props.value.isEdit,
+    scheduleChanged: scheduleChanged.value,
+    newMachineSelected: newMachineSelected.value,
+    previewStatus: typeof preview.value?.status === 'string' ? preview.value.status : null,
+    previewToken: typeof preview.value?.token === 'string' ? preview.value.token : null,
+    previewMatchesSchedule: previewMatchesSchedule.value,
+    processing: form.processing || applyBusy.value || previewBusy.value,
+}));
 const selectedActionIds = (row: unknown): number[] => {
     const ids = (row as Record<string, unknown>).action_ids;
     return Array.isArray(ids) ? ids.map(Number).filter((id) => Number.isInteger(id) && id > 0) : [];
@@ -630,15 +642,16 @@ let previewRequestId = 0;
 
 function invalidatePreview(): void {
     previewRequestId++;
-    previewPayloadSnapshot.value = null;
+    previewDraftSnapshot.value = null;
     preview.value = null;
     previewBusy.value = false;
     status.value = '';
 }
-watch(() => serialize(), invalidatePreview, { flush: 'sync' });
+// Token hanya berlaku untuk jadwal dan status tujuan yang ditinjau bersama.
+watch(previewDraft, invalidatePreview, { flush: 'sync' });
 
 function submit(payloadSnapshot = serialize()): void {
-    if (applyBusy.value) return;
+    if (applyBusy.value || form.processing) return;
     if (props.value.isEdit && scheduleApprovalRequired.value) {
         status.value = newMachineSelected.value
             ? 'Mesin baru dan jadwal harus ditinjau serta diterapkan sebelum checksheet disimpan.'
@@ -653,10 +666,6 @@ function submit(payloadSnapshot = serialize()): void {
         return;
     }
     form.post(props.value.submitUrl, options);
-}
-
-function handleEditSubmit(): void {
-    submit();
 }
 
 let datesRequestId = 0;
@@ -696,24 +705,24 @@ async function responseJson(response: Response): Promise<Record<string, unknown>
 async function loadPreview(): Promise<void> {
     if (!props.value.previewUrl || !props.value.applyUrl) return;
 
-    const payloadSnapshot = serialize();
-    previewPayloadSnapshot.value = payloadSnapshot;
+    const draft = previewDraft.value;
+    previewDraftSnapshot.value = draft;
     const requestId = ++previewRequestId;
     preview.value = null;
     previewBusy.value = true;
     status.value = 'Memuat pratinjau perubahan jadwal…';
 
-    const isCurrentRequest = (): boolean => requestId === previewRequestId && payloadSnapshot === serialize();
+    const isCurrentRequest = (): boolean => requestId === previewRequestId && draft === previewDraft.value;
 
     try {
-        const response = await fetch(props.value.previewUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': csrf() }, body: JSON.stringify({ wizard_payload: payloadSnapshot }) });
+        const response = await fetch(props.value.previewUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': csrf() }, body: JSON.stringify(draft) });
         const result = await responseJson(response);
         if (!isCurrentRequest()) return;
         if (!response.ok || !result) throw new Error('Pratinjau tidak dapat dimuat. Silakan coba kembali.');
 
         preview.value = result;
         const state = String(result.status ?? '');
-        status.value = state === 'conflict' ? 'Ada konflik dengan jadwal atau data histori yang dilindungi; perubahan jadwal tidak dapat diterapkan.' : state === 'unresolved' ? 'Jadwal lama belum memiliki tanggal awal operasional; perubahan jadwal tidak akan disinkronkan.' : state === 'zero' ? 'Tidak ada perubahan jadwal yang perlu diterapkan.' : 'Pratinjau terbaru siap ditinjau.';
+        status.value = state === 'conflict' ? 'Ada konflik dengan jadwal atau data histori yang dilindungi; perubahan jadwal tidak dapat diterapkan.' : state === 'unresolved' ? 'Jadwal lama belum memiliki tanggal awal operasional; perubahan jadwal tidak akan disinkronkan.' : state === 'zero' ? 'Tidak ada perubahan jadwal baru; konfigurasi tetap dapat disimpan setelah pratinjau ditinjau.' : 'Pratinjau terbaru siap ditinjau.';
         if (applyStatus.value) applyStatus.value = 'Pratinjau diperbarui karena kondisi jadwal berubah. Tinjau kembali sebelum menerapkan.';
     } catch (error) {
         if (isCurrentRequest()) status.value = error instanceof Error ? error.message : 'Pratinjau tidak dapat dimuat.';
@@ -723,15 +732,17 @@ async function loadPreview(): Promise<void> {
 }
 
 async function applySchedule(): Promise<void> {
-    const payloadSnapshot = previewPayloadSnapshot.value;
+    if (step6Action.value.mode !== 'apply' || step6Action.value.disabled) return;
+
+    const draft = previewDraftSnapshot.value;
     const token = preview.value?.token;
-    if (applyBusy.value || previewBusy.value || !props.value.applyUrl || !payloadSnapshot || payloadSnapshot !== serialize() || typeof token !== 'string' || !token || preview.value?.status === 'conflict') return;
+    if (! props.value.applyUrl || draft === null || draft !== previewDraft.value || typeof token !== 'string' || ! token) return;
 
     applyBusy.value = true;
     form.clearErrors();
     applyStatus.value = '';
     try {
-        const requestBody = buildCandidateApplyRequest(form, payloadSnapshot, token);
+        const requestBody = { ...buildCandidateApplyRequest(form, draft.wizard_payload, token), is_active: draft.is_active };
         const response = await fetch(props.value.applyUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': csrf() }, body: JSON.stringify(requestBody) });
         const result = await responseJson(response);
         if (response.status === 422) {
@@ -750,7 +761,7 @@ async function applySchedule(): Promise<void> {
             return;
         }
         if (!response.ok || result?.status !== 'applied') throw new Error('Jadwal belum dapat diterapkan. Periksa kembali dampak jadwal.');
-        if (payloadSnapshot !== serialize()) {
+        if (draft !== previewDraft.value) {
             applyStatus.value = 'Data berubah selama penerapan jadwal. Preview baru diperlukan sebelum menyimpan.';
             invalidatePreview();
             return;
@@ -766,6 +777,10 @@ async function applySchedule(): Promise<void> {
 
 function preventNavigationDuringApply(event: MouseEvent): void {
     if (applyBusy.value) event.preventDefault();
+}
+
+function runStep6Primary(): void {
+    if (step6Action.value.mode === 'apply') void applySchedule();
 }
 
 function csrf(): string { return document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? ''; }
@@ -1047,9 +1062,9 @@ function csrf(): string { return document.querySelector<HTMLMetaElement>('meta[n
                             <span>{{ status }}</span>
                         </div>
                         <VAlert v-if="applyStatus" type="warning" variant="tonal" role="alert">{{ applyStatus }}</VAlert>
-                        <div v-if="props.isEdit" class="flex flex-wrap gap-2">
-                            <VBtn variant="tonal" prepend-icon="mdi-refresh" :disabled="previewBusy || applyBusy" @click="loadPreview">Muat ulang pratinjau</VBtn>
-                            <VBtn v-if="preview?.token && preview.status !== 'conflict' && preview.status !== 'unresolved'" color="primary" variant="flat" :loading="applyBusy" :disabled="previewBusy" @click="applySchedule">{{ applyBusy ? 'Menerapkan…' : 'Terapkan jadwal & simpan' }}</VBtn>
+                        <div v-if="props.isEdit && step6Action.mode === 'apply' && (step6Action.reloadVisible || step6Action.reason)" class="space-y-2">
+                            <p v-if="step6Action.reason" class="text-sm text-prime-danger" role="alert">{{ step6Action.reason }}</p>
+                            <VBtn v-if="step6Action.reloadVisible" variant="tonal" prepend-icon="mdi-refresh" :disabled="previewBusy || applyBusy" @click="loadPreview">Muat ulang pratinjau</VBtn>
                         </div>
                     </section>
                 </div>
@@ -1057,8 +1072,7 @@ function csrf(): string { return document.querySelector<HTMLMetaElement>('meta[n
                     <VBtn variant="outlined" class="bg-prime-surface border-prime-border wizard-secondary" :disabled="step === 1 || applyBusy" @click="setStep(step - 1)">Kembali</VBtn>
                     <div class="flex flex-wrap gap-2">
                         <VBtn v-if="step < 6" color="primary" variant="flat" :disabled="applyBusy" @click="next">Selanjutnya</VBtn>
-                        <VBtn v-else-if="!props.isEdit && step === 6" type="submit" color="primary" variant="flat" :loading="form.processing" :disabled="applyBusy">{{ form.processing ? 'Menyimpan…' : 'Simpan checksheet' }}</VBtn>
-                        <VBtn v-else-if="props.isEdit && step === 6 && !scheduleApprovalRequired" color="primary" variant="flat" :loading="form.processing" :disabled="applyBusy" @click="handleEditSubmit">{{ form.processing ? 'Menyimpan…' : 'Simpan checksheet' }}</VBtn>
+                        <VBtn v-else-if="step === 6" :type="step6Action.mode === 'apply' ? 'button' : 'submit'" color="primary" variant="flat" :loading="form.processing || applyBusy" :disabled="step6Action.disabled" @click="runStep6Primary">{{ step6Action.label }}</VBtn>
                     </div>
                 </footer>
             </form>

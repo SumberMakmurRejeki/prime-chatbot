@@ -118,12 +118,18 @@ class MasterPmChecksheetVueCandidateController extends MasterPmChecksheetControl
     {
         $this->assertCandidateEnvironment();
         $payload = $request->validated()['wizard_payload'];
+        $status = $request->validate([
+            'is_active' => ['sometimes', 'boolean'],
+            'wizard_payload.is_active' => ['sometimes', 'boolean'],
+        ]);
+        $targetActive = $status['is_active'] ?? data_get($status, 'wizard_payload.is_active');
         $checksheet = $this->findChecksheet($id);
 
         return response()->json($this->scheduleUpdateService->preview(
             $checksheet,
             $payload['schedule'],
             $payload['selected_machine_ids'],
+            $targetActive === null ? null : (bool) $targetActive,
         ));
     }
 
@@ -131,40 +137,34 @@ class MasterPmChecksheetVueCandidateController extends MasterPmChecksheetControl
     {
         $this->assertCandidateEnvironment();
         $payload = $request->validated();
+        $checksheet = $this->findChecksheet($id);
+        $targetActive = isset($payload['is_active']) ? (bool) $payload['is_active'] : null;
 
         try {
-            return DB::transaction(function () use ($request, $id, $payload): JsonResponse {
-                $checksheet = PmChecksheet::query()
-                    ->whereKey($id)
-                    ->lockForUpdate()
-                    ->firstOrFail();
-                $this->lockCandidateScheduleRows($checksheet, $payload['selected_machine_ids']);
-                $scheduleAlreadyAppliedMachineIds = $checksheet->machineAssignments()
-                    ->pluck('machine_id')
-                    ->map(fn ($machineId): int => (int) $machineId)
-                    ->all();
+            $result = $this->scheduleUpdateService->apply(
+                $checksheet,
+                $payload['schedule'],
+                $payload['token'],
+                $payload['selected_machine_ids'],
+                $targetActive,
+                function (PmChecksheet $lockedChecksheet) use ($request, $payload): void {
+                    $this->checksheetService->update(
+                        $request,
+                        $lockedChecksheet,
+                        $payload,
+                        array_map('intval', $payload['selected_machine_ids']),
+                    );
+                },
+            );
 
-                $result = $this->scheduleUpdateService->apply(
-                    $checksheet,
-                    $payload['schedule'],
-                    $payload['token'],
-                    $payload['selected_machine_ids'],
-                );
-
-                if (($result['status'] ?? null) !== 'applied') {
-                    return response()->json($result, 422);
-                }
-
-                $this->checksheetService->update($request, $checksheet, $payload, $scheduleAlreadyAppliedMachineIds);
-
-                return response()->json($result);
-            });
+            return response()->json($result, $result['status'] === 'applied' ? 200 : 422);
         } catch (StalePreviewException) {
             $checksheet = $this->findChecksheet($id);
             $freshPreview = $this->scheduleUpdateService->preview(
                 $checksheet,
                 $payload['schedule'],
                 $payload['selected_machine_ids'],
+                $targetActive,
             );
 
             return response()->json([

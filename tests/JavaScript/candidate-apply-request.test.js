@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { JSDOM } from 'jsdom';
+import ts from 'typescript';
+import { compileScript, parse } from 'vue/compiler-sfc';
 
 
 import {
@@ -12,10 +18,20 @@ import {
     groupStandardActions,
     normalizeCandidateStandards,
     presetMembersForDraft,
+    resolveStep6Action,
     serializeCandidateStandards,
     withCandidateStandardDraftKeys,
 } from '../../resources/js/pages/Master/Checksheet/candidate-apply-request.js';
-import { reactive, toRaw } from 'vue';
+
+const { window } = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true });
+Object.assign(globalThis, {
+    window,
+    document: window.document,
+    Element: window.Element,
+    SVGElement: window.SVGElement,
+    requestAnimationFrame: window.requestAnimationFrame.bind(window),
+});
+const { createApp, h, nextTick, reactive, toRaw } = await import('vue');
 
 test('persisted Edit Parts and Standards duplicate from nested reactive draft data', () => {
     const inertiaProps = reactive({
@@ -449,4 +465,269 @@ test('Motor Servo copy preserves six Standard configurations without shared iden
 
     copies[0].standards[2].action_members[1].semantic_code = 'ok';
     assert.equal(copies[1].standards[2].action_members[1].semantic_code, 'ng');
+});
+
+test('Step 6 create and unchanged Edit keep a single Simpan checksheet action', () => {
+    const create = resolveStep6Action({ isCreate: true });
+    assert.equal(create.label, 'Simpan checksheet');
+    assert.equal(create.mode, 'post');
+    assert.equal(create.disabled, false);
+    assert.equal(create.reloadVisible, false);
+
+    const unchanged = resolveStep6Action({ isCreate: false, scheduleChanged: false, newMachineSelected: false });
+    assert.equal(unchanged.label, 'Simpan checksheet');
+    assert.equal(unchanged.mode, 'put');
+    assert.equal(unchanged.disabled, false);
+    assert.equal(unchanged.reloadVisible, false);
+});
+
+test('Step 6 zero-impact and new-machine previews apply through the same primary', () => {
+    const zero = resolveStep6Action({
+        scheduleChanged: true,
+        previewStatus: 'zero',
+        previewToken: 'token-zero',
+        previewMatchesSchedule: true,
+    });
+    assert.equal(zero.label, 'Simpan & terapkan jadwal');
+    assert.equal(zero.mode, 'apply');
+    assert.equal(zero.disabled, false);
+    assert.equal(zero.reloadVisible, false);
+
+    const newMachine = resolveStep6Action({
+        newMachineSelected: true,
+        previewStatus: 'normal',
+        previewToken: 'token-new-machine',
+        previewMatchesSchedule: true,
+    });
+    assert.equal(newMachine.label, 'Simpan & terapkan jadwal');
+    assert.equal(newMachine.mode, 'apply');
+    assert.equal(newMachine.disabled, false);
+});
+
+test('Step 6 stale preview never applies from token presence alone', () => {
+    const stale = resolveStep6Action({
+        scheduleChanged: true,
+        previewStatus: 'normal',
+        previewToken: 'token-stale',
+        previewMatchesSchedule: false,
+    });
+    assert.equal(stale.label, 'Simpan & terapkan jadwal');
+    assert.equal(stale.disabled, true);
+    assert.equal(stale.reloadVisible, true);
+    assert.match(stale.reason, /Muat ulang pratinjau/);
+
+    const missingPreview = resolveStep6Action({
+        scheduleChanged: true,
+        previewStatus: null,
+        previewToken: null,
+        previewMatchesSchedule: false,
+    });
+    assert.equal(missingPreview.disabled, true);
+    assert.equal(missingPreview.reloadVisible, true);
+});
+
+test('Step 6 conflict and unresolved block apply while reload stays available', () => {
+    const conflict = resolveStep6Action({
+        scheduleChanged: true,
+        previewStatus: 'conflict',
+        previewToken: 'token-conflict',
+        previewMatchesSchedule: true,
+    });
+    assert.equal(conflict.disabled, true);
+    assert.equal(conflict.reloadVisible, true);
+    assert.match(conflict.reason, /konflik/i);
+
+    const unresolved = resolveStep6Action({
+        scheduleChanged: true,
+        previewStatus: 'unresolved',
+        previewToken: '',
+        previewMatchesSchedule: true,
+    });
+    assert.equal(unresolved.disabled, true);
+    assert.equal(unresolved.reloadVisible, true);
+    assert.match(unresolved.reason, /belum memiliki tanggal awal operasional/i);
+});
+
+test('Step 6 primary is disabled while processing in every mode', () => {
+    const states = [
+        { isCreate: true },
+        { scheduleChanged: false },
+        { scheduleChanged: true, previewStatus: 'normal', previewToken: 'token', previewMatchesSchedule: true },
+    ];
+
+    for (const state of states) {
+        assert.equal(resolveStep6Action({ ...state, processing: true }).disabled, true);
+    }
+});
+
+/**
+ * Render SFC asli. Hanya shell, input Vuetify dan transport Inertia yang
+ * diganti agar regresi memeriksa request dan hasil render tanpa server.
+ */
+function mountCandidatePage(t, pagePath, props) {
+    const filename = fileURLToPath(new URL(`../../resources/js/pages/${pagePath}`, import.meta.url));
+    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
+    const { content } = compileScript(descriptor, { id: pagePath, inlineTemplate: true });
+    const { outputText } = ts.transpileModule(content, {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    });
+    const requirePage = createRequire(filename);
+    const module = { exports: {} };
+    let draft;
+    const passSlots = (_props, { slots }) => slots.default?.();
+    const inertia = {
+        Head: () => null,
+        Link: (_props, { slots }) => h('a', slots.default?.()),
+        router: { on: () => () => {}, visit: () => {} },
+        usePage: () => ({ props }),
+        useForm: (initial) => {
+            draft = reactive({ ...initial, errors: {}, clearErrors() { this.errors = {}; } });
+            return draft;
+        },
+    };
+    const dependencies = (specifier) => {
+        if (specifier === '@inertiajs/vue3') return inertia;
+        if (specifier.endsWith('.vue')) return { default: passSlots };
+        return requirePage(specifier);
+    };
+    new Function('require', 'module', 'exports', outputText)(dependencies, module, module.exports);
+
+    const root = document.createElement('div');
+    document.body.append(root);
+    const app = createApp(module.exports.default);
+    for (const name of 'VAlert VAutocomplete VCard VCardActions VCardItem VCardText VCardTitle VCheckbox VChip VDataTableServer VDateInput VDialog VExpansionPanel VExpansionPanels VExpansionPanelText VExpansionPanelTitle VIcon VList VListItem VListItemSubtitle VListItemTitle VNumberInput VPagination VProgressCircular VProgressLinear VSpacer VStepper VTextarea VTextField'.split(' ')) {
+        app.component(name, passSlots);
+    }
+    app.component('VBtn', {
+        props: ['type', 'disabled'],
+        setup: (field, { slots }) => () => h('button', { type: field.type ?? 'button', disabled: field.disabled }, slots.default?.()),
+    });
+    app.component('VSelect', {
+        props: ['modelValue', 'items', 'label'],
+        emits: ['update:modelValue'],
+        setup: (field, { emit }) => () => h('select', {
+            'aria-label': field.label,
+            value: String(field.modelValue),
+            onChange: ({ target }) => emit('update:modelValue', field.items[target.selectedIndex].value),
+        }, (field.items ?? []).map((item) => h('option', { value: String(item.value ?? item) }, item.title ?? item))),
+    });
+    app.mount(root);
+    t.after(() => { app.unmount(); root.remove(); });
+    return { root, draft };
+}
+
+function mountScheduleWizard(t, active = true) {
+    const schedule = { frequency_type: 'daily', weekly_days: [], monthly_day: null, operational_from: '2026-07-01' };
+    const previews = [];
+    const applies = [];
+    t.mock.method(globalThis, 'fetch', (url, { body }) => {
+        if (url === '/dates') return Promise.resolve(Response.json({ dates: [] }));
+        if (url === '/apply') {
+            applies.push(JSON.parse(body));
+            return Promise.resolve(Response.json({ status: 'applied' }));
+        }
+        assert.equal(url, '/preview');
+        const { promise, resolve } = Promise.withResolvers();
+        previews.push({
+            body: JSON.parse(body),
+            complete: (token) => resolve(Response.json({ status: 'normal', token })),
+        });
+        return promise;
+    });
+    const { root, draft } = mountCandidatePage(t, 'Master/Checksheet/Form.vue', {
+        isEdit: true,
+        checksheet: { checksheet_code: 'PM-01', checksheet_name: 'Pompa', is_active: active },
+        machines: [{ id: 12, code: 'MC-12', name: 'Pompa', location: 'Line A' }],
+        actions: [],
+        originalMachineIds: [12],
+        originalSchedule: { ...schedule, frequency_type: 'weekly', weekly_days: [1] },
+        payload: {
+            selected_machine_ids: [12],
+            parts: { 12: [{ id: 'pump', name: 'Pompa' }] },
+            standards: { pump: [{ id: 3, name: 'Tekanan', input_type: 'number' }] },
+            schedule,
+        },
+        previewUrl: '/preview', applyUrl: '/apply', scheduleDatesUrl: '/dates',
+    });
+    const button = (label) => [...root.querySelectorAll('button')].find((element) => element.textContent.trim() === label);
+    return { root, draft, button, previews, applies };
+}
+
+async function openSchedulePreview(wizard) {
+    for (let step = 1; step < 6; step++) {
+        wizard.button('Selanjutnya').click();
+        await nextTick();
+    }
+}
+
+const flushPreview = () => new Promise((resolve) => setImmediate(resolve));
+
+for (const targetActive of [true, false]) {
+    test(`Schedule Preview and Apply both send the selected boolean status ${targetActive}`, async (t) => {
+        const wizard = mountScheduleWizard(t, !targetActive);
+        const statusSelect = wizard.root.querySelector('select[aria-label="Status"]');
+        statusSelect.selectedIndex = targetActive ? 0 : 1;
+        statusSelect.dispatchEvent(new window.Event('change'));
+        await openSchedulePreview(wizard);
+
+        const [preview] = wizard.previews;
+        assert.equal(preview.body.is_active, targetActive);
+        preview.complete('reviewed');
+        await flushPreview();
+        wizard.button('Simpan & terapkan jadwal').click();
+
+        assert.deepEqual(wizard.applies.map(({ is_active, wizard_payload, token }) => ({ is_active, wizard_payload, token })), [{
+            is_active: targetActive, wizard_payload: preview.body.wizard_payload, token: 'reviewed',
+        }]);
+        await flushPreview();
+    });
+}
+
+test('Changing the reactive status draft invalidates an available Preview before Apply', async (t) => {
+    const wizard = mountScheduleWizard(t);
+    await openSchedulePreview(wizard);
+    wizard.previews[0].complete('active-token');
+    await flushPreview();
+    const apply = wizard.button('Simpan & terapkan jadwal');
+    assert.equal(apply.disabled, false);
+
+    wizard.draft.is_active = '0';
+    await nextTick();
+    assert.equal(apply.disabled, true);
+    apply.click();
+    assert.deepEqual(wizard.applies, []);
+});
+
+test('A delayed Active Preview cannot become applicable after the target status changes', async (t) => {
+    const wizard = mountScheduleWizard(t);
+    await openSchedulePreview(wizard);
+    wizard.draft.is_active = '0';
+    wizard.previews[0].complete('late-active-token');
+    await flushPreview();
+    assert.equal(wizard.button('Simpan & terapkan jadwal').disabled, true);
+    wizard.button('Muat ulang pratinjau').click();
+    wizard.previews[1].complete('inactive-token');
+    await flushPreview();
+    wizard.button('Simpan & terapkan jadwal').click();
+    assert.deepEqual(wizard.applies.map(({ token }) => token), ['inactive-token']);
+    await flushPreview();
+});
+
+test('A delayed Preview A cannot replace the token from the newer Preview B', async (t) => {
+    const wizard = mountScheduleWizard(t);
+    await openSchedulePreview(wizard);
+    wizard.draft.is_active = '0';
+    await nextTick();
+    const reload = wizard.button('Muat ulang pratinjau');
+    assert.equal(reload.disabled, false);
+    reload.click();
+    const [older, newer] = wizard.previews;
+    newer.complete('inactive-token');
+    await flushPreview();
+    older.complete('late-active-token');
+    await flushPreview();
+
+    wizard.button('Simpan & terapkan jadwal').click();
+    assert.deepEqual(wizard.applies.map(({ token }) => token), ['inactive-token']);
+    await flushPreview();
 });
