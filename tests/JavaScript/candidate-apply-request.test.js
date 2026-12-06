@@ -31,7 +31,7 @@ Object.assign(globalThis, {
     SVGElement: window.SVGElement,
     requestAnimationFrame: window.requestAnimationFrame.bind(window),
 });
-const { createApp, h, nextTick, reactive, toRaw } = await import('vue');
+const { createApp, h, nextTick, reactive, shallowRef, toRaw } = await import('vue');
 
 test('persisted Edit Parts and Standards duplicate from nested reactive draft data', () => {
     const inertiaProps = reactive({
@@ -587,7 +587,9 @@ function mountCandidatePage(t, pagePath, props) {
     };
     const dependencies = (specifier) => {
         if (specifier === '@inertiajs/vue3') return inertia;
+        if (specifier === 'vuetify') return { useDisplay: () => ({ width: shallowRef(700), smAndDown: shallowRef(true) }) };
         if (specifier.endsWith('.vue')) return { default: passSlots };
+        if (specifier === './review-contract') return requirePage('./review-contract.ts');
         return requirePage(specifier);
     };
     new Function('require', 'module', 'exports', outputText)(dependencies, module, module.exports);
@@ -730,4 +732,30 @@ test('A delayed Preview A cannot replace the token from the newer Preview B', as
     wizard.button('Simpan & terapkan jadwal').click();
     assert.deepEqual(wizard.applies.map(({ token }) => token), ['inactive-token']);
     await flushPreview();
+});
+
+test('Review Inertia cards render the historical fallback and keep the complete snapshot distinct', (t) => {
+    const reviewRow = { scheduledDate: '2026-10-05', submittedAt: null, operatorName: 'Operator QA', warningCount: 0, status: 'approved' };
+    const { root } = mountCandidatePage(t, 'PM/Review/Index.vue', {
+        flash: {},
+        filters: { search: '', status: '', start_date: '', end_date: '', sort: '', direction: 'asc', location: '', location_id: 0 },
+        locations: [],
+        links: { index: '/review' },
+        executions: {
+            currentPage: 1, perPage: 20, total: 2, lastPage: 1,
+            data: [
+                { ...reviewRow, id: 1, identity: null, showUrl: '/review/1' },
+                {
+                    ...reviewRow, id: 2, showUrl: '/review/2',
+                    identity: { machineCode: 'MC-HIST', machineName: 'Pompa Historis', locationCode: 'LOC-HIST', locationName: 'Line Historis' },
+                },
+            ],
+        },
+    });
+
+    assert.deepEqual([...root.querySelectorAll('h2:not([id])')].map((element) => element.textContent), [
+        'Data historis tidak tersedia (legacy)', 'Pompa Historis',
+    ]);
+    assert.match(root.textContent, /MC-HIST/);
+    assert.match(root.textContent, /Line Historis/);
 });

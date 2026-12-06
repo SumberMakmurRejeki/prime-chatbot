@@ -58,6 +58,8 @@ class PmReviewTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // Suite legacy ini menguji renderer Blade; kunci gate agar .env runtime tidak mengubah target render.
+        config(['pm.review_v2_enabled' => false]);
         Storage::fake('public');
 
         $location = Location::query()->create([
@@ -1207,7 +1209,7 @@ class PmReviewTest extends TestCase
             'submitted_at' => now()->format('Y-m-d\TH:i'),
             'change_note' => 'Koreksi hasil',
         ])->assertSessionHasErrors([
-            "items.{$this->actionItem->id}.action_value" => 'Koreksi hasil Action multiple belum tersedia.',
+            "items.{$this->actionItem->id}.action_value" => 'Koreksi hasil Action multiple harus berupa daftar pilihan.',
         ]);
 
         $this->assertNull($this->actionItem->fresh()->action_value);

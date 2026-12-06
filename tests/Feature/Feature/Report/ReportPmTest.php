@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 class ReportPmTest extends TestCase
@@ -484,6 +485,26 @@ class ReportPmTest extends TestCase
             'location_code_snapshot' => 'LOC-A-HIST',
             'location_name_snapshot' => 'Line Historis',
         ];
+        $completeIdentity = [
+            'machineCode' => 'M-A-HIST',
+            'machineName' => 'Mesin A Historis',
+            'locationCode' => 'LOC-A-HIST',
+            'locationName' => 'Line Historis',
+        ];
+        $siblingExecution = PmExecution::query()
+            ->where('id', '!=', $executionId)
+            ->whereIn('status', ['waiting_review', 'approved'])
+            ->firstOrFail();
+        $siblingIdentity = [
+            'machineCode' => trim((string) $siblingExecution->machine_code_snapshot),
+            'machineName' => trim((string) $siblingExecution->machine_name_snapshot),
+            'locationCode' => trim((string) $siblingExecution->location_code_snapshot),
+            'locationName' => trim((string) $siblingExecution->location_name_snapshot),
+        ];
+        foreach ($siblingIdentity as $value) {
+            $this->assertNotSame('', $value, 'Sibling fixture identity must stay complete.');
+        }
+
         $cases = [
             'missing_machine_code' => ['machine_code_snapshot' => null],
             'missing_machine_name' => ['machine_name_snapshot' => null],
@@ -499,10 +520,31 @@ class ReportPmTest extends TestCase
         foreach ($cases as $case => $overrides) {
             PmExecution::query()->whereKey($executionId)->update(array_merge($completeSnapshot, $overrides));
 
+            // Blade legacy tetap merender label pada sel identitas.
+            config(['pm.review_v2_enabled' => false]);
             $this->actingAs($this->admin)
                 ->get('/pm/review')
                 ->assertOk()
                 ->assertSee($legacyLabel);
+
+            // Inertia tidak boleh membawa identitas parsial atau identitas saudara.
+            config(['pm.review_v2_enabled' => true]);
+            $this->actingAs($this->admin)
+                ->get('/pm/review')
+                ->assertOk()
+                ->assertInertia(fn (Assert $page) => $page
+                    ->component('PM/Review/Index')
+                    ->where('executions.data', function (Collection $rows) use ($case, $executionId, $siblingExecution, $siblingIdentity): bool {
+                        $target = $rows->firstWhere('id', $executionId);
+                        $this->assertNotNull($target, $case);
+                        $this->assertNull($target['identity'], $case.': incomplete snapshot must not fall back to live identity');
+
+                        $sibling = $rows->firstWhere('id', $siblingExecution->id);
+                        $this->assertNotNull($sibling, $case);
+                        $this->assertSame($siblingIdentity, $sibling['identity'], $case.': sibling identity must not be mixed');
+
+                        return true;
+                    }));
 
             $row = $service->exportRows([])->firstWhere('execution_id', $executionId);
             $this->assertNotNull($row, $case);
@@ -515,6 +557,35 @@ class ReportPmTest extends TestCase
                 ->assertOk()
                 ->assertSee($legacyLabel);
         }
+
+        PmExecution::query()->whereKey($executionId)->update($completeSnapshot);
+
+        config(['pm.review_v2_enabled' => false]);
+        $this->actingAs($this->admin)
+            ->get('/pm/review')
+            ->assertOk()
+            ->assertSee('M-A-HIST')
+            ->assertSee('Mesin A Historis')
+            ->assertSee('Line Historis')
+            ->assertDontSee($legacyLabel);
+
+        config(['pm.review_v2_enabled' => true]);
+        $this->actingAs($this->admin)
+            ->get('/pm/review')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('PM/Review/Index')
+                ->where('executions.data', function (Collection $rows) use ($completeIdentity, $executionId, $siblingExecution, $siblingIdentity): bool {
+                    $target = $rows->firstWhere('id', $executionId);
+                    $this->assertNotNull($target);
+                    $this->assertSame($completeIdentity, $target['identity']);
+
+                    $sibling = $rows->firstWhere('id', $siblingExecution->id);
+                    $this->assertNotNull($sibling);
+                    $this->assertSame($siblingIdentity, $sibling['identity']);
+
+                    return true;
+                }));
     }
 
     /**

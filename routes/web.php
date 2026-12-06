@@ -184,7 +184,7 @@ Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): 
         Route::patch('/{id}/aktifkan', [MasterPmChecksheetController::class, 'activate'])->name('master-checksheet.activate');
         Route::delete('/{id}', [MasterPmChecksheetController::class, 'destroy'])->name('master-checksheet.destroy');
     });
-    Route::middleware('prime.role:admin')->prefix('/pm/review')->group(function (): void {
+    Route::middleware(['prime.role:admin', HandleInertiaRequests::class])->prefix('/pm/review')->group(function (): void {
         Route::get('/', [PmReviewController::class, 'index'])->name('pm-review.index');
         Route::get('/{executionId}', [PmReviewController::class, 'show'])->name('pm-review.show');
         Route::get('/{executionId}/edit', [PmReviewController::class, 'edit'])->name('pm-review.edit');
