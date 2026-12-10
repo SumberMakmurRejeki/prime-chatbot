@@ -10,6 +10,7 @@ import {
     buildCandidateApplyRequest,
     buildScheduleReviewSummary,
     candidateErrorStep,
+    candidateMachineError,
     candidateRangeGuidance,
     candidateStandardSummary,
     createCandidateStandardDraftKey,
@@ -53,6 +54,8 @@ const form = useForm({
     wizard_payload: '',
 });
 const errors = computed(() => form.errors as unknown as Record<string, string>);
+// Pesan error mesin mengikuti reactive form.errors, termasuk indexed error.
+const machineError = computed(() => candidateMachineError(errors.value));
 watch(() => Object.keys(form.errors), (keys) => {
     const target = errorStepFor(Object.fromEntries(keys.map((key) => [key, true])));
     if (target > 0) setStep(target);
@@ -938,7 +941,7 @@ function csrf(): string { return document.querySelector<HTMLMetaElement>('meta[n
                             <VTab id="machine-all-tab" value="all" aria-controls="machine-panel">Semua mesin</VTab>
                             <VTab id="machine-selected-tab" value="selected" aria-controls="machine-panel">Terpilih ({{ selectedMachineIds.size }})</VTab>
                         </VTabs>
-                        <VAlert v-if="errors.selected_machine_ids || errors.wizard_payload" type="error" variant="tonal" density="compact">{{ errors.selected_machine_ids || errors.wizard_payload }}</VAlert>
+                        <VAlert v-if="machineError" type="error" variant="tonal" density="compact">{{ machineError }}</VAlert>
                         <div v-if="machineTab === 'all'" class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                             <p class="text-sm text-prime-muted" role="status">{{ filteredMachines.length }} mesin</p>
                             <div class="flex flex-wrap gap-1">

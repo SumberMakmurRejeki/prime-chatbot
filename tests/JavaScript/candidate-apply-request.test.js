@@ -12,6 +12,7 @@ import {
     buildCandidateApplyRequest,
     buildScheduleReviewSummary,
     candidateErrorStep,
+    candidateMachineError,
     candidateRangeGuidance,
     candidateStandardSummary,
     duplicateCandidatePart,
@@ -425,6 +426,23 @@ test('server validation errors reopen the related wizard step', () => {
     assert.equal(candidateErrorStep({ selected_machine_ids: 'required' }), 2);
     assert.equal(candidateErrorStep({ wizard_payload: 'invalid' }), 2);
     assert.equal(candidateErrorStep({ unrelated: 'message' }), 0);
+});
+
+test('machine error resolves plain, indexed, and fallback validation messages', () => {
+    const message = 'Mesin tidak valid atau sudah nonaktif.';
+    assert.equal(candidateMachineError({ selected_machine_ids: message }), message);
+    assert.equal(candidateMachineError({ 'selected_machine_ids.1': message }), message);
+    assert.equal(candidateMachineError({ 'selected_machine_ids.2': message }), message);
+    assert.equal(candidateMachineError({ selected_machine_ids: 'plain', 'selected_machine_ids.1': message }), 'plain');
+    assert.equal(candidateMachineError({ 'selected_machine_ids.0': message, wizard_payload: 'fallback' }), message);
+    assert.equal(candidateMachineError({ wizard_payload: 'fallback' }), 'fallback');
+    assert.equal(candidateMachineError({}), '');
+    assert.equal(candidateMachineError({ parts: 'part error', standards: 'standard error', schedule: 'schedule error' }), '');
+    assert.equal(candidateMachineError(null), '');
+    assert.equal(candidateMachineError(undefined), '');
+    assert.equal(candidateMachineError({ 'selected_machine_ids.0': '', 'selected_machine_ids.1': message }), message);
+    assert.equal(candidateMachineError({ selected_machine_ids_other: message, 'selected_machine_ids.foo': message }), '');
+    assert.equal(candidateErrorStep({ 'selected_machine_ids.1': message }), 2);
 });
 
 test('numeric Standard summaries preserve range endpoints and units', () => {

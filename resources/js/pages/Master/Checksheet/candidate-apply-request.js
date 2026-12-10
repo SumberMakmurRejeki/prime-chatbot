@@ -189,6 +189,25 @@ export function candidateErrorStep(errors) {
     return 0;
 }
 
+/**
+ * Mengambil pesan error mesin untuk Step 2. Mendukung key biasa
+ * (selected_machine_ids) dan indexed (selected_machine_ids.<index>)
+ * dari validasi awal, dengan prioritas key biasa lalu indexed lalu
+ * wizard_payload. Mengembalikan string kosong bila tidak ada.
+ */
+export function candidateMachineError(errors = {}) {
+    const values = errors ?? {};
+
+    return values.selected_machine_ids
+        || Object.entries(values).find(
+            ([key, message]) => /^selected_machine_ids\.\d+$/.test(key)
+                && typeof message === 'string'
+                && message.trim() !== ''
+        )?.[1]
+        || values.wizard_payload
+        || '';
+}
+
 export function normalizeCandidateStandards(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
 

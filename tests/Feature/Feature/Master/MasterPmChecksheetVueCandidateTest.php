@@ -1568,14 +1568,26 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'is_required' => true,
             'is_active' => true,
         ]];
-        $activityChanged = false;
-        DB::listen(function ($query) use ($newMachine, &$activityChanged): void {
-            if (! $activityChanged
-                && str_contains(strtolower($query->sql), 'from "machines"')
-                && str_contains(strtolower($query->sql), 'count(*)')
-                && in_array($newMachine->id, $query->bindings, true)
-            ) {
-                $activityChanged = true;
+        $activityChangedAtValidationIndex = null;
+        $validationQueryIndex = 0;
+        DB::listen(function ($query) use ($newMachine, &$activityChangedAtValidationIndex, &$validationQueryIndex): void {
+            // Simulasi race: mesin baru dinonaktifkan sesudah query exists untuk
+            // mesin tersebut lulus, sehingga validasi awal tetap sukses.
+            // Laravel 13.46 merepresentasikan ID binding sebagai numeric string,
+            // sedangkan versi sebelumnya integer; normalisasi dibatasi pada
+            // binding posisi pertama (kolom id) dan hanya menerima int/string.
+            if (! str_contains(strtolower($query->sql), 'from "machines"')
+                || ! str_contains(strtolower($query->sql), 'count(*)')) {
+                return;
+            }
+            $validationQueryIndex++;
+            if ($activityChangedAtValidationIndex !== null) {
+                return;
+            }
+            $machineIdBinding = $query->bindings[0] ?? null;
+            if ((is_int($machineIdBinding) || is_string($machineIdBinding))
+                && (string) $machineIdBinding === (string) $newMachine->id) {
+                $activityChangedAtValidationIndex = $validationQueryIndex;
                 DB::table('machines')->where('id', $newMachine->id)->update(['is_active' => false]);
             }
         });
@@ -1590,7 +1602,12 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
                 'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
             ]);
         $errors = app('session.store')->get('errors')?->getBag('default')->messages() ?? [];
-        $this->assertTrue($activityChanged, 'The existence validation query listener must deactivate the newly selected machine.');
+        // Deaktivasi wajib terjadi tepat sesudah query exists mesin baru (indeks
+        // ke-2); bila lebih awal, penolakan berasal dari validasi awal.
+        $this->assertSame(2, $activityChangedAtValidationIndex, 'The race listener must deactivate the newly selected machine after its existence query passes.');
+        $this->assertFalse((bool) $newMachine->fresh()->is_active, 'The newly selected machine must be inactive after the simulated race.');
+        // Penolakan berasal dari recheck lockCandidateScheduleRows() yang
+        // memakai key selected_machine_ids, bukan dari validasi awal (key *.1).
         $this->assertSame(
             ['selected_machine_ids' => ['Mesin tidak valid atau sudah nonaktif.']],
             $errors,

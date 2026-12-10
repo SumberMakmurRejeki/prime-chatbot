@@ -70,6 +70,7 @@ export declare function candidateStandardSummary(
 ): string;
 export declare function candidateRangeGuidance(standard: Record<string, unknown>): string;
 export declare function candidateErrorStep(errors: Record<string, unknown>): number;
+export declare function candidateMachineError(errors?: Record<string, unknown> | null): string;
 
 export interface Step6ActionState {
     isCreate?: boolean;
