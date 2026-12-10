@@ -225,7 +225,7 @@ function openCreateDialog(): void {
             </div>
             <span class="flex flex-wrap items-center gap-1">
                 <VBtn size="small" variant="tonal" color="primary" :disabled="disabled || presetsLoading || !presets.length" @click="presetPickerOpen = true">Salin preset</VBtn>
-                <VBtn size="small" color="primary" variant="tonal" :disabled="disabled" @click="openCreateDialog">Tambah tindakan</VBtn>
+                <VBtn size="small" color="primary" variant="tonal" :disabled="disabled" @click="openCreateDialog">Buat Action baru</VBtn>
             </span>
         </header>
 
@@ -239,8 +239,8 @@ function openCreateDialog(): void {
             <p v-if="!conditionRows.length" class="text-sm text-prime-muted">Belum ada pilihan kondisi.</p>
             <ol v-else class="space-y-2">
                 <li v-for="(row, groupIndex) in conditionRows" :key="`condition-${row.member.id}`" class="grid gap-2 rounded-micro border border-prime-border p-2 sm:grid-cols-[minmax(0,1fr)_minmax(12rem,18rem)_auto] sm:items-center">
-                    <span class="col-span-full flex flex-wrap items-center gap-2 text-sm font-semibold sm:col-span-1">
-                        <span class="break-words">{{ actionLabel(Number(row.member.id)) }}</span>
+                    <span class="col-span-full flex min-w-0 flex-wrap items-center gap-2 text-sm font-semibold sm:col-span-1">
+                        <span class="min-w-0 [overflow-wrap:anywhere]">{{ actionLabel(Number(row.member.id)) }}</span>
                         <VChip v-if="isInactiveMember(Number(row.member.id))" size="x-small" color="warning" variant="tonal">Nonaktif</VChip>
                     </span>
                     <VSelect class="col-span-full sm:col-span-1" :model-value="row.member.semantic_code" :items="outcomeItems" label="Penilaian" variant="outlined" density="comfortable" hide-details :disabled="disabled || isInactiveMember(Number(row.member.id))" :menu-props="{ location: 'bottom' }" @update:model-value="setSemantic(row.index, $event)" />
@@ -263,8 +263,8 @@ function openCreateDialog(): void {
             <p v-if="!maintenanceRows.length" class="text-sm text-prime-muted">Belum ada pilihan tindakan.</p>
             <ol v-else class="space-y-2">
                 <li v-for="(row, groupIndex) in maintenanceRows" :key="`maintenance-${row.member.id}`" class="grid gap-2 rounded-micro border border-prime-border p-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
-                    <span class="col-span-full flex flex-wrap items-center gap-2 text-sm font-semibold sm:col-span-1">
-                        <span class="break-words">{{ actionLabel(Number(row.member.id)) }}</span>
+                    <span class="col-span-full flex min-w-0 flex-wrap items-center gap-2 text-sm font-semibold sm:col-span-1">
+                        <span class="min-w-0 [overflow-wrap:anywhere]">{{ actionLabel(Number(row.member.id)) }}</span>
                         <VChip v-if="isInactiveMember(Number(row.member.id))" size="x-small" color="warning" variant="tonal">Nonaktif</VChip>
                     </span>
                     <span class="col-span-full flex items-center justify-end gap-1 sm:col-span-1">
@@ -275,7 +275,7 @@ function openCreateDialog(): void {
                 </li>
             </ol>
 
-            <VAutocomplete :items="availableMaintenanceActions" :model-value="null" item-title="action_label" item-value="id" label="Tambah tindakan" variant="outlined" density="comfortable" hide-details clearable :disabled="disabled || !availableMaintenanceActions.length" no-data-text="Tidak ada pilihan tindakan aktif yang tersisa." @update:model-value="addMember('maintenance', $event)" />
+            <VAutocomplete :items="availableMaintenanceActions" :model-value="null" item-title="action_label" item-value="id" label="Pilih tindakan" variant="outlined" density="comfortable" hide-details clearable :disabled="disabled || !availableMaintenanceActions.length" no-data-text="Tidak ada pilihan tindakan aktif yang tersisa." @update:model-value="addMember('maintenance', $event)" />
         </section>
 
         <VDialog v-model="presetPickerOpen" max-width="560">
@@ -296,7 +296,7 @@ function openCreateDialog(): void {
 
         <VDialog v-model="createOpen" max-width="520">
             <VCard>
-                <VCardTitle class="text-base font-semibold">Tambah tindakan</VCardTitle>
+                <VCardTitle class="text-base font-semibold">Buat Action baru</VCardTitle>
                 <VCardText class="space-y-3">
                     <VTextField v-model="createLabel" label="Nama pilihan" variant="outlined" density="comfortable" hide-details maxlength="50" />
                     <VSelect v-model="createCategory" :items="[{ title: 'Kondisi', value: 'condition' }, { title: 'Tindakan', value: 'maintenance' }]" label="Kategori" variant="outlined" density="comfortable" hide-details />

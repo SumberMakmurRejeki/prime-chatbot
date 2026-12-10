@@ -37,6 +37,8 @@ const { scanning, starting, status, start, reset } = useMachineQrScanner({
     },
 });
 
+const scanActive = computed(() => scanning.value || starting.value);
+
 function openScannerTab(): void {
     activeTab.value = 'scan';
 }
@@ -46,8 +48,14 @@ function openCodeTab(): void {
     activeTab.value = 'code';
 }
 
-async function startScan(): Promise<void> {
-    await start();
+// Satu tombol mengelola siklus kamera; reset membatalkan izin yang masih
+// tertunda tanpa menyalakan stream setelahnya.
+function toggleScan(): void {
+    if (scanActive.value) {
+        reset();
+        return;
+    }
+    void start();
 }
 </script>
 
@@ -88,11 +96,11 @@ async function startScan(): Promise<void> {
                             <div v-if="!scanning" class="scanner-placeholder" aria-hidden="true">
                                 <VIcon icon="mdi-qrcode" size="64" />
                             </div>
-                            <p class="scanner-hint">Arahkan QR code ke area kamera</p>
+                            <p class="scanner-hint">{{ scanActive ? 'Arahkan QR code ke area kamera' : 'Pratinjau kamera' }}</p>
                         </div>
 
-                        <VBtn color="primary" size="large" block class="scanner-button" :loading="starting" :disabled="scanning" @click="startScan">
-                            {{ scanning ? 'Sedang Scan…' : 'Mulai Scan' }}
+                        <VBtn color="primary" size="large" block class="scanner-button" @click="toggleScan">
+                            {{ scanActive ? 'Hentikan Scan' : 'Mulai Scan' }}
                         </VBtn>
                         <p class="scanner-status" role="status">{{ status }}</p>
                     </VCard>
@@ -108,7 +116,7 @@ async function startScan(): Promise<void> {
                                 v-model="machineCode"
                                 name="machine_code"
                                 label="Kode Mesin"
-                                placeholder="UC-001"
+                                hint="Contoh: UC-001"
                                 autocomplete="off"
                                 autocapitalize="characters"
                                 :error="formError !== null"
@@ -205,8 +213,9 @@ async function startScan(): Promise<void> {
     inset: 0 0 auto;
     margin: 0;
     padding: 10px;
-    background: rgb(0 0 0 / 45%);
-    color: #ffffff;
+    border-bottom: 1px solid rgb(var(--v-theme-divider));
+    background: rgb(var(--v-theme-background));
+    color: rgb(var(--v-theme-secondary-text));
     font-size: 0.8rem;
     font-weight: 500;
     text-align: center;

@@ -3,6 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, shallowRef } 
 import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
 import AppShell from '../../../layouts/AppShell.vue';
 import PageHeader from '../../../components/PageHeader.vue';
+import ReviewMediaDialog from './ReviewMediaDialog.vue';
+import ReviewMediaGrid from './ReviewMediaGrid.vue';
 import {
     buildEditPayload,
     createEditBaseline,
@@ -13,6 +15,8 @@ import {
     isLegacyMultiple,
     isMixedContextual,
     isNumericClearable,
+    partNoteId,
+    partNoteLocked,
     reviewStatusLabel,
     toggleMaintenanceSelection,
     validateEditDraft,
@@ -23,6 +27,7 @@ import type {
     ReviewEditDraft,
     ReviewEditProps,
     ReviewLegacyActionResult,
+    ReviewMedia,
     ReviewNumericResult,
     ReviewPart,
     ReviewStandard,
@@ -39,7 +44,8 @@ const secondaryLinkClass = 'inline-flex min-h-11 items-center justify-center rou
 
 // Baseline dibekukan sekali. Stale revision tidak boleh mengganti revision
 // atau memuat ulang nilai secara diam-diam; Admin harus meninjau data terbaru.
-const baseline = createEditBaseline(parts, props.value.submittedAtInput, execution.reviewNote);
+const notesContract = execution.notesContract ?? 'previous';
+const baseline = createEditBaseline(parts, props.value.submittedAtInput, execution.reviewNote, notesContract);
 const draft = reactive<ReviewEditDraft>(createEditDraft(baseline));
 
 const form = useForm({
@@ -51,6 +57,12 @@ const attempted = shallowRef(false);
 const allowNavigation = shallowRef(false);
 const noChangeError = shallowRef('');
 const openPanels = shallowRef<string[]>(parts.length > 0 ? [parts[0].key] : []);
+// State dokumentasi hanya untuk presentasi dialog media. State ini sengaja
+// berada di luar draft/baseline agar membuka atau menutup dokumentasi tidak
+// mengubah hasil koreksi, dirty state, atau payload update.
+const mediaDialogOpen = shallowRef(false);
+const activeMedia = shallowRef<ReviewMedia | null>(null);
+const mediaTrigger = shallowRef<HTMLElement | null>(null);
 
 const sharedErrors = (page.props as { errors?: Record<string, string> }).errors ?? {};
 const staleMessage = computed(() => form.errors.expected_revision ?? sharedErrors.expected_revision ?? '');
@@ -105,6 +117,34 @@ function maintenanceError(standard: ReviewStandard): string | undefined {
         `execution_contextual.${standard.id}.maintenance`,
         `execution_contextual.${standard.id}`,
     ]);
+}
+
+// Satu identity catatan per Part dipakai gate, model, dan error mapping agar
+// ketiganya tidak pernah memakai identitas yang berbeda.
+function partNoteIdentity(part: ReviewPart): number | null {
+    return partNoteId(part, notesContract);
+}
+
+function openMedia(media: ReviewMedia, event: MouseEvent): void {
+    mediaTrigger.value =
+        event.currentTarget instanceof HTMLElement
+            ? event.currentTarget
+            : null;
+    activeMedia.value = media;
+    mediaDialogOpen.value = true;
+}
+
+async function handleMediaClosed(): Promise<void> {
+    const trigger = mediaTrigger.value;
+
+    activeMedia.value = null;
+    mediaTrigger.value = null;
+
+    await nextTick();
+
+    if (trigger?.isConnected) {
+        trigger.focus();
+    }
 }
 
 function contextualResult(standard: ReviewStandard): ReviewContextualResult | null {
@@ -260,6 +300,15 @@ function focusFirstError(errors: Record<string, string>): void {
         }
     }
 
+    const partMatch = firstKey.match(/^part_notes\.(\d+)/);
+    const partId = partMatch !== null ? Number(partMatch[1]) : null;
+    if (partId !== null) {
+        const part = parts.find((candidate) => partNoteIdentity(candidate) === partId);
+        if (part !== undefined) {
+            openPanels.value = [...new Set([...openPanels.value, part.key])];
+        }
+    }
+
     void nextTick(() => {
         let targetId: string | null = null;
         if (firstKey === 'change_note') {
@@ -270,6 +319,8 @@ function focusFirstError(errors: Record<string, string>): void {
             targetId = 'pm-review-review-note';
         } else if (standardId !== null) {
             targetId = `pm-review-standard-${standardId}-field`;
+        } else if (partId !== null) {
+            targetId = `pm-review-part-${partId}-note`;
         }
         if (targetId === null) {
             return;
@@ -452,6 +503,26 @@ onBeforeUnmount(() => {
                             <div class="space-y-4">
                                 <p v-if="part.description" class="break-words text-sm text-prime-muted">{{ part.description }}</p>
 
+                                <p
+                                    v-if="partNoteIdentity(part) !== null && partNoteLocked(part, notesContract) && (part.partNote ?? '').trim() !== ''"
+                                    class="part-note__readonly text-sm text-prime-muted"
+                                >
+                                    <span class="block text-xs font-semibold uppercase tracking-wide text-prime-primary">Catatan sebelumnya</span>
+                                    <span>{{ part.partNote }}</span>
+                                </p>
+                                <VTextarea
+                                    v-else-if="partNoteIdentity(part) !== null && !partNoteLocked(part, notesContract)"
+                                    :id="`pm-review-part-${partNoteIdentity(part)}-note`"
+                                    :model-value="draft.partNotes[partNoteIdentity(part) ?? 0] ?? ''"
+                                    label="Catatan bagian (opsional)"
+                                    rows="2"
+                                    auto-grow
+                                    :error-messages="displayError(`part_notes.${partNoteIdentity(part)}`)"
+                                    hint="Kosongkan untuk menghapus catatan Part."
+                                    persistent-hint
+                                    @update:model-value="draft.partNotes[partNoteIdentity(part) ?? 0] = String($event ?? '')"
+                                />
+
                                 <div class="divide-y divide-prime-border">
                                     <article
                                         v-for="standard in part.standards"
@@ -607,7 +678,7 @@ onBeforeUnmount(() => {
                                         </template>
 
                                         <VTextarea
-                                            v-if="standard.definitionVersion === 'v2'"
+                                            v-if="notesContract === 'previous' && standard.definitionVersion === 'v2' && standard.canManageStandardNotes !== false"
                                             :model-value="draft.standardNotes[standard.id] ?? ''"
                                             label="Catatan Standard"
                                             rows="2"
@@ -625,6 +696,20 @@ onBeforeUnmount(() => {
                                         </p>
                                     </article>
                                 </div>
+
+                                <div
+                                    v-if="notesContract === 'part_v1' && (part.historicalMedia ?? []).length > 0"
+                                    class="space-y-2 border-t border-prime-border pt-4"
+                                >
+                                    <h4 class="text-sm font-semibold text-prime-ink">
+                                        Dokumentasi bagian
+                                    </h4>
+                                    <ReviewMediaGrid
+                                        :media="part.historicalMedia ?? []"
+                                        :label="`Dokumentasi ${part.name}`"
+                                        @open="openMedia"
+                                    />
+                                </div>
                             </div>
                         </template>
                     </VExpansionPanel>
@@ -638,5 +723,10 @@ onBeforeUnmount(() => {
                 </div>
             </VForm>
         </section>
+        <ReviewMediaDialog
+            v-model="mediaDialogOpen"
+            :media="activeMedia"
+            @closed="handleMediaClosed"
+        />
     </AppShell>
 </template>

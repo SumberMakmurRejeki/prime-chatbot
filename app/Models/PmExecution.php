@@ -14,6 +14,8 @@ class PmExecution extends Model
     use HasFactory;
     use SoftDeletes;
 
+    public const NOTES_CONTRACT_PART = 'part_v1';
+
     protected $fillable = [
         'pm_schedule_date_id',
         'machine_id',
@@ -37,6 +39,8 @@ class PmExecution extends Model
         'definition_snapshot_at',
         // Identitas Checksheet beku tanpa foreign key agar histori tetap utuh.
         'checksheet_id_snapshot',
+        // Kontrak dokumentasi Part; hanya ditentukan server saat Start.
+        'notes_contract',
     ];
 
     protected function casts(): array
@@ -84,6 +88,20 @@ class PmExecution extends Model
     public function history(): HasMany
     {
         return $this->hasMany(PmExecutionHistory::class);
+    }
+
+    public function parts(): HasMany
+    {
+        return $this->hasMany(PmExecutionPart::class, 'pm_execution_id');
+    }
+
+    /**
+     * True hanya untuk execution part_v1 yang catatan dan media dimiliki
+     * baris pm_execution_parts. NULL berarti kontrak lama tanpa tebakan baru.
+     */
+    public function usesPartDocumentation(): bool
+    {
+        return $this->notes_contract === self::NOTES_CONTRACT_PART;
     }
 
     public function scopeByStatus(Builder $query, string $status): void

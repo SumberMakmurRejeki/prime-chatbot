@@ -7,6 +7,8 @@ use App\Http\Requests\PM\StartPmExecutionRequest;
 use App\Http\Requests\PM\StorePmExecutionRequest;
 use App\Http\Requests\PM\UploadPmMediaRequest;
 use App\Models\Machine;
+use App\Models\PmExecution;
+use App\Models\PmExecutionItem;
 use App\Models\PmExecutionMedia;
 use App\Services\Auth\PrimeAuthService;
 use App\Services\PM\PmExecutionMediaService;
@@ -51,20 +53,17 @@ class PmExecutorController extends Controller
                 ->with('flash_error', $exception->validator->errors()->first() ?: 'PM Executor belum siap.');
         }
 
-        // Preview Inertia hanya untuk occurrence yang memang memakai kontrak
-        // contextual V2. Occurrence tanpa Standard contextual tetap memakai
-        // Blade legacy beserta kontrak Start/Draft/Submit-nya.
+        // Preview V2 valid dirender Inertia untuk seluruh kontrak (contextual
+        // maupun numeric non-contextual); execution Inertia hanya bila snapshot
+        // beku V2 tersedia. Jalur legacy tetap memakai Blade.
         if ($context['execution'] === null
             && $this->executorV2Enabled()
-            && $this->hasContextualStandard($context['parts'])
         ) {
-            return Inertia::render('PM/Executor/Show', $this->v2PreviewProps($machine, $context));
+            return Inertia::render('PM/Executor/Show', $this->previewProps($machine, $context));
         }
 
-        // Execution V2 yang sudah dibekukan dirender Inertia; Blade legacy tidak
-        // memiliki tampilan V2 sehingga jalurnya tetap dipertahankan apa adanya.
         if ($context['execution']?->hasV2Definition()) {
-            return Inertia::render('PM/Executor/Show', $this->v2ExecutionProps($machine, $context));
+            return Inertia::render('PM/Executor/Show', $this->executionProps($machine, $context));
         }
 
         return view('pages.pm.executor', [
@@ -233,6 +232,9 @@ class PmExecutorController extends Controller
         $executionItemId = $request->validated('execution_item_id') !== null
             ? (int) $request->validated('execution_item_id')
             : null;
+        $executionPartId = $request->validated('execution_part_id') !== null
+            ? (int) $request->validated('execution_part_id')
+            : null;
         $file = $request->file('media_file');
         if (! $file) {
             return redirect()->route('pm-executor.show', $machine)->with('flash_error', 'File media tidak ditemukan.');
@@ -248,7 +250,7 @@ class PmExecutorController extends Controller
             $media = $this->pmExecutionService->withCanonicalInProgressExecution(
                 $machine,
                 $expectedExecutionId,
-                function ($execution) use ($request, $machine, $operator, $partId, $executionItemId, $file, $expectedExecutionId, &$storedPath, &$storedExecutionId) {
+                function ($execution) use ($request, $machine, $operator, $partId, $executionItemId, $executionPartId, $file, $expectedExecutionId, &$storedPath, &$storedExecutionId) {
                     $storedExecutionId = (int) $execution->id;
                     if ($execution->hasV2Definition() && $expectedExecutionId === null) {
                         throw ValidationException::withMessages([
@@ -267,6 +269,7 @@ class PmExecutorController extends Controller
                         machineId: (int) $machine->id,
                         executionItemId: $executionItemId,
                         storedPath: $storedPath,
+                        executionPartId: $executionPartId,
                     );
                 },
             );
@@ -310,6 +313,15 @@ class PmExecutorController extends Controller
                 ]);
             }
 
+            if ($media->pm_execution_part_id !== null) {
+                return response()->json([
+                    'message' => 'Media PM berhasil diupload.',
+                    'executionId' => (int) $media->pm_execution_id,
+                    'executionPartId' => (int) $media->pm_execution_part_id,
+                    'media' => $this->serializeExecutorMedia($media),
+                ]);
+            }
+
             return response()->json([
                 'message' => 'Media PM berhasil diupload.',
                 'media' => [
@@ -317,6 +329,7 @@ class PmExecutorController extends Controller
                     'file_name' => $media->file_name,
                     'file_type' => $media->file_type,
                     'file_size' => (int) $media->file_size,
+                    'url' => Storage::disk('public')->url($media->file_path),
                 ],
             ]);
         }
@@ -399,17 +412,23 @@ class PmExecutorController extends Controller
 
     /**
      * Kontrak props preview sebelum Start. Tidak ada execution yang dibuat;
-     * ringkasan Part berasal dari definisi master yang belum dibekukan.
+     * ringkasan Part berasal dari definisi master yang belum dibekukan. Preview
+     * selalu menuju kontrak contextual V2 karena Start wajib membekukan snapshot.
      *
      * @param  array<string, mixed>  $context
      * @return array<string, mixed>
      */
-    private function v2PreviewProps(Machine $machine, array $context): array
+    private function previewProps(Machine $machine, array $context): array
     {
         $machine->loadMissing('location');
 
+        $hasContextual = $this->previewHasContextual($context);
+
         return [
             'mode' => 'preview',
+            'executionContract' => $hasContextual ? 'contextual_v2' : 'non_contextual_v2',
+            'definitionSource' => 'master_preview',
+            'hasContextual' => $hasContextual,
             'machine' => [
                 'code' => (string) $machine->machine_code,
                 'name' => (string) $machine->machine_name,
@@ -440,24 +459,79 @@ class PmExecutorController extends Controller
             'mediaDeleteUrlTemplate' => route('pm-executor.media.destroy', [$machine, '__MEDIA_ID__']),
             'returnUrl' => route('machines.show', $machine),
             'showUrl' => route('pm-executor.show', $machine),
-            'flash' => $this->v2Flash(),
+            'flash' => $this->executorFlash(),
         ];
     }
 
     /**
-     * Kontrak props execution V2 beku. Frontend hanya membaca snapshot yang
-     * sudah diproyeksikan service; tidak ada fallback ke master checksheet.
+     * Flag turunan berbasis data snapshot: true hanya apabila execution V2
+     * memiliki minimal satu item contextual beku. Numeric non-contextual V2
+     * (tanpa item contextual) tetap false.
+     */
+    private function executionHasContextual(PmExecution $execution): bool
+    {
+        if (! $execution->hasV2Definition()) {
+            return false;
+        }
+
+        $execution->loadMissing('items');
+
+        return $execution->items->contains(
+            fn (PmExecutionItem $item): bool => $item->isFrozenContextual()
+        );
+    }
+
+    /**
+     * Flag preview berdasarkan definisi master yang sama dengan yang
+     * diproyeksikan service; tidak ada query tambahan atau hardcode.
+     *
+     * @param  array<string, mixed>  $context
+     */
+    private function previewHasContextual(array $context): bool
+    {
+        foreach ($context['parts'] as $part) {
+            foreach ($part['items'] as $item) {
+                if (($item['selection_mode'] ?? null) === 'contextual') {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Kontrak props untuk execution yang sudah dimulai. Sumber definisi dibaca
+     * dari discriminator kontrak execution: snapshot beku (contextual V2 maupun
+     * numeric non-contextual) atau mekanisme legacy tanpa snapshot.
      *
      * @param  array<string, mixed>  $context
      * @return array<string, mixed>
      */
-    private function v2ExecutionProps(Machine $machine, array $context): array
+    private function executionProps(Machine $machine, array $context): array
+    {
+        return $context['execution']->hasV2Definition()
+            ? $this->frozenV2ExecutionProps($machine, $context['execution'], $context)
+            : $this->legacyExecutionProps($machine, $context);
+    }
+
+    /**
+     * Kontrak props execution contextual V2 beku. Frontend hanya membaca snapshot
+     * yang sudah diproyeksikan service; tidak ada fallback ke master checksheet.
+     *
+     * @param  array<string, mixed>  $context
+     * @return array<string, mixed>
+     */
+    private function frozenV2ExecutionProps(Machine $machine, PmExecution $execution, array $context): array
     {
         $machine->loadMissing('location');
-        $execution = $context['execution'];
+        $hasContextual = $this->executionHasContextual($execution);
 
         return [
             'mode' => 'execution',
+            'executionContract' => $hasContextual ? 'contextual_v2' : 'non_contextual_v2',
+            'hasContextual' => $hasContextual,
+            'definitionSource' => 'frozen_snapshot',
             'machine' => [
                 'code' => (string) $machine->machine_code,
                 'name' => (string) $machine->machine_name,
@@ -477,9 +551,88 @@ class PmExecutorController extends Controller
                 'status' => (string) $execution->status,
                 'operatorName' => $execution->operator_name_snapshot,
             ],
-            'parts' => array_map(fn (array $part): array => [
+            'parts' => $this->frozenPartProps($context),
+            'unassignedMedia' => $this->unassignedMediaProps($context),
+            'startUrl' => null,
+            'draftUrl' => route('pm-executor.draft', $machine),
+            'submitUrl' => route('pm-executor.submit', $machine),
+            'uploadUrl' => route('pm-executor.media.upload', $machine),
+            'mediaDeleteUrlTemplate' => route('pm-executor.media.destroy', [$machine, '__MEDIA_ID__']),
+            'returnUrl' => route('machines.show', $machine),
+            'showUrl' => route('pm-executor.show', $machine),
+            'flash' => $this->executorFlash(),
+        ];
+    }
+
+    /**
+     * Kontrak props execution legacy. Definisi memakai snapshot beku bila
+     * tersedia, atau mekanisme legacy existing bila belum ada snapshot.
+     * Catatan Standard tidak ditawarkan karena kontrak penyimpanan legacy
+     * tidak mendukungnya; media tetap terikat pada Part penyimpanannya.
+     *
+     * @param  array<string, mixed>  $context
+     * @return array<string, mixed>
+     */
+    private function legacyExecutionProps(Machine $machine, array $context): array
+    {
+        $machine->loadMissing('location');
+        $execution = $context['execution'];
+
+        return [
+            'mode' => 'execution',
+            'executionContract' => 'legacy',
+            'hasContextual' => false,
+            'definitionSource' => $execution->definition_snapshot_at !== null ? 'frozen_snapshot' : 'legacy_existing',
+            'machine' => [
+                'code' => (string) $machine->machine_code,
+                'name' => (string) $machine->machine_name,
+                'location' => (string) ($machine->location?->location_name ?? '-'),
+                'is_active' => (bool) $machine->is_active,
+            ],
+            'identity' => $context['identity'],
+            'checksheet' => [
+                'code' => $context['checksheet_code'],
+                'name' => $context['checksheet_name'],
+            ],
+            'scheduledDate' => $context['schedule_date']->scheduled_date?->toDateString(),
+            'expectedOccurrenceId' => (int) $context['schedule_date']->id,
+            'execution' => [
+                'id' => (int) $execution->id,
+                'revision' => (int) $execution->revision,
+                'status' => (string) $execution->status,
+                'operatorName' => $execution->operator_name_snapshot,
+            ],
+            'parts' => $this->legacyPartProps($context),
+            'unassignedMedia' => [],
+            'startUrl' => null,
+            'draftUrl' => route('pm-executor.draft', $machine),
+            'submitUrl' => route('pm-executor.submit', $machine),
+            'uploadUrl' => route('pm-executor.media.upload', $machine),
+            'mediaDeleteUrlTemplate' => route('pm-executor.media.destroy', [$machine, '__MEDIA_ID__']),
+            'returnUrl' => route('machines.show', $machine),
+            'showUrl' => route('pm-executor.show', $machine),
+            'flash' => $this->executorFlash(),
+        ];
+    }
+
+    /**
+     * Proyeksi Part untuk execution beku; id Standard adalah id baris snapshot yang
+     * stabil sehingga payload jawaban dan media tidak pernah menebak identitas.
+     *
+     * @param  array<string, mixed>  $context
+     * @return array<int, array<string, mixed>>
+     */
+    private function frozenPartProps(array $context): array
+    {
+        return array_map(function (array $part) use ($context): array {
+            $partMedia = ($part['execution_part_id'] ?? null) !== null
+                ? ($context['media_by_execution_part'][$part['execution_part_id']] ?? [])
+                : ($context['historical_media_by_part'][$part['part_id']] ?? []);
+
+            return [
                 'id' => $part['part_id'],
                 'key' => $part['note_key'],
+                'executionPartId' => $part['execution_part_id'] ?? null,
                 'name' => $part['name'],
                 'description' => data_get($part['items'][0]['definition'] ?? [], 'part.description'),
                 'note' => $part['note'],
@@ -501,31 +654,86 @@ class PmExecutorController extends Controller
                     'warningMessage' => $standard['warning_message'],
                     'isWarning' => (bool) $standard['is_warning'],
                     'standardNote' => $standard['standard_note'] ?? null,
+                    'standardNoteSupported' => true,
                     'contextual' => $standard['contextual'],
                     'media' => collect($context['media_by_item'][$standard['key']] ?? [])
                         ->map(fn (PmExecutionMedia $media): array => $this->serializeExecutorMedia($media))
                         ->values()->all(),
                 ], $part['items']),
-                'historicalMedia' => collect($context['historical_media_by_part'][$part['part_id']] ?? [])
+                'historicalMedia' => collect($partMedia ?? [])
                     ->map(fn (PmExecutionMedia $media): array => $this->serializeExecutorMedia($media))
                     ->values()->all(),
-            ], $context['parts']),
-            'unassignedMedia' => array_map(
-                fn (PmExecutionMedia $media): array => [
-                    ...$this->serializeExecutorMedia($media),
-                    'partNameSnapshot' => $media->part_name_snapshot,
-                ],
-                $context['unassigned_media'],
-            ),
-            'startUrl' => null,
-            'draftUrl' => route('pm-executor.draft', $machine),
-            'submitUrl' => route('pm-executor.submit', $machine),
-            'uploadUrl' => route('pm-executor.media.upload', $machine),
-            'mediaDeleteUrlTemplate' => route('pm-executor.media.destroy', [$machine, '__MEDIA_ID__']),
-            'returnUrl' => route('machines.show', $machine),
-            'showUrl' => route('pm-executor.show', $machine),
-            'flash' => $this->v2Flash(),
-        ];
+            ];
+        }, $context['parts']);
+    }
+
+    /**
+     * Proyeksi Part untuk execution legacy. Standard note tidak diproyeksikan
+     * (kontrak legacy tidak menyimpannya) dan media histori Part tetap memakai
+     * hubungan penyimpanan aslinya tanpa membuat identitas Standard fiktif.
+     *
+     * @param  array<string, mixed>  $context
+     * @return array<int, array<string, mixed>>
+     */
+    private function legacyPartProps(array $context): array
+    {
+        return array_map(function (array $part) use ($context): array {
+            $historicalMedia = collect($context['media_by_part'][$part['part_id']] ?? [])
+                ->merge($context['historical_media_by_part'][$part['part_id']] ?? [])
+                ->map(fn (PmExecutionMedia $media): array => $this->serializeExecutorMedia($media))
+                ->values()->all();
+
+            return [
+                'id' => $part['part_id'],
+                'key' => $part['note_key'],
+                'name' => $part['name'],
+                'description' => null,
+                'note' => $part['note'],
+                'standards' => array_map(fn (array $standard): array => [
+                    'id' => (int) $standard['key'],
+                    'name' => $standard['name'],
+                    'description' => null,
+                    'inputType' => $standard['input_type'],
+                    'selectionMode' => $standard['selection_mode'],
+                    'required' => (bool) $standard['is_required'],
+                    'actionOptions' => $standard['action_options'],
+                    'selectedActions' => $standard['selected_action_values'] ?? [],
+                    'actionValue' => $standard['action_value'],
+                    'numberValue' => $standard['number_value'],
+                    'targetValue' => $standard['target_value'],
+                    'minValue' => $standard['min_value'],
+                    'maxValue' => $standard['max_value'],
+                    'unit' => $standard['unit'],
+                    'warningMessage' => $standard['warning_message'],
+                    'isWarning' => (bool) ($standard['is_warning'] ?? false),
+                    'standardNote' => null,
+                    'standardNoteSupported' => false,
+                    'contextual' => null,
+                    'media' => collect($context['media_by_item'][$standard['key']] ?? [])
+                        ->map(fn (PmExecutionMedia $media): array => $this->serializeExecutorMedia($media))
+                        ->values()->all(),
+                ], $part['items']),
+                'historicalMedia' => $historicalMedia,
+            ];
+        }, $context['parts']);
+    }
+
+    /**
+     * Media tanpa Part pada execution beku; execution legacy tidak menghasilkan
+     * bucket ini karena service hanya memproyeksikannya untuk kontrak V2.
+     *
+     * @param  array<string, mixed>  $context
+     * @return array<int, array<string, mixed>>
+     */
+    private function unassignedMediaProps(array $context): array
+    {
+        return array_map(
+            fn (PmExecutionMedia $media): array => [
+                ...$this->serializeExecutorMedia($media),
+                'partNameSnapshot' => $media->part_name_snapshot,
+            ],
+            $context['unassigned_media'],
+        );
     }
 
     /**
@@ -543,7 +751,7 @@ class PmExecutorController extends Controller
     }
 
     /** @return array{success:?string,error:?string} */
-    private function v2Flash(): array
+    private function executorFlash(): array
     {
         return [
             'success' => session('flash_success'),
@@ -554,19 +762,5 @@ class PmExecutorController extends Controller
     private function executorV2Enabled(): bool
     {
         return (bool) config('pm.executor_v2_enabled', false);
-    }
-
-    /** @param array<int, array<string, mixed>> $parts */
-    private function hasContextualStandard(array $parts): bool
-    {
-        foreach ($parts as $part) {
-            foreach ($part['items'] as $item) {
-                if (($item['selection_mode'] ?? null) === 'contextual') {
-                    return true;
-                }
-            }
-        }
-
-        return false;
     }
 }

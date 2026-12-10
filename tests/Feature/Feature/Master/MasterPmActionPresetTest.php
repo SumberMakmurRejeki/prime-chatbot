@@ -228,7 +228,7 @@ class MasterPmActionPresetTest extends TestCase
             ]);
         }
 
-        $this->actingAs($this->admin)->get('/pm/master-checksheet/action-presets?page=2')
+        $this->actingAs($this->admin)->get('/pm/master-checksheet/action-presets?preset_page=2')
             ->assertOk()
             ->assertJsonPath('current_page', 2)
             ->assertJsonPath('last_page', 2)
@@ -298,11 +298,119 @@ class MasterPmActionPresetTest extends TestCase
         }
 
         $this->actingAs($this->admin)
-            ->getJson('/pm/master-checksheet/action-presets?condition_only=1&page=2')
+            ->getJson('/pm/master-checksheet/action-presets?condition_only=1&preset_page=2')
             ->assertOk()
             ->assertJsonPath('current_page', 2)
             ->assertJsonPath('last_page', 2)
             ->assertJsonPath('data.0.preset_name', 'Condition 11');
+    }
+
+    /** Membuat preset bernama "Preset 01..N" beserta anggota Condition agar pagination dapat diuji. */
+    private function createConditionPresets(int $count, bool $active = false): void
+    {
+        $actions = $this->actions();
+
+        for ($index = 1; $index <= $count; $index++) {
+            $preset = PmActionPreset::query()->create([
+                'preset_name' => sprintf('Preset %02d', $index),
+                'is_active' => $active,
+            ]);
+            $preset->actions()->sync([
+                $actions['ok']->id => ['category' => 'condition', 'position' => 1, 'semantic_code' => 'ok'],
+                $actions['ng']->id => ['category' => 'condition', 'position' => 2, 'semantic_code' => 'ng'],
+            ]);
+        }
+    }
+
+    public function test_preset_index_paginates_on_preset_page_and_ignores_action_page_parameter(): void
+    {
+        $this->createConditionPresets(11);
+
+        $this->actingAs($this->admin)->getJson('/pm/master-checksheet/action-presets?preset_page=2')
+            ->assertOk()
+            ->assertJsonPath('current_page', 2)
+            ->assertJsonPath('last_page', 2)
+            ->assertJsonPath('data.0.preset_name', 'Preset 11');
+
+        // `page` adalah milik tabel Daftar Action; daftar Preset tidak boleh ikut berpindah.
+        $this->actingAs($this->admin)->getJson('/pm/master-checksheet/action-presets?page=2')
+            ->assertOk()
+            ->assertJsonPath('current_page', 1)
+            ->assertJsonPath('data.0.preset_name', 'Preset 01');
+
+        $this->actingAs($this->admin)->getJson('/pm/master-checksheet/action-presets?page=2&preset_page=2')
+            ->assertOk()
+            ->assertJsonPath('current_page', 2);
+    }
+
+    public function test_preset_index_covers_every_preset_exactly_once_across_preset_pages(): void
+    {
+        $this->createConditionPresets(21);
+
+        $names = [];
+        foreach ([1, 2, 3] as $presetPage) {
+            $response = $this->actingAs($this->admin)
+                ->getJson('/pm/master-checksheet/action-presets?preset_page='.$presetPage)
+                ->assertOk()
+                ->assertJsonPath('current_page', $presetPage);
+
+            foreach ($response->json('data') as $preset) {
+                $names[] = $preset['preset_name'];
+            }
+        }
+
+        // Urutan stabil: tidak ada preset yang hilang maupun terduplikasi antar halaman.
+        $this->assertCount(21, $names);
+        $this->assertSame(array_values(array_unique($names)), $names);
+    }
+
+    public function test_preset_index_out_of_range_preset_page_returns_empty_data_with_total(): void
+    {
+        $this->createConditionPresets(3);
+
+        // Kontrak ini yang dipakai frontend untuk kembali ke halaman terakhir yang valid.
+        $this->actingAs($this->admin)->getJson('/pm/master-checksheet/action-presets?preset_page=9')
+            ->assertOk()
+            ->assertJsonPath('data', [])
+            ->assertJsonPath('total', 3)
+            ->assertJsonPath('last_page', 1);
+    }
+
+    public function test_preset_search_finds_preset_that_sorts_beyond_first_preset_page(): void
+    {
+        $this->createConditionPresets(11);
+
+        $this->actingAs($this->admin)->getJson('/pm/master-checksheet/action-presets?search=Preset 11')
+            ->assertOk()
+            ->assertJsonPath('current_page', 1)
+            ->assertJsonPath('total', 1)
+            ->assertJsonPath('data.0.preset_name', 'Preset 11');
+    }
+
+    public function test_wizard_walk_reads_every_active_condition_preset_across_preset_pages(): void
+    {
+        $this->createConditionPresets(12, true);
+
+        // Meniru loadConditionPresets(): menelusuri preset_page sampai last_page.
+        $names = [];
+        $presetPage = 1;
+        do {
+            $response = $this->actingAs($this->admin)
+                ->getJson('/pm/master-checksheet/action-presets?condition_only=1&preset_page='.$presetPage)
+                ->assertOk();
+
+            foreach ($response->json('data') as $preset) {
+                if (($preset['is_active'] ?? false) === true) {
+                    $names[] = $preset['preset_name'];
+                }
+            }
+
+            $lastPage = (int) $response->json('last_page');
+            $presetPage++;
+        } while ($presetPage <= $lastPage);
+
+        $this->assertCount(12, $names);
+        $this->assertSame(array_values(array_unique($names)), $names);
     }
 
     public function test_valid_update_reorders_members_and_invalid_update_is_atomic(): void

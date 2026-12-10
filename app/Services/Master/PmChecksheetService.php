@@ -284,7 +284,7 @@ class PmChecksheetService
 
             // Cek unresolved schedule sebelum has_conflicts/has_changes
             if ($preview['unresolved'] ?? false) {
-                throw new DomainException('Terdapat jadwal dengan tanggal operasional yang belum ditetapkan. Silakan tetapkan tanggal operasional terlebih dahulu.');
+                throw new DomainException('Tanggal mulai PM belum ditentukan. Atur tanggal mulai PM pada pengaturan jadwal.');
             }
 
             if ($preview['has_conflicts']) {

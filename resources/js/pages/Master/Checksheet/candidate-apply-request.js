@@ -1,3 +1,5 @@
+import { weekdayLabels } from './checksheet-format.js';
+
 export function buildCandidateApplyRequest(form, wizardPayload, token) {
     return {
         checksheet_code: form.checksheet_code,
@@ -308,6 +310,105 @@ export function candidateRangeGuidance(standard) {
     return `Nilai ${range} memenuhi standard.`;
 }
 
+const FREQUENCY_LABELS = { daily: 'Harian', weekly: 'Mingguan', monthly: 'Bulanan' };
+
+/** Label frekuensi untuk ringkasan konfigurasi; nilai tak dikenal ditampilkan apa adanya. */
+function frequencyText(schedule) {
+    const frequency = String(schedule?.frequency_type ?? '');
+    return FREQUENCY_LABELS[frequency] ?? (frequency === '' ? 'Belum diatur' : frequency);
+}
+
+/** Pola jadwal rutin dalam bahasa sehari-hari tanpa menghitung tanggal occurrence. */
+function routineText(schedule) {
+    const frequency = String(schedule?.frequency_type ?? '');
+    if (frequency === 'daily') return 'Setiap hari';
+    if (frequency === 'weekly') {
+        const days = [...new Set((schedule?.weekly_days ?? []).map(Number))]
+            .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6)
+            .sort((left, right) => left - right)
+            .map((day) => weekdayLabels.find((item) => item.id === day)?.label)
+            .filter(Boolean);
+        return days.length ? `Setiap ${days.join(', ')}` : 'Hari belum dipilih';
+    }
+    if (frequency === 'monthly') {
+        const day = Number(schedule?.monthly_day);
+        return Number.isInteger(day) && day >= 1 && day <= 31 ? `Setiap tanggal ${day}` : 'Tanggal belum dipilih';
+    }
+    return 'Belum diatur';
+}
+
+/**
+ * Merangkum konfigurasi dan dampak jadwal dari hasil pratinjau backend.
+ * Seluruh angka dan status berasal dari respons server; frontend tidak
+ * menghitung ulang tanggal jadwal.
+ * @param {{isCreate?: boolean, scheduleChanged?: boolean, newMachineSelected?: boolean, originalSchedule?: Record<string, unknown>, schedule?: Record<string, unknown>, machineCount?: number, newMachineCount?: number, persistedActive?: boolean, targetActive?: boolean, preview?: Record<string, unknown>|null, previewMatchesSchedule?: boolean, previewBusy?: boolean, previewError?: string}} state
+ * @returns {{unchanged: boolean, blocking: string, configuration: {frequency: string, routine: string, machines: string, status: string}, cancellations: string, reassurance: string}}
+ */
+export function buildScheduleReviewSummary(state = {}) {
+    const {
+        isCreate = false,
+        scheduleChanged = false,
+        newMachineSelected = false,
+        originalSchedule = {},
+        schedule = {},
+        machineCount = 0,
+        newMachineCount = 0,
+        persistedActive = true,
+        targetActive = true,
+        preview = null,
+        previewMatchesSchedule = true,
+        previewBusy = false,
+        previewError = '',
+    } = state;
+
+    const counts = previewMatchesSchedule && preview && typeof preview.counts === 'object' && preview.counts !== null
+        ? preview.counts
+        : {};
+    const count = (key) => {
+        const value = Number(counts[key] ?? 0);
+        return Number.isFinite(value) && value > 0 ? value : 0;
+    };
+    const removed = count('removed');
+    const protectedCount = count('protected');
+    const conflicts = count('conflict');
+    const statusChanged = Boolean(persistedActive) !== Boolean(targetActive);
+    const previousFrequency = frequencyText(originalSchedule);
+    const frequency = frequencyText(schedule);
+
+    const configuration = {
+        frequency: !isCreate && scheduleChanged && previousFrequency !== frequency
+            ? `${previousFrequency} → ${frequency}`
+            : frequency,
+        routine: routineText(schedule),
+        machines: `${machineCount} mesin${newMachineCount > 0 ? ` · ${newMachineCount} mesin baru` : ''}`,
+        status: !isCreate && statusChanged
+            ? `${persistedActive ? 'Aktif' : 'Nonaktif'} → ${targetActive ? 'Aktif' : 'Nonaktif'}`
+            : (targetActive ? 'Aktif' : 'Nonaktif'),
+    };
+
+
+    let blocking = '';
+    if (previewError !== '') {
+        blocking = 'Jadwal belum bisa diperiksa. Coba lagi.';
+    } else if (preview !== null && ! previewMatchesSchedule) {
+        blocking = 'Jadwal PM sudah berubah. Periksa ulang sebelum menyimpan.';
+    } else if (preview?.status === 'conflict') {
+        blocking = `${conflicts} tanggal berbenturan dengan jadwal atau data histori yang dilindungi. Sesuaikan jadwal, lalu periksa ulang.`;
+    } else if (preview?.status === 'unresolved') {
+        blocking = 'Tanggal mulai PM belum ditentukan. Atur tanggal mulai PM pada pengaturan jadwal.';
+    }
+
+    const unchanged = !isCreate && !scheduleChanged && !newMachineSelected && !statusChanged && !previewBusy && !blocking;
+
+    return {
+        unchanged,
+        blocking,
+        configuration,
+        cancellations: removed > 0 ? `${removed} jadwal lama akan dibatalkan.` : '',
+        reassurance: removed > 0 || protectedCount > 0 ? 'PM yang sedang dikerjakan tetap bisa dilanjutkan. Riwayat PM tetap tersimpan.' : '',
+    };
+}
+
 /**
  * Menentukan satu aksi utama langkah 6. Pratinjau hanya boleh dipakai bila
  * snapshot-nya masih cocok dengan draft; keberadaan token saja tidak cukup.
@@ -328,10 +429,10 @@ export function resolveStep6Action(state = {}) {
     } = state;
 
     if (isCreate) {
-        return { label: 'Simpan checksheet', mode: 'post', disabled: processing, reloadVisible: false, reason: '' };
+        return { label: 'Simpan Checksheet', mode: 'post', disabled: processing, reloadVisible: false, reason: '' };
     }
     if (! scheduleChanged && ! newMachineSelected) {
-        return { label: 'Simpan checksheet', mode: 'put', disabled: processing, reloadVisible: false, reason: '' };
+        return { label: 'Simpan Perubahan', mode: 'put', disabled: processing, reloadVisible: false, reason: '' };
     }
 
     const status = typeof previewStatus === 'string' ? previewStatus : '';
@@ -340,11 +441,11 @@ export function resolveStep6Action(state = {}) {
     const reason = status === 'conflict'
         ? 'Ada konflik dengan jadwal atau data histori yang dilindungi. Sesuaikan jadwal lalu muat ulang pratinjau.'
         : status === 'unresolved'
-            ? 'Jadwal lama belum memiliki tanggal awal operasional. Perbaiki jadwal lalu muat ulang pratinjau.'
+            ? 'Tanggal mulai PM belum ditentukan. Atur tanggal mulai PM pada pengaturan jadwal.'
             : applicable ? '' : 'Pratinjau jadwal belum sesuai dengan data terbaru. Muat ulang pratinjau sebelum menerapkan.';
 
     return {
-        label: 'Simpan & terapkan jadwal',
+        label: 'Simpan Perubahan',
         mode: 'apply',
         disabled: processing || ! applicable,
         reloadVisible: ! applicable,

@@ -82,6 +82,20 @@ export function mergePresetChoices(
 }
 
 /**
+ * Label kategori untuk item Autocomplete Preset agar Admin mengenali
+ * kelompok Kondisi/Maintenance sebelum memilih. Item asli tidak diubah.
+ */
+const presetChoiceSubtitles: Record<MasterActionCategory, string> = {
+    condition: 'Kondisi',
+    maintenance: 'Maintenance',
+    legacy_unclassified: 'Belum diklasifikasikan',
+};
+
+export function presetChoiceItemProps(item: PresetActionCatalogItem): { subtitle: string } {
+    return { subtitle: presetChoiceSubtitles[item.category] };
+}
+
+/**
  * Memisahkan tiga penyebab masalah Preset: anggota tidak memenuhi syarat,
  * Condition belum dinilai, dan kelompok Condition yang belum lengkap.
  * Pesan kelompok hanya muncul setelah seluruh Condition memiliki penilaian.

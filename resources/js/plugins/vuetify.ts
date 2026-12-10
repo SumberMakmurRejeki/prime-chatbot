@@ -65,6 +65,11 @@ export default createVuetify({
 
         // Foreground kartu mengikuti tema (on-surface); warna surface hanya untuk background.
         VCard: { rounded: 'xl' },
+
+        // Pagination bersama memakai varian text agar tombol non-aktif, disabled dan
+        // ellipsis berlatar transparan. Varian flat memberi latar surface pada semua
+        // tombol dan overlay bawaannya menutupi latar primary halaman aktif.
+        VPagination: { variant: 'text', rounded: 'lg', activeColor: 'primary', color: 'on-surface' },
     },
     icons: {
         defaultSet: 'mdi',

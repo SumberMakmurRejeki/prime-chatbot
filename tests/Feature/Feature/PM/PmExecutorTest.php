@@ -13,6 +13,7 @@ use App\Models\PmChecksheetStandard;
 use App\Models\PmExecution;
 use App\Models\PmExecutionItem;
 use App\Models\PmExecutionMedia;
+use App\Models\PmExecutionPart;
 use App\Models\PmSchedule;
 use App\Models\PmScheduleDate;
 use App\Models\User;
@@ -25,6 +26,7 @@ use App\Services\PM\MachineLifecycleService;
 use App\Services\PM\PmContextualResultService;
 use App\Services\PM\PmExecutionHistoryService;
 use App\Services\PM\PmExecutionMediaService;
+use App\Services\PM\PmExecutionPartNoteService;
 use App\Services\PM\PmExecutionService;
 use App\Services\PM\PmScheduleDateReconciler;
 use App\Services\PM\PmWarningService;
@@ -496,42 +498,40 @@ class PmExecutorTest extends TestCase
 
     public function test_operator_can_open_pm_executor_page(): void
     {
-        $response = $this->actingAs($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
-
-        $response->assertOk();
-        $response->assertSee('PM Executor');
-        $response->assertSee('Kondisi Gearbox');
-        $response->assertSee('Mulai PM');
-        $response->assertDontSee('Simpan Draft');
-        $response->assertDontSee('Submit PM');
+        $this->actingAs($this->operator)
+            ->get("/pm/executor/{$this->machine->machine_code}")
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('PM/Executor/Show')
+                ->where('mode', 'preview')
+                ->where('executionContract', 'non_contextual_v2')
+                ->where('hasContextual', false)
+                ->where('definitionSource', 'master_preview')
+                ->where('expectedOccurrenceId', $this->scheduleDate->id)
+                ->has('parts', 1)
+                ->where('parts.0.name', 'Coiling 1')
+                ->where('parts.0.standard_count', 3)
+                ->where('parts.0.required_count', 3));
     }
 
     public function test_executor_page_without_execution_renders_start_only_controls(): void
     {
-        $response = $this->actingAs($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
+        $this->actingAs($this->operator)
+            ->get("/pm/executor/{$this->machine->machine_code}")
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('PM/Executor/Show')
+                ->where('mode', 'preview')
+                ->where('executionContract', 'non_contextual_v2')
+                ->where('hasContextual', false)
+                ->where('startUrl', route('pm-executor.start', $this->machine))
+                ->where('draftUrl', null)
+                ->where('submitUrl', null)
+                ->where('execution', null)
+                ->has('parts', 1)
+                ->where('parts.0.standard_count', 3)
+                ->where('parts.0.required_count', 3));
 
-        $response->assertOk();
-        $response->assertSee('Mulai PM');
-        $response->assertSee('/pm/executor/'.$this->machine->machine_code.'/start', false);
-        $response->assertSee('<input type="hidden" name="_token"', false);
-        $response->assertDontSee('<form id="pm-executor-form"', false);
-        $response->assertDontSee('Simpan Draft');
-        $response->assertDontSee('Submit PM');
-
-        // Kontrol hasil dirender disabled selama execution canonical belum ada.
-        $body = (string) $response->getContent();
-        $this->assertMatchesRegularExpression(
-            '/<input(?=[^>]*name="execution_number\['.$this->numberStandard->id.'\]")(?=[^>]*disabled)[^>]*>/',
-            $body,
-        );
-        $this->assertMatchesRegularExpression(
-            '/<button(?=[^>]*data-action-option="'.$this->actionStandard->id.'")(?=[^>]*disabled)[^>]*>/',
-            $body,
-        );
-        $this->assertMatchesRegularExpression(
-            '/<textarea(?=[^>]*name="part_notes\['.$this->part->id.'\]")(?=[^>]*disabled)[^>]*>/',
-            $body,
-        );
         $this->assertDatabaseCount('pm_executions', 0);
     }
 
@@ -864,10 +864,16 @@ class PmExecutorTest extends TestCase
         $ngId = PmAction::query()->where('action_label', 'RUSAK')->value('id');
         $url = "/pm/executor/{$this->machine->machine_code}/draft";
 
+        // Part yang memuat item contextual beku bersifat read-only untuk
+        // catatan Part; test ini memverifikasi warning/maintenance saja.
+        $executionPartId = $this->executionPartIdFor($execution);
+        PmExecutionPart::query()->findOrFail($executionPartId)
+            ->forceFill(['note' => 'Periksa ulang'])
+            ->save();
+
         $this->actingAs($this->operator)->post($url, [
             'execution_id' => $execution->id,
             'expected_revision' => 0,
-            'standard_notes' => [$item->id => '  Periksa ulang  '],
             'execution_contextual' => [$item->id => [
                 'condition_action_id' => $ngId,
                 'maintenance' => ['state' => 'none'],
@@ -877,19 +883,20 @@ class PmExecutorTest extends TestCase
         $item->refresh();
         $this->assertTrue($item->is_warning);
         $this->assertNotNull($item->warning_message);
-        $this->assertSame('Periksa ulang', $item->standard_note);
+        $this->assertSame('Periksa ulang', PmExecutionPart::query()->findOrFail($executionPartId)->note);
+        $this->assertNull($item->standard_note);
         $this->assertSame('none', $item->maintenance_state);
 
         $this->actingAs($this->operator)->post($url, [
             'execution_id' => $execution->id,
             'expected_revision' => $execution->fresh()->revision,
-            'standard_notes' => [$item->id => null],
             'execution_contextual' => [$item->id => ['maintenance' => null]],
         ])->assertSessionHasNoErrors();
 
         $item->refresh();
         $this->assertTrue($item->is_warning);
         $this->assertNull($item->maintenance_state);
+        $this->assertSame('Periksa ulang', PmExecutionPart::query()->findOrFail($executionPartId)->note);
         $this->assertNull($item->standard_note);
         $this->assertSame($ngId, $item->actionResults()->where('action_category_snapshot', 'condition')->value('action_id_snapshot'));
 
@@ -1625,6 +1632,7 @@ class PmExecutorTest extends TestCase
         $context = $this->startContextualExecution();
         $execution = $context['execution'];
         $item = $context['item'];
+        $executionPartId = $this->executionPartIdFor($execution);
         $foreignPart = PmChecksheetPart::query()->create([
             'pm_checksheet_machine_id' => $this->part->pm_checksheet_machine_id,
             'part_name' => 'Part di luar snapshot',
@@ -1633,6 +1641,7 @@ class PmExecutorTest extends TestCase
         $uploadUrl = "/pm/executor/{$this->machine->machine_code}/media/upload";
         $filesBefore = Storage::disk('public')->files('pm-execution-media');
 
+        // Kontrak part_v1: media Start V2 baru wajib membawa execution_part_id beku.
         $this->actingAs($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id,
@@ -1640,32 +1649,42 @@ class PmExecutorTest extends TestCase
                 'media_file' => UploadedFile::fake()->image('without-item.jpg', 320, 240),
             ])
             ->assertStatus(422)
-            ->assertJsonPath('errors.execution_item_id.0', 'Item pemeriksaan wajib dikirim untuk media PM V2.');
+            ->assertJsonPath('errors.execution_part_id.0', 'Pilih bagian mesin yang sesuai.');
         $this->assertSame($filesBefore, Storage::disk('public')->files('pm-execution-media'));
 
         $this->actingAs($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id,
-                'execution_item_id' => (int) PmExecutionItem::query()->max('id') + 999,
+                'execution_part_id' => (int) PmExecutionPart::query()->max('id') + 999,
                 'media_file' => UploadedFile::fake()->image('invalid-item.jpg', 320, 240),
             ])
             ->assertStatus(422)
-            ->assertJsonPath('errors.execution_item_id.0', 'Standard media tidak sesuai dengan pemeriksaan ini.');
+            ->assertJsonPath('errors.execution_part_id.0', 'Bagian mesin tidak sesuai dengan pemeriksaan ini.');
         $this->assertSame($filesBefore, Storage::disk('public')->files('pm-execution-media'));
 
         $this->actingAs($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id,
-                'execution_item_id' => $item->id,
+                'execution_part_id' => $executionPartId,
                 'part_id' => $foreignPart->id,
                 'media_file' => UploadedFile::fake()->image('inside.jpg', 320, 240),
             ])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.execution_part_id.0', 'Pilih bagian mesin yang sesuai.');
+
+        $this->actingAs($this->operator)
+            ->postJson($uploadUrl, [
+                'execution_id' => $execution->id,
+                'execution_part_id' => $executionPartId,
+                'media_file' => UploadedFile::fake()->image('inside.jpg', 320, 240),
+            ])
             ->assertOk()
-            ->assertJsonPath('executionItemId', $item->id);
+            ->assertJsonPath('executionPartId', $executionPartId);
 
         $media = PmExecutionMedia::query()->sole();
-        $this->assertSame((int) $item->id, (int) $media->pm_execution_item_id);
-        $this->assertSame((int) $item->pm_checksheet_part_id, (int) $media->pm_checksheet_part_id);
+        $this->assertSame($executionPartId, (int) $media->pm_execution_part_id);
+        $this->assertNull($media->pm_execution_item_id);
+        $this->assertNull($media->pm_checksheet_part_id);
         $this->assertSame($item->part_name_snapshot, $media->part_name_snapshot);
     }
 
@@ -1674,43 +1693,45 @@ class PmExecutorTest extends TestCase
         $execution = $this->startV2Execution();
         $actionItem = $this->itemFor($execution, $this->actionStandard);
         $numberItem = $this->itemFor($execution, $this->numberStandard);
+        $executionPartId = $this->executionPartIdFor($execution);
         $uploadUrl = "/pm/executor/{$this->machine->machine_code}/media/upload";
         $uploads = [
-            [$actionItem, UploadedFile::fake()->image('action-photo.jpg', 320, 240), 'photo'],
-            [$actionItem, $this->fixtureVideoUpload('action-video.mp4'), 'video'],
-            [$numberItem, UploadedFile::fake()->image('number-photo.jpg', 320, 240), 'photo'],
-            [$numberItem, $this->fixtureVideoUpload('number-video.mp4'), 'video'],
+            [UploadedFile::fake()->image('action-photo.jpg', 320, 240), 'photo'],
+            [$this->fixtureVideoUpload('action-video.mp4'), 'video'],
+            [UploadedFile::fake()->image('number-photo.jpg', 320, 240), 'photo'],
+            [$this->fixtureVideoUpload('number-video.mp4'), 'video'],
         ];
 
-        foreach ($uploads as [$item, $file, $fileType]) {
+        foreach ($uploads as [$file, $fileType]) {
             $this->actingAs($this->operator)
                 ->postJson($uploadUrl, [
                     'execution_id' => $execution->id,
-                    'execution_item_id' => $item->id,
+                    'execution_part_id' => $executionPartId,
                     'media_file' => $file,
                 ])
                 ->assertOk()
-                ->assertJsonPath('executionItemId', $item->id)
+                ->assertJsonPath('executionPartId', $executionPartId)
                 ->assertJsonPath('media.fileType', $fileType);
         }
 
-        $actionMedia = PmExecutionMedia::query()->where('pm_execution_item_id', $actionItem->id)->orderBy('id')->get();
-        $numberMedia = PmExecutionMedia::query()->where('pm_execution_item_id', $numberItem->id)->orderBy('id')->get();
-        $this->assertCount(2, $actionMedia);
-        $this->assertCount(2, $numberMedia);
-        $this->assertEqualsCanonicalizing(['photo', 'video'], $actionMedia->pluck('file_type')->all());
-        $this->assertEqualsCanonicalizing(['photo', 'video'], $numberMedia->pluck('file_type')->all());
+        $partMedia = PmExecutionMedia::query()
+            ->where('pm_execution_part_id', $executionPartId)
+            ->orderBy('id')
+            ->get();
+        $this->assertCount(4, $partMedia);
+        $this->assertSame([null, null, null, null], $partMedia->pluck('pm_execution_item_id')->all());
+        $this->assertEqualsCanonicalizing(['photo', 'photo', 'video', 'video'], $partMedia->pluck('file_type')->all());
 
         $this->actingAs($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertInertia(fn (AssertableInertia $page) => $page
-                ->has('parts.0.standards.0.media', 2)
-                ->has('parts.0.standards.1.media', 2)
-                ->has('parts.0.historicalMedia', 0)
+                ->has('parts.0.standards.0.media', 0)
+                ->has('parts.0.standards.1.media', 0)
+                ->has('parts.0.historicalMedia', 4)
                 ->missing('parts.0.media'));
 
-        $deleted = $actionMedia->firstOrFail();
-        $sibling = $actionMedia->last();
+        $deleted = $partMedia->firstOrFail();
+        $sibling = $partMedia->last();
         $this->actingAs($this->operator)
             ->deleteJson("/pm/executor/{$this->machine->machine_code}/media/{$deleted->id}", [
                 'execution_id' => $execution->id,
@@ -1718,7 +1739,7 @@ class PmExecutorTest extends TestCase
             ->assertOk();
 
         $this->assertDatabaseMissing('pm_execution_media', ['id' => $deleted->id]);
-        $this->assertDatabaseHas('pm_execution_media', ['id' => $sibling->id, 'pm_execution_item_id' => $actionItem->id]);
+        $this->assertDatabaseHas('pm_execution_media', ['id' => $sibling->id, 'pm_execution_part_id' => $executionPartId]);
         Storage::disk('public')->assertMissing($deleted->file_path);
         Storage::disk('public')->assertExists($sibling->file_path);
     }
@@ -1729,10 +1750,11 @@ class PmExecutorTest extends TestCase
         $actionItem = $this->itemFor($execution, $this->actionStandard);
         $numberItem = $this->itemFor($execution, $this->numberStandard);
         $rangeItem = $this->itemFor($execution, $this->rangeStandard);
+        $executionPartId = $this->executionPartIdFor($execution);
         $this->actingAs($this->operator)
             ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
                 'execution_id' => $execution->id,
-                'execution_item_id' => $actionItem->id,
+                'execution_part_id' => $executionPartId,
                 'media_file' => UploadedFile::fake()->image('persistent.jpg', 320, 240),
             ])
             ->assertOk();
@@ -1753,7 +1775,7 @@ class PmExecutorTest extends TestCase
         $this->assertDatabaseCount('pm_execution_media', 1);
 
         $this->assertSame($itemIdsBefore, $execution->items()->orderBy('id')->pluck('id')->all());
-        $this->assertDatabaseHas('pm_execution_media', ['id' => $media->id, 'pm_execution_item_id' => $actionItem->id]);
+        $this->assertDatabaseHas('pm_execution_media', ['id' => $media->id, 'pm_execution_part_id' => $executionPartId]);
 
         $this->actingAs($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/submit", [
@@ -1764,7 +1786,7 @@ class PmExecutorTest extends TestCase
         $this->assertDatabaseHas('pm_executions', ['id' => $execution->id, 'status' => 'waiting_review']);
         $this->assertDatabaseCount('pm_execution_media', 1);
         $this->assertSame($itemIdsBefore, $execution->items()->orderBy('id')->pluck('id')->all());
-        $this->assertDatabaseHas('pm_execution_media', ['id' => $media->id, 'pm_execution_item_id' => $actionItem->id]);
+        $this->assertDatabaseHas('pm_execution_media', ['id' => $media->id, 'pm_execution_part_id' => $executionPartId]);
     }
 
     public function test_v2_submit_without_media_is_valid(): void
@@ -2104,18 +2126,17 @@ class PmExecutorTest extends TestCase
         $numberId = $this->itemIdFor($this->numberStandard);
         $rangeId = $this->itemIdFor($this->rangeStandard);
 
-        // Catatan Part historis ditulis lewat kontrak lama (Blade/legacy tetap sah).
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
-            'execution_id' => $execution->id,
-            'expected_revision' => 0,
-            'execution_number' => [$numberId => 60, $rangeId => 120],
-            'part_notes' => [$this->part->id => 'Catatan Part contextual'],
-        ])->assertSessionHasNoErrors();
+        // Intent test ini adalah execution existing kontrak previous: tandai
+        // execution sebagai previous agar jalur catatan Standard/item tetap diuji.
+        $execution->forceFill(['notes_contract' => null])->save();
 
+        // Catatan Part historis sudah tersimpan pada snapshot sebelum payload Vue
+        // dikirim (jalur sebelum guard read-only Part kontekstual).
         foreach ([$numberId, $rangeId, $item->id] as $itemId) {
-            $this->assertSame('Catatan Part contextual', PmExecutionItem::query()->findOrFail($itemId)->note);
+            PmExecutionItem::query()->findOrFail($itemId)
+                ->forceFill(['note' => 'Catatan Part contextual'])
+                ->save();
         }
-        $partNoteHistory = $execution->history()->where('field_name', 'like', 'Catatan Part%')->count();
 
         // Payload gaya Vue: tanpa key part_notes, Catatan Standard dan contextual terkirim.
         $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
@@ -2134,7 +2155,7 @@ class PmExecutorTest extends TestCase
         foreach ([$numberId, $rangeId, $item->id] as $itemId) {
             $this->assertSame('Catatan Part contextual', PmExecutionItem::query()->findOrFail($itemId)->note);
         }
-        $this->assertSame($partNoteHistory, $execution->history()->where('field_name', 'like', 'Catatan Part%')->count());
+        $this->assertSame(0, $execution->history()->where('field_name', 'like', 'Catatan Part%')->count());
 
         $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'execution_id' => $execution->id,
@@ -2152,7 +2173,30 @@ class PmExecutorTest extends TestCase
         foreach ([$numberId, $rangeId, $item->id] as $itemId) {
             $this->assertSame('Catatan Part contextual', PmExecutionItem::query()->findOrFail($itemId)->note);
         }
-        $this->assertSame($partNoteHistory, $execution->history()->where('field_name', 'like', 'Catatan Part%')->count());
+        $this->assertSame(0, $execution->history()->where('field_name', 'like', 'Catatan Part%')->count());
+    }
+
+    /**
+     * Execution existing kontrak previous tetap menolak catatan Part baru secara
+     * read-only; execution Start V2 baru (part_v1) memakai kunci Execution Part.
+     */
+    public function test_new_part_note_on_contextual_v2_execution_is_rejected_as_read_only(): void
+    {
+        $context = $this->startContextualExecution();
+        $execution = $context['execution'];
+        $item = $context['item'];
+
+        // Intent test ini adalah jalur previous lama, bukan Start part_v1 baru.
+        $execution->forceFill(['notes_contract' => null])->save();
+
+        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+            'execution_id' => $execution->id,
+            'expected_revision' => 0,
+            'part_notes' => [$this->part->id => 'Catatan Part baru'],
+        ])->assertSessionHasErrors("part_notes.{$this->part->id}");
+
+        $this->assertNull(PmExecutionItem::query()->findOrFail($item->id)->note);
+        $this->assertSame(0, (int) $execution->fresh()->revision);
     }
 
     public function test_operator_can_upload_and_delete_pm_media(): void
@@ -4797,6 +4841,15 @@ class PmExecutorTest extends TestCase
         return PmExecution::query()->firstOrFail();
     }
 
+    private function executionPartIdFor(PmExecution $execution): int
+    {
+        $executionPartId = $execution->parts()->orderBy('id')->value('id');
+
+        $this->assertNotNull($executionPartId, 'Execution Part beku belum ada untuk fixture canonical.');
+
+        return (int) $executionPartId;
+    }
+
     private function itemFor(PmExecution $execution, PmChecksheetStandard $standard): PmExecutionItem
     {
         return $execution->items()
@@ -4869,7 +4922,7 @@ class PmExecutorTest extends TestCase
                 private UniqueConstraintViolationException $violation,
                 private bool $hideCanonicalAlways,
             ) {
-                parent::__construct($warningService, $historyService, $activityLogService, $notificationService, app(PmActionService::class), app(LifecyclePolicy::class), app(PmContextualResultService::class));
+                parent::__construct($warningService, $historyService, $activityLogService, $notificationService, app(PmActionService::class), app(LifecyclePolicy::class), app(PmContextualResultService::class), app(PmExecutionPartNoteService::class));
             }
 
             protected function findCanonicalExecution(Machine $machine, PmScheduleDate $scheduleDate, bool $lock = false): ?PmExecution

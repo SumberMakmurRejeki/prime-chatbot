@@ -4,6 +4,7 @@ import { useDisplay } from 'vuetify';
 import { Head, router, useForm, usePage } from '@inertiajs/vue3';
 import AppShell from '../../../layouts/AppShell.vue';
 import PageHeader from '../../../components/PageHeader.vue';
+import PrimePagination from '../../../components/PrimePagination.vue';
 import type {
     MasterAction,
     MasterActionCategory,
@@ -22,6 +23,7 @@ import {
     createPresetCreateState,
     createPresetEditState,
     mergePresetChoices,
+    presetChoiceItemProps,
     validatePresetMembers,
     type PresetMemberRow,
 } from './preset-contract';
@@ -41,6 +43,10 @@ const presets = shallowRef<MasterActionPreset[]>([]);
 const presetSearch = shallowRef('');
 const presetPage = shallowRef(1);
 const presetLastPage = shallowRef(1);
+// Meta pagination Preset Action dipisahkan dari paginator tabel agar kedua tab berdiri sendiri.
+const presetFrom = shallowRef(0);
+const presetTo = shallowRef(0);
+const presetTotal = shallowRef(0);
 const presetLoading = shallowRef(false);
 const presetError = shallowRef<string | null>(null);
 const presetDialog = shallowRef(false);
@@ -97,9 +103,9 @@ const hasActionFilter = computed(() => Boolean(
 const actionEmptyText = computed(() => (hasActionFilter.value ? 'Tidak ada Action yang sesuai.' : 'Belum ada Action.'));
 const presetEmptyText = computed(() => (presetSearch.value.trim() ? 'Tidak ada preset yang sesuai.' : 'Belum ada preset.'));
 
-const formTitle = computed(() => (formMode.value === 'edit' ? 'Edit Action' : 'Tambah Action'));
+const formTitle = computed(() => (formMode.value === 'edit' ? 'Ubah Action' : 'Tambah Action'));
 
-const presetFormTitle = computed(() => (selectedPreset.value ? 'Edit Preset' : 'Tambah Preset'));
+const presetFormTitle = computed(() => (selectedPreset.value ? 'Ubah Preset' : 'Tambah Preset'));
 
 const createCategoryItems = [
     { title: 'Kondisi', value: 'condition' as PresetActionCategory },
@@ -250,14 +256,24 @@ async function loadPresets(): Promise<void> {
     presetLoading.value = true;
     presetError.value = null;
     try {
-        const query = new URLSearchParams({ search: String(presetSearch.value ?? ''), page: String(presetPage.value) });
+        // Nama parameter `preset_page` menjaga pagination Preset tetap independen dari `page` Daftar Action.
+        const query = new URLSearchParams({ search: String(presetSearch.value ?? ''), preset_page: String(presetPage.value) });
         const response = await fetch(`${props.value.presetIndexUrl}?${query}`, { headers: { Accept: 'application/json' }, signal: controller.signal });
         if (! response.ok) throw new Error('Daftar preset tidak dapat dimuat.');
         const result = await response.json() as MasterActionPresetPage;
         if (controller.signal.aborted || presetRequestController !== controller) return;
+        const total = result.total ?? 0;
+        // Halaman yang tidak lagi memiliki data dikembalikan ke halaman terakhir yang valid.
+        if (total > 0 && result.data.length === 0 && presetPage.value > 1 && presetPage.value > result.last_page) {
+            changePresetPage(Math.max(1, result.last_page));
+            return;
+        }
         presets.value = result.data;
         presetPage.value = result.current_page;
         presetLastPage.value = result.last_page;
+        presetFrom.value = result.from ?? 0;
+        presetTo.value = result.to ?? 0;
+        presetTotal.value = total;
     } catch {
         if (!controller.signal.aborted && presetRequestController === controller) presetError.value = 'Daftar preset tidak dapat dimuat.';
     } finally {
@@ -445,21 +461,6 @@ function closeActionDialog(): void {
     void restoreFocus(addActionTrigger.value);
 }
 
-function pageLinkText(link: { label: string }): string {
-    if (link.label.includes('Previous')) return '‹';
-    if (link.label.includes('Next')) return '›';
-
-    return link.label;
-}
-
-function pageLinkAriaLabel(link: { label: string }): string {
-    if (link.label.includes('Previous')) return 'Halaman sebelumnya';
-    if (link.label.includes('Next')) return 'Halaman berikutnya';
-    if (link.label === '...') return 'Halaman lainnya';
-
-    return `Halaman ${link.label}`;
-}
-
 function submitAction(): void {
     if (form.processing || !form.action_label.trim() || !form.category) return;
     const options = {
@@ -475,10 +476,6 @@ function submitAction(): void {
         return;
     }
     form.post(props.value.storeUrl, options);
-}
-
-function goPage(url: string | null): void {
-    if (url) router.get(url, {}, { preserveState: true, preserveScroll: true });
 }
 
 function toggleStatus(action: MasterAction, event?: Event): void {
@@ -499,7 +496,7 @@ function startPrimaryCreate(event?: Event): void {
 <template>
     <AppShell :auth="props.auth" :manage-ai="props.manageAi" :notification-endpoints="props.notificationEndpoints">
         <Head title="Master Action PRIME" />
-        <section class="mx-auto max-w-[1440px] space-y-6 text-sm" aria-labelledby="action-title">
+        <section class="mx-auto max-w-[1280px] space-y-6 text-sm" aria-labelledby="action-title">
             <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <PageHeader id="action-title" title="Master Action" eyebrow="PM Management / Master PM Checksheet" />
                 <VBtn color="primary" prepend-icon="mdi-plus" @click="startPrimaryCreate($event)">
@@ -513,8 +510,8 @@ function startPrimaryCreate(event?: Event): void {
             </VTabs>
             <VWindow v-model="activeTab">
                 <VWindowItem value="actions">
-                    <section class="space-y-4 pt-3" aria-label="Daftar Master Action">
-                        <div class="grid gap-3 md:grid-cols-3">
+                    <section class="space-y-3 pt-2" aria-label="Daftar Master Action">
+                        <div class="grid gap-2 md:grid-cols-3">
                             <VTextField v-model="search" label="Cari Action" placeholder="Kata kunci" persistent-placeholder variant="outlined" density="comfortable" bg-color="surface" clearable @click:clear="resetSearch" />
                             <VSelect :model-value="status" :items="[{ title: 'Semua status', value: 'all' }, { title: 'Aktif', value: 'active' }, { title: 'Nonaktif', value: 'inactive' }]" label="Status" variant="outlined" density="comfortable" bg-color="surface" @update:model-value="changeStatus" />
                             <VSelect :model-value="category" :items="[{ title: 'Semua kategori', value: 'all' }, { title: 'Belum diklasifikasikan', value: 'legacy_unclassified' }, { title: 'Kondisi', value: 'condition' }, { title: 'Maintenance', value: 'maintenance' }]" label="Kategori" variant="outlined" density="comfortable" bg-color="surface" @update:model-value="changeCategory" />
@@ -533,7 +530,7 @@ function startPrimaryCreate(event?: Event): void {
                                         </div>
                                     </VCardText>
                                     <VCardActions class="flex-wrap justify-end">
-                                        <VBtn size="small" variant="text" color="primary" @click="startEdit(action, $event)">Edit</VBtn>
+                                        <VBtn size="small" variant="text" color="primary" @click="startEdit(action, $event)">Ubah</VBtn>
                                         <VBtn size="small" variant="text" :color="action.is_active ? 'warning' : 'success'" @click="toggleStatus(action, $event)">{{ action.is_active ? 'Nonaktifkan' : 'Aktifkan' }}</VBtn>
                                     </VCardActions>
                                 </VCard>
@@ -558,30 +555,33 @@ function startPrimaryCreate(event?: Event): void {
                             </template>
                             <template #item.actions="{ item }">
                                 <div class="flex flex-wrap gap-1">
-                                    <VBtn size="small" variant="text" color="primary" @click="startEdit(item, $event)">Edit</VBtn>
+                                    <VBtn size="small" variant="text" color="primary" @click="startEdit(item, $event)">Ubah</VBtn>
                                     <VBtn size="small" variant="text" :color="item.is_active ? 'warning' : 'success'" @click="toggleStatus(item, $event)">{{ item.is_active ? 'Nonaktifkan' : 'Aktifkan' }}</VBtn>
                                 </div>
                             </template>
                         </VDataTableServer>
-                        <div class="flex flex-wrap items-center justify-between gap-3">
-                            <span class="text-sm text-prime-muted">Menampilkan {{ props.actions.from ?? 0 }}-{{ props.actions.to ?? 0 }} dari {{ props.actions.total }} data</span>
-                            <div class="flex flex-wrap gap-1" aria-label="Navigasi halaman Master Action">
-                                <VBtn v-for="link in props.actions.links" :key="`${link.label}-${link.url}`" size="small" variant="text" :disabled="!link.url || link.active || link.label === '...'" :aria-current="link.active ? 'page' : undefined" :aria-label="pageLinkAriaLabel(link)" @click="goPage(link.url)">{{ pageLinkText(link) }}</VBtn>
-                            </div>
-                        </div>
+                        <PrimePagination
+                            :page="props.actions.current_page"
+                            :last-page="props.actions.last_page"
+                            :from="props.actions.from"
+                            :to="props.actions.to"
+                            :total="props.actions.total"
+                            label="Navigasi halaman Master Action"
+                            @update:page="(nextPage: number) => visit({ page: nextPage })"
+                        />
                     </section>
                 </VWindowItem>
                 <VWindowItem value="presets">
-                    <section class="space-y-4 pt-3" aria-label="Preset Action">
+                    <section class="space-y-3 pt-2" aria-label="Preset Action">
                         <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
                             <VTextField v-model="presetSearch" label="Cari Preset" placeholder="Kata kunci" persistent-placeholder variant="outlined" density="comfortable" bg-color="surface" clearable class="sm:max-w-md" />
                         </div>
                         <VAlert v-if="presetError" type="error" variant="tonal" role="alert" :text="presetError" />
                         <div v-if="presetLoading" class="py-8 text-center text-prime-muted" role="status">Memuat preset…</div>
                         <div v-else-if="!presetError && presets.length === 0" class="rounded-card border border-prime-border bg-prime-surface px-6 py-12 text-center text-prime-muted">{{ presetEmptyText }}</div>
-                        <div v-else class="grid gap-4 lg:grid-cols-2">
+                        <div v-else class="grid gap-3 lg:grid-cols-2">
                             <VCard v-for="preset in presets" :key="preset.id" color="surface" variant="flat" border class="h-full">
-                                <VCardText class="space-y-3">
+                                <VCardText class="space-y-2">
                                     <div class="flex min-w-0 flex-wrap items-start justify-between gap-3">
                                         <div class="min-w-0 flex-1">
                                             <h2 class="break-words text-base font-semibold text-prime-ink">{{ preset.preset_name }}</h2>
@@ -610,16 +610,23 @@ function startPrimaryCreate(event?: Event): void {
                                     </p>
                                 </VCardText>
                                 <VCardActions class="flex-wrap justify-end">
-                                    <VBtn size="small" variant="text" color="primary" @click="startPresetEdit(preset, $event)">Edit</VBtn>
+                                    <VBtn size="small" variant="text" color="primary" @click="startPresetEdit(preset, $event)">Ubah</VBtn>
                                     <VBtn size="small" variant="text" :color="preset.is_active ? 'warning' : 'success'" @click="requestStatusChange(props.presetToggleUrlTemplate.replace('__ID__', String(preset.id)), preset.preset_name, preset.is_active, 'Preset', $event)">{{ preset.is_active ? 'Nonaktifkan' : 'Aktifkan' }}</VBtn>
                                 </VCardActions>
                             </VCard>
                         </div>
-                        <div v-if="presetLastPage > 1" class="flex items-center justify-between gap-3" aria-label="Navigasi halaman Preset Action">
-                            <VBtn variant="text" :disabled="presetPage <= 1 || presetLoading" aria-label="Halaman preset sebelumnya" @click="changePresetPage(presetPage - 1)">Sebelumnya</VBtn>
-                            <span class="text-sm text-prime-muted">Halaman {{ presetPage }} dari {{ presetLastPage }}</span>
-                            <VBtn variant="text" :disabled="presetPage >= presetLastPage || presetLoading" aria-label="Halaman preset berikutnya" @click="changePresetPage(presetPage + 1)">Berikutnya</VBtn>
-                        </div>
+                        <PrimePagination
+                            v-if="!presetError && presetTotal > 0"
+                            :page="presetPage"
+                            :last-page="presetLastPage"
+                            :from="presetFrom"
+                            :to="presetTo"
+                            :total="presetTotal"
+                            :disabled="presetLoading"
+                            unit="preset"
+                            label="Navigasi halaman Preset Action"
+                            @update:page="changePresetPage"
+                        />
                     </section>
                 </VWindowItem>
             </VWindow>
@@ -647,7 +654,7 @@ function startPrimaryCreate(event?: Event): void {
                     <VCardText class="space-y-3 overflow-y-auto">
                         <VTextField v-model="presetForm.preset_name" label="Nama Preset" maxlength="100" variant="outlined" density="comfortable" :error-messages="presetForm.errors.preset_name" />
                         <VTextarea v-model="presetForm.description" label="Deskripsi" rows="2" auto-grow max-rows="4" variant="outlined" density="comfortable" :error-messages="presetForm.errors.description" />
-                        <VAutocomplete v-model="selectedActionIds" :items="presetChoices" item-title="action_label" item-value="id" label="Action" variant="outlined" density="comfortable" multiple chips closable-chips :menu-props="{ zIndex: 2500 }" :error-messages="presetForm.errors.actions" />
+                        <VAutocomplete v-model="selectedActionIds" :items="presetChoices" item-title="action_label" item-value="id" :item-props="presetChoiceItemProps" label="Action" variant="outlined" density="comfortable" multiple chips closable-chips :menu-props="{ zIndex: 2500 }" :error-messages="presetForm.errors.actions" />
                         <p v-if="selectedActionIds.length === 0" class="text-sm text-prime-muted">Pilih minimal satu Action.</p>
                         <p v-else class="text-sm text-prime-muted">{{ selectedActionIds.length }} Action dipilih.</p>
                         <VAlert v-if="presetValidation.hasIneligibleMembers" type="warning" variant="tonal" role="alert" text="Hapus Action nonaktif atau belum diklasifikasikan." />

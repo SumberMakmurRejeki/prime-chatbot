@@ -503,7 +503,7 @@ class MasterPmChecksheetOperationalWindowTest extends TestCase
 
         // Reconcile harus menolak dengan DomainException
         $this->expectException(\DomainException::class);
-        $this->expectExceptionMessage('Terdapat jadwal dengan tanggal operasional yang belum ditetapkan');
+        $this->expectExceptionMessage('Tanggal mulai PM belum ditentukan');
 
         $service->reconcileScheduleDates(
             new Request(['confirmed' => true]),

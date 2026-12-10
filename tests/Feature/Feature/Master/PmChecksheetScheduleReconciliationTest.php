@@ -18,6 +18,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
+use Inertia\Testing\AssertableInertia as Assert;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -91,9 +92,18 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
         $this->actingAs($this->admin)
             ->get(route('master-checksheet.show', $checksheet->id))
             ->assertOk()
-            ->assertSee('Sinkronisasi Jadwal PM')
-            ->assertSee('MC-READY')
-            ->assertSee('Terapkan Sinkronisasi');
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Show')
+                ->where('machines.0.code', 'MC-READY')
+                ->has('machines.0.schedules', 1)
+                ->missing('reconcile')
+                ->reloadOnly('reconcile', fn (Assert $reload) => $reload
+                    ->where('reconcile.state', 'ready')
+                    ->where('reconcile.can_apply', true)
+                    ->etc()
+                )
+                ->etc()
+            );
     }
 
     public function test_admin_can_apply_all_checksheet_schedule_dates_and_writes_one_activity_log(): void
@@ -126,8 +136,17 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
         $this->actingAs($this->admin)
             ->get(route('master-checksheet.show', $checksheet->id))
             ->assertOk()
-            ->assertSee('Konflik jadwal ditemukan')
-            ->assertDontSee('Terapkan Sinkronisasi');
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Show')
+                ->missing('reconcile')
+                ->reloadOnly('reconcile', fn (Assert $reload) => $reload
+                    ->where('reconcile.state', 'conflict')
+                    ->where('reconcile.can_apply', false)
+                    ->where('reconcile.message', 'Konflik jadwal ditemukan. Sinkronisasi tidak dapat diterapkan sampai seluruh tanggal terlindungi ditinjau.')
+                    ->etc()
+                )
+                ->etc()
+            );
         $this->actingAs($this->admin)
             ->post(route('master-checksheet.reconcile-schedule-dates', $checksheet->id), ['confirmed' => 1])
             ->assertRedirect(route('master-checksheet.show', $checksheet->id))
@@ -146,7 +165,16 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
         $this->actingAs($this->admin)
             ->get(route('master-checksheet.show', $inactive->id))
             ->assertOk()
-            ->assertSee('Checksheet nonaktif tidak dapat disinkronkan.');
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Show')
+                ->missing('reconcile')
+                ->reloadOnly('reconcile', fn (Assert $reload) => $reload
+                    ->where('reconcile.state', 'inactive')
+                    ->where('reconcile.can_apply', false)
+                    ->etc()
+                )
+                ->etc()
+            );
         $this->actingAs($this->admin)
             ->post(route('master-checksheet.reconcile-schedule-dates', $inactive->id), ['confirmed' => 1])
             ->assertRedirect(route('master-checksheet.show', $inactive->id))
@@ -154,7 +182,16 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
         $this->actingAs($this->admin)
             ->get(route('master-checksheet.show', $empty->id))
             ->assertOk()
-            ->assertSee('Tidak ada jadwal PM aktif untuk disinkronkan.');
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Show')
+                ->missing('reconcile')
+                ->reloadOnly('reconcile', fn (Assert $reload) => $reload
+                    ->where('reconcile.state', 'empty')
+                    ->where('reconcile.can_apply', false)
+                    ->etc()
+                )
+                ->etc()
+            );
         $this->actingAs($this->admin)
             ->post(route('master-checksheet.reconcile-schedule-dates', $empty->id), ['confirmed' => 1])
             ->assertRedirect(route('master-checksheet.show', $empty->id))
@@ -170,8 +207,16 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
         $this->actingAs($this->admin)
             ->get(route('master-checksheet.show', $checksheet->id))
             ->assertOk()
-            ->assertSee('Tidak ada perubahan jadwal yang dapat diterapkan.')
-            ->assertDontSee('Terapkan Sinkronisasi');
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Show')
+                ->missing('reconcile')
+                ->reloadOnly('reconcile', fn (Assert $reload) => $reload
+                    ->where('reconcile.state', 'unchanged')
+                    ->where('reconcile.can_apply', false)
+                    ->etc()
+                )
+                ->etc()
+            );
         $this->actingAs($this->admin)
             ->post(route('master-checksheet.reconcile-schedule-dates', $checksheet->id), ['confirmed' => 1])
             ->assertRedirect(route('master-checksheet.show', $checksheet->id))

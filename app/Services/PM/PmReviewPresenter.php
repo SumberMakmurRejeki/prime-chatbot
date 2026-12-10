@@ -63,14 +63,27 @@ class PmReviewPresenter
     /** @return array<string, mixed> */
     public static function edit(PmExecution $execution): array
     {
+        // Dokumentasi Part tersedia sebagai referensi read-only pada
+        // kontrak part_v1. Projection previous tetap lean tanpa media.
+        $withMedia = $execution->usesPartDocumentation();
+        $groups = [
+            'item' => [],
+            'historical' => [],
+            'execution_part' => [],
+            'unassigned' => [],
+        ];
+
+        if ($withMedia) {
+            $execution->loadMissing('media');
+            $groups = self::groupedMedia($execution);
+        }
+
         return [
             'execution' => self::execution($execution),
-            // Form Edit tidak membawa media dan dokumentasi historis; hasil
-            // definisi tetap berasal dari snapshot beku yang sama.
             'parts' => self::parts(
                 $execution,
-                ['item' => [], 'historical' => [], 'unassigned' => []],
-                withMedia: false,
+                $groups,
+                withMedia: $withMedia,
             ),
             // Form Edit dan Detail harus menampilkan waktu submit yang sama
             // (Asia/Jakarta), bukan waktu aplikasi UTC yang berbeda tujuh jam.
@@ -123,6 +136,7 @@ class PmReviewPresenter
             'operatorName' => $execution->operator_name_snapshot !== null
                 ? (string) $execution->operator_name_snapshot
                 : null,
+            'notesContract' => $execution->usesPartDocumentation() ? 'part_v1' : 'previous',
             'submittedAt' => $execution->submitted_at?->toIso8601String(),
             'approvedAt' => $execution->approved_at?->toIso8601String(),
             'approvedByName' => $execution->approved_by_name_snapshot !== null
@@ -159,7 +173,7 @@ class PmReviewPresenter
      * Kelompokkan media satu kali saja: item yang valid, dokumentasi historis
      * per Part yang cocok positif, selain itu unassigned.
      *
-     * @return array{item:array<int, array<int, PmExecutionMedia>>, historical:array<int, array<int, PmExecutionMedia>>, unassigned:array<int, PmExecutionMedia>}
+     * @return array{item:array<int, array<int, PmExecutionMedia>>, historical:array<int, array<int, PmExecutionMedia>>, execution_part:array<int, array<int, PmExecutionMedia>>, unassigned:array<int, PmExecutionMedia>}
      */
     private static function groupedMedia(PmExecution $execution): array
     {
@@ -171,10 +185,16 @@ class PmReviewPresenter
             ->unique()
             ->all();
 
-        $groups = ['item' => [], 'historical' => [], 'unassigned' => []];
+        $groups = ['item' => [], 'historical' => [], 'execution_part' => [], 'unassigned' => []];
         foreach ($execution->media as $media) {
             $itemId = $media->pm_execution_item_id !== null ? (int) $media->pm_execution_item_id : null;
             $partId = $media->pm_checksheet_part_id !== null ? (int) $media->pm_checksheet_part_id : null;
+
+            if ($execution->usesPartDocumentation() && $media->pm_execution_part_id !== null) {
+                $groups['execution_part'][(int) $media->pm_execution_part_id][] = $media;
+
+                continue;
+            }
 
             if ($itemId !== null && in_array($itemId, $itemIds, true)) {
                 $groups['item'][$itemId][] = $media;
@@ -189,28 +209,39 @@ class PmReviewPresenter
     }
 
     /**
-     * @param  array{item:array<int, array<int, PmExecutionMedia>>, historical:array<int, array<int, PmExecutionMedia>>, unassigned:array<int, PmExecutionMedia>}  $groups
+     * @param  array{item:array<int, array<int, PmExecutionMedia>>, historical:array<int, array<int, PmExecutionMedia>>, execution_part:array<int, array<int, PmExecutionMedia>>, unassigned:array<int, PmExecutionMedia>}  $groups
      * @return array<int, array<string, mixed>>
      */
     private static function parts(PmExecution $execution, array $groups, bool $withMedia): array
     {
         $parts = [];
         $indexByGroup = [];
+        $executionPartsById = $execution->relationLoaded('parts')
+            ? $execution->parts->keyBy('id')
+            : collect();
 
         foreach ($execution->items as $item) {
             $partId = $item->pm_checksheet_part_id !== null ? (int) $item->pm_checksheet_part_id : null;
             $context = self::definitionContext($item);
             // Part positif dikelompokkan hanya dengan Part ID yang sama; label
             // snapshot yang berbeda tidak boleh menduplikasi key atau media.
-            $groupKey = $partId !== null ? 'part-'.$partId : 'item-'.$item->id;
+            $executionPartId = $item->pm_execution_part_id !== null ? (int) $item->pm_execution_part_id : null;
+            $executionPart = $execution->usesPartDocumentation() ? $executionPartsById->get($executionPartId) : null;
+            $groupKey = $executionPartId !== null && $execution->usesPartDocumentation()
+                ? 'execution-part-'.$executionPartId
+                : ($partId !== null ? 'part-'.$partId : 'item-'.$item->id);
+            $canonicalNote = $executionPart !== null ? self::trimmed($executionPart->note) : null;
 
             if (! isset($indexByGroup[$groupKey])) {
                 $part = [
-                    'key' => $partId !== null ? (string) $partId : 'item'.$item->id,
+                    'key' => $execution->usesPartDocumentation() && $executionPartId !== null
+                        ? (string) $executionPartId
+                        : ($partId !== null ? (string) $partId : 'item'.$item->id),
                     'partId' => $partId,
+                    'executionPartId' => $execution->usesPartDocumentation() ? $executionPartId : null,
                     'name' => trim((string) $item->part_name_snapshot),
                     'description' => self::nestedDescription($context, 'part'),
-                    'partNote' => self::trimmed($item->note),
+                    'partNote' => $execution->usesPartDocumentation() ? $canonicalNote : self::trimmed($item->note),
                     'standards' => [],
                     '_position' => (int) ($context['part']['position'] ?? PHP_INT_MAX),
                     '_fallback' => $partId ?? (int) $item->id,
@@ -218,7 +249,9 @@ class PmReviewPresenter
                 if ($withMedia) {
                     $part['historicalMedia'] = array_map(
                         static fn (PmExecutionMedia $media): array => self::media($media),
-                        $groups['historical'][$partId] ?? [],
+                        $execution->usesPartDocumentation()
+                            ? ($groups['execution_part'][$executionPartId] ?? [])
+                            : ($groups['historical'][$partId] ?? []),
                     );
                 }
 
@@ -230,6 +263,7 @@ class PmReviewPresenter
                 $item,
                 $groups['item'][$item->id] ?? [],
                 $withMedia,
+                $execution->usesPartDocumentation(),
             );
             $standard['_position'] = (int) ($context['standard']['position'] ?? PHP_INT_MAX);
             $parts[$indexByGroup[$groupKey]]['standards'][] = $standard;
@@ -265,7 +299,7 @@ class PmReviewPresenter
      * @param  array<int, PmExecutionMedia>  $media
      * @return array<string, mixed>
      */
-    private static function standard(PmExecutionItem $item, array $media, bool $withMedia): array
+    private static function standard(PmExecutionItem $item, array $media, bool $withMedia, bool $usesPartDocumentation = false): array
     {
         $context = self::definitionContext($item);
         $standard = [
@@ -283,6 +317,9 @@ class PmReviewPresenter
                 'message' => self::trimmed($item->warning_message),
             ],
         ];
+        $standard['canManageStandardNotes'] = ! $usesPartDocumentation;
+        $standard['canManagePartDocumentation'] = $usesPartDocumentation;
+        $standard['canUploadPartMedia'] = $usesPartDocumentation;
 
         if ($withMedia) {
             $standard['media'] = array_map(

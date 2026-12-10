@@ -4,7 +4,7 @@ import { assessNumericWarning, isValidDecimal } from './executor-form';
 import type { ContextualInput, ExecutorFormState } from './executor-form';
 import type { ExecutorMedia, ExecutorStandard } from '../../../types';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
     standard: ExecutorStandard;
     state: ExecutorFormState;
     busy: boolean;
@@ -13,7 +13,14 @@ const props = defineProps<{
     mediaBusy: boolean;
     mediaDisabled: boolean;
     mediaError: string | null;
-}>();
+    // Editor catatan dan dokumentasi Standard hanya disembunyikan pemanggil
+    // pada execution part_v1; default true mempertahankan kontrak previous.
+    showNoteEditor?: boolean;
+    showMediaEditor?: boolean;
+}>(), {
+    showNoteEditor: true,
+    showMediaEditor: true,
+});
 
 const emit = defineEmits<{
     'update:action': [value: string | string[]];
@@ -85,6 +92,9 @@ const multipleValue = computed<string[]>({
 const actionOptions = computed(() => props.standard.actionOptions.map((option) => (typeof option === 'string' ? option : option.label)));
 const contextual = computed(() => props.state.contextual[key.value] ?? {});
 const selectedConditionId = computed(() => contextual.value.condition_action_id ?? null);
+const selectedConditionWarning = computed(() => conditionActions.value.some(
+    (option) => option.action_id === selectedConditionId.value && option.semantic_code === 'ng',
+));
 const maintenanceSelection = computed(() => (contextual.value.maintenance?.state === 'performed' ? contextual.value.maintenance.action_ids : []));
 const maintenanceNone = computed(() => contextual.value.maintenance?.state === 'none');
 const maintenanceWithoutCondition = computed(() => conditionActions.value.length > 0
@@ -243,7 +253,10 @@ function formatFileSize(bytes: number): string {
                         <span>{{ option.label }}</span>
                     </VBtn>
                 </div>
-                <VBtn v-if="selectedConditionId !== null" variant="text" size="small" :disabled="busy" @click="clearCondition">Hapus pilihan kondisi</VBtn>
+                <VBtn v-if="selectedConditionId !== null" variant="text" size="small" class="standard-card__tap" :disabled="busy" @click="clearCondition">Hapus pilihan kondisi</VBtn>
+                <VAlert v-if="selectedConditionWarning" type="warning" variant="tonal" density="compact" role="status">
+                    Kondisi NG memerlukan perhatian.
+                </VAlert>
             </div>
 
             <div v-if="maintenanceActions.length" class="standard-card__group">
@@ -268,7 +281,7 @@ function formatFileSize(bytes: number): string {
                     class="standard-card__touch"
                     @update:model-value="toggleMaintenanceNone"
                 />
-                <VBtn v-if="maintenanceSelection.length > 0" variant="text" size="small" color="error" :disabled="busy" @click="clearMaintenance">
+                <VBtn v-if="maintenanceSelection.length > 0" variant="text" size="small" color="error" class="standard-card__tap" :disabled="busy" @click="clearMaintenance">
                     Batalkan pilihan perawatan
                 </VBtn>
                 <VAlert v-if="maintenanceWithoutCondition" type="warning" variant="tonal" density="compact" class="mt-2" role="alert">
@@ -296,23 +309,24 @@ function formatFileSize(bytes: number): string {
             </template>
         </div>
 
-        <div class="standard-card__note">
-            <VBtn v-if="!noteOpen" variant="text" size="small" prepend-icon="mdi-note-plus-outline" :disabled="busy" @click="openNote">
+        <div v-if="showNoteEditor" class="standard-card__note">
+            <VBtn v-if="!noteOpen" variant="text" size="small" prepend-icon="mdi-note-plus-outline" class="standard-card__tap" :disabled="busy" @click="openNote">
                 Tambah catatan
             </VBtn>
             <template v-else>
                 <VTextarea v-model="noteValue" label="Catatan Standard (opsional)" rows="2" auto-grow :disabled="busy" hide-details="auto" />
-                <VBtn variant="text" size="small" color="error" prepend-icon="mdi-note-remove-outline" :disabled="busy" @click="removeNote">
+                <VBtn variant="text" size="small" color="error" prepend-icon="mdi-note-remove-outline" class="standard-card__tap" :disabled="busy" @click="removeNote">
                     Hapus catatan
                 </VBtn>
             </template>
         </div>
 
-        <div class="standard-card__docs">
+        <div v-if="showMediaEditor" class="standard-card__docs">
             <VBtn
                 variant="text"
                 size="small"
                 prepend-icon="mdi-paperclip"
+                class="standard-card__tap"
                 :aria-expanded="docsOpen ? 'true' : 'false'"
                 :aria-controls="`standard-${key}-docs`"
                 :disabled="mediaDisabled"
@@ -423,6 +437,11 @@ function formatFileSize(bytes: number): string {
     min-height: 44px;
 }
 
+.standard-card__tap {
+    min-width: 44px;
+    min-height: 44px;
+}
+
 .standard-card__warning {
     margin-top: 2px;
 }
@@ -465,8 +484,8 @@ function formatFileSize(bytes: number): string {
 .standard-card__docs-count { margin-inline-start: 6px; }
 .standard-card__docs-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .standard-card__docs-list { display: grid; gap: 4px; min-width: 0; margin: 0; padding: 0; list-style: none; }
-.standard-card__docs-item { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 40px; }
-.standard-card__docs-link { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: rgb(var(--v-theme-primary)); }
+.standard-card__docs-item { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 44px; }
+.standard-card__docs-link { display: inline-flex; flex: 1 1 auto; min-width: 0; min-height: 44px; align-items: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: rgb(var(--v-theme-primary)); }
 .standard-card__docs-size { flex: 0 0 auto; color: rgb(var(--v-theme-secondary-text)); font-size: 0.75rem; }
 .standard-card__docs-delete { min-width: 44px; min-height: 44px; }
 .standard-card__docs-empty, .standard-card__docs-status { margin: 0; color: rgb(var(--v-theme-secondary-text)); font-size: 0.8rem; }

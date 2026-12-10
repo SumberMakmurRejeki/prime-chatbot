@@ -4,6 +4,7 @@ import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import { useDisplay } from 'vuetify';
 import AppShell from '../../../layouts/AppShell.vue';
 import PageHeader from '../../../components/PageHeader.vue';
+import PrimePagination from '../../../components/PrimePagination.vue';
 import {
     buildIndexQuery,
     createIndexLocationState,
@@ -572,19 +573,16 @@ onBeforeUnmount(() => {
                 </div>
             </template>
 
-            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <span class="text-sm text-prime-muted" role="status" aria-live="polite">
-                    Menampilkan {{ fromRow }}–{{ toRow }} dari {{ props.executions.total }} eksekusi
-                </span>
-                <VPagination
-                    v-if="props.executions.lastPage > 1"
-                    :model-value="props.executions.currentPage"
-                    :length="props.executions.lastPage"
-                    :total-visible="5"
-                    aria-label="Navigasi halaman PM Review"
-                    @update:model-value="changePage"
-                />
-            </div>
+            <PrimePagination
+                :page="props.executions.currentPage"
+                :last-page="props.executions.lastPage"
+                :from="fromRow"
+                :to="toRow"
+                :total="props.executions.total"
+                unit="eksekusi"
+                label="Navigasi halaman PM Review"
+                @update:page="changePage"
+            />
         </section>
     </AppShell>
 </template>

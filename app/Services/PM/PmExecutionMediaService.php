@@ -47,6 +47,7 @@ class PmExecutionMediaService
         ?int $machineId = null,
         ?int $executionItemId = null,
         ?string &$storedPath = null,
+        ?int $executionPartId = null,
     ): PmExecutionMedia {
         // Path harus berasal dari operasi ini; jangan mempercayai nilai lama
         // dari pemanggil saat membersihkan kegagalan.
@@ -75,7 +76,7 @@ class PmExecutionMediaService
         }
 
         try {
-            return DB::transaction(function () use ($execution, $part, $partId, $file, $operator, $note, $fileType, $mimeType, $fileSize, $expectedExecutionId, $machineId, $executionItemId, &$storedPath): PmExecutionMedia {
+            return DB::transaction(function () use ($execution, $part, $partId, $file, $operator, $note, $fileType, $mimeType, $fileSize, $expectedExecutionId, $machineId, $executionItemId, $executionPartId, &$storedPath): PmExecutionMedia {
                 // Kunci execution lebih dahulu agar upload stale tidak mendahului submit.
                 $lockedExecution = PmExecution::query()
                     ->lockForUpdate()
@@ -101,7 +102,36 @@ class PmExecutionMediaService
 
                 $persistedExecutionItemId = null;
 
-                if ($lockedExecution->hasV2Definition()) {
+                $persistedExecutionPartId = null;
+
+                if ($lockedExecution->usesPartDocumentation()) {
+                    if ($executionPartId === null || $executionItemId !== null || $partId !== null || $part !== null) {
+                        throw ValidationException::withMessages([
+                            'execution_part_id' => 'Pilih bagian mesin yang sesuai.',
+                        ]);
+                    }
+
+                    $frozenPart = $lockedExecution->parts()->whereKey($executionPartId)->first();
+                    if ($frozenPart === null) {
+                        throw ValidationException::withMessages([
+                            'execution_part_id' => 'Bagian mesin tidak sesuai dengan pemeriksaan ini.',
+                        ]);
+                    }
+
+                    if (! in_array($mimeType, self::V2_MEDIA_MIME_ALLOWLIST, true)) {
+                        throw ValidationException::withMessages([
+                            'media_file' => 'Format media tidak didukung. Gunakan foto JPG, PNG, WebP atau video MP4, WebM, MOV.',
+                        ]);
+                    }
+
+                    $persistedExecutionPartId = (int) $frozenPart->id;
+                    $requestedPartId = null;
+                    $partNameSnapshot = (string) $frozenPart->part_name_snapshot;
+                } elseif ($executionPartId !== null) {
+                    throw ValidationException::withMessages([
+                        'execution_part_id' => 'Bagian mesin tidak sesuai dengan pemeriksaan ini.',
+                    ]);
+                } elseif ($lockedExecution->hasV2Definition()) {
                     if ($executionItemId === null) {
                         throw ValidationException::withMessages([
                             'execution_item_id' => 'Item pemeriksaan wajib dikirim untuk media PM V2.',
@@ -168,6 +198,7 @@ class PmExecutionMediaService
                 return PmExecutionMedia::query()->create([
                     'pm_execution_id' => $lockedExecution->id,
                     'pm_execution_item_id' => $persistedExecutionItemId,
+                    'pm_execution_part_id' => $persistedExecutionPartId,
                     'pm_checksheet_part_id' => $requestedPartId,
                     'part_name_snapshot' => $partNameSnapshot,
                     'file_type' => $fileType,

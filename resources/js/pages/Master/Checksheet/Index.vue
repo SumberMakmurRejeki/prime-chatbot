@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue';
-import { useDisplay } from 'vuetify';
 import { Head, router } from '@inertiajs/vue3';
 import AppShell from '../../../layouts/AppShell.vue';
 import PageHeader from '../../../components/PageHeader.vue';
+import PrimePagination from '../../../components/PrimePagination.vue';
 import type { ChecksheetIndexProps } from '../../../types';
 
 const props = defineProps<ChecksheetIndexProps>();
-const { width } = useDisplay();
 const search = shallowRef(props.filters.search);
 const status = shallowRef(props.filters.status);
 const locationId = shallowRef<number | null>(props.filters.location_id);
@@ -15,8 +14,6 @@ const machineId = shallowRef<number | null>(props.filters.machine_id);
 const confirmStatus = shallowRef<{ url: string; label: string } | null>(null);
 const confirmDelete = shallowRef<string | null>(null);
 const page = computed(() => props.checksheets.current_page);
-// Navigasi halaman ringkas di layar sempit agar kontrol tidak meluber.
-const visiblePages = computed(() => width.value < 960 ? 3 : 5);
 const headers = [
     { title: 'Checksheet', key: 'identity', sortable: false },
     { title: 'Mesin', key: 'machine_count', sortable: false },
@@ -181,17 +178,17 @@ watch(() => [props.filters.search, props.filters.status, props.filters.location_
                     </VCard>
                     <VAlert v-if="!props.checksheets.data.length" type="info" variant="tonal">Belum ada checksheet yang cocok dengan filter.</VAlert>
                 </div>
-                <div class="flex flex-wrap items-center justify-between gap-3 border-t border-prime-border px-4 py-3 text-sm text-prime-muted">
-                    <span>Menampilkan {{ shownFrom }}–{{ shownTo }} dari {{ props.checksheets.total }} checksheet</span>
-                    <VPagination
-                        v-if="props.checksheets.last_page > 1"
-                        :model-value="page"
-                        :length="props.checksheets.last_page"
-                        :total-visible="visiblePages"
-                        aria-label="Navigasi halaman checksheet"
-                        @update:model-value="visitIndex"
-                    />
-                </div>
+                <PrimePagination
+                    :page="page"
+                    :last-page="props.checksheets.last_page"
+                    :from="shownFrom"
+                    :to="shownTo"
+                    :total="props.checksheets.total"
+                    unit="checksheet"
+                    label="Navigasi halaman checksheet"
+                    class="border-t border-prime-border px-4 py-3"
+                    @update:page="visitIndex"
+                />
             </VCard>
         </section>
 
@@ -211,3 +208,11 @@ watch(() => [props.filters.search, props.filters.status, props.filters.location_
         </VDialog>
     </AppShell>
 </template>
+
+<style scoped>
+:deep(.v-card--variant-outlined),
+:deep(.v-btn--variant-outlined),
+:deep(.v-chip--variant-outlined) {
+    border-color: rgb(var(--v-theme-divider));
+}
+</style>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, toRaw, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, watch } from 'vue';
 import { Head, router, useForm, usePage } from '@inertiajs/vue3';
 import AppShell from '../../../layouts/AppShell.vue';
 import PageHeader from '../../../components/PageHeader.vue';
@@ -8,6 +8,7 @@ import ChecksheetMachineNavigator from './ChecksheetMachineNavigator.vue';
 import { dateOnlyFromInput, formatDateOnly, formatSchedulePattern, localDateFromInput, weekdayLabels } from './checksheet-format.js';
 import {
     buildCandidateApplyRequest,
+    buildScheduleReviewSummary,
     candidateErrorStep,
     candidateRangeGuidance,
     candidateStandardSummary,
@@ -24,8 +25,11 @@ import type { ChecksheetActionMember, ChecksheetCandidateAction, ChecksheetCandi
 
 const page = usePage<ChecksheetCandidateProps>();
 const props = computed(() => page.props as ChecksheetCandidateProps);
-const labels = ['Informasi', 'Pilih mesin', 'Atur part', 'Atur standard', 'Atur jadwal', 'Periksa & simpan'];
+const labels = ['Informasi', 'Pilih mesin', 'Atur part', 'Atur standard', 'Atur jadwal', 'Tinjau & Simpan'];
 const step = shallowRef(errorStep());
+const wizardProgress = computed(() => (step.value / labels.length) * 100);
+const machineTab = shallowRef<'all' | 'selected'>('all');
+const machinePanel = shallowRef<HTMLElement | null>(null);
 const search = shallowRef('');
 const location = shallowRef('');
 const editingPartIds = shallowRef<Record<string, boolean>>({});
@@ -37,6 +41,8 @@ const previewDraftSnapshot = shallowRef<{ wizard_payload: string; is_active: boo
 const previewBusy = shallowRef(false);
 const applyBusy = shallowRef(false);
 const status = shallowRef('');
+const previewError = shallowRef('');
+const allowNavigation = shallowRef(false);
 const applyStatus = shallowRef('');
 const weeklyDays = weekdayLabels;
 const form = useForm({
@@ -52,6 +58,8 @@ watch(() => Object.keys(form.errors), (keys) => {
     if (target > 0) setStep(target);
 });
 const payload = ref<WizardPayload>(normalizePayload(props.value.payload));
+const initialDraftSignature = draftSignature();
+const draftDirty = computed(() => draftSignature() !== initialDraftSignature);
 function isStepComplete(value: number): boolean {
     if (value === 1) {
         return Boolean(form.checksheet_code.trim() && form.checksheet_name.trim());
@@ -103,7 +111,8 @@ const activePartId = shallowRef<string | null>(null);
 const originalSchedule = props.value.originalSchedule ?? payload.value.schedule;
 const originalMachineIds = computed(() => new Set(props.value.originalMachineIds.map(Number)));
 const scheduleChanged = computed(() => JSON.stringify(scheduleSignature(payload.value.schedule)) !== JSON.stringify(scheduleSignature(originalSchedule)));
-const newMachineSelected = computed(() => payload.value.selected_machine_ids.some((id) => !originalMachineIds.value.has(Number(id))));
+const newMachineCount = computed(() => payload.value.selected_machine_ids.filter((id) => !originalMachineIds.value.has(id)).length);
+const newMachineSelected = computed(() => newMachineCount.value > 0);
 const scheduleApprovalRequired = computed(() => scheduleChanged.value || newMachineSelected.value);
 const previewDraft = computed(() => ({ wizard_payload: serialize(), is_active: form.is_active === '1' }));
 const previewMatchesSchedule = computed(() => previewDraftSnapshot.value === previewDraft.value);
@@ -143,19 +152,25 @@ const scheduleDatesError = shallowRef('');
 const confirmClearFiltered = shallowRef(false);
 const parts = computed(() => payload.value.selected_machine_ids.flatMap((machineId) => (payload.value.parts[String(machineId)] ?? []).map((part) => ({ machineId, part }))));
 const standardCount = computed(() => Object.values(payload.value.standards).reduce((sum, rows) => sum + rows.length, 0));
-const summary = computed(() => `${payload.value.selected_machine_ids.length} mesin · ${parts.value.length} part · ${standardCount.value} standard`);
 const actionCatalog = shallowRef<ChecksheetCandidateAction[]>([...props.value.actions]);
 const actionById = computed(() => new Map(actionCatalog.value.map((action) => [Number(action.id), action] as const)));
 const presets = shallowRef<ChecksheetCandidatePreset[]>([]);
 const presetsLoading = shallowRef(false);
-const filteredMachines = computed(() => props.value.machines.filter((machine) => {
+const filteredMachines = computed(() => {
     const query = search.value.trim().toLocaleLowerCase('id-ID');
-    return (!query || `${machine.code} ${machine.name}`.toLocaleLowerCase('id-ID').includes(query))
-        && (!location.value || machine.location === location.value);
-}));
-const visibleSelectedCount = computed(() => filteredMachines.value.filter((machine) => payload.value.selected_machine_ids.includes(machine.id)).length);
+    return props.value.machines.filter((machine) =>
+        (!query || `${machine.code} ${machine.name}`.toLocaleLowerCase('id-ID').includes(query))
+        && (!location.value || machine.location === location.value),
+    );
+});
+const selectedMachineIds = computed(() => new Set(payload.value.selected_machine_ids));
+const filteredSelectedCount = computed(() => filteredMachines.value.filter((machine) => selectedMachineIds.value.has(machine.id)).length);
 const locations = computed(() => [...new Set(props.value.machines.map((value) => value.location).filter((value): value is string => Boolean(value)))]);
-const selectedMachines = computed(() => props.value.machines.filter((machine) => payload.value.selected_machine_ids.includes(machine.id)));
+const selectedMachines = computed(() => props.value.machines.filter((machine) => selectedMachineIds.value.has(machine.id)));
+const visibleMachines = computed(() => machineTab.value === 'selected' ? selectedMachines.value : filteredMachines.value);
+watch(visibleMachines, () => {
+    if (machinePanel.value) machinePanel.value.scrollTop = 0;
+}, { flush: 'post' });
 const activeMachine = computed(() => selectedMachines.value.find((machine) => machine.id === activeMachineId.value) ?? selectedMachines.value[0] ?? null);
 const activeParts = computed(() => activeMachine.value ? payload.value.parts[String(activeMachine.value.id)] ?? [] : []);
 const activePart = computed(() => activeParts.value.find((part) => part.id === activePartId.value) ?? activeParts.value[0] ?? null);
@@ -175,40 +190,40 @@ const nextPmDate = computed(() => {
     const previewDates = [...(Array.isArray(impact?.created) ? impact.created : []), ...(Array.isArray(impact?.retained) ? impact.retained : [])]
         .filter((date): date is string => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date))
         .sort();
-    const nextDate = previewDates[0] ?? (props.value.isEdit ? null : dates.value[0] ?? null);
+    const nextDate = dates.value[0] ?? previewDates[0] ?? null;
     return nextDate ? formatDateOnly(nextDate) : null;
+});
+const nextPmDateLabel = computed(() => {
+    if (! props.value.isEdit) return 'Perkiraan jadwal PM berikutnya';
+    return scheduleApprovalRequired.value ? 'Pratinjau jadwal PM berikutnya (belum diterapkan)' : 'Jadwal PM berikutnya (aktif)';
 });
 const startDateLabel = computed(() => payload.value.schedule.operational_from ? formatDateOnly(payload.value.schedule.operational_from) : '');
 const machineNavigation = computed(() => selectedMachines.value.map((machine) => {
     const machineParts = payload.value.parts[String(machine.id)] ?? [];
-    const machineStandards = machineParts.reduce((sum, part) => sum + (payload.value.standards[part.id]?.length ?? 0), 0);
-
     return {
         id: machine.id,
         title: machine.name,
         subtitle: `${machine.code} · ${machine.location || 'Lokasi belum diatur'}`,
-        meta: `${machineParts.length} part · ${machineStandards} standard`,
-        complete: machineParts.length > 0 && machineParts.every((part) => part.name.trim() !== ''),
+        meta: `${machineParts.length} part · ${machineStandardCount(machine.id)} standard`,
     };
 }));
 const partOptions = computed(() => activeParts.value.map((part, index) => ({ title: part.name.trim() || `Part ${index + 1}`, value: part.id })));
 const monthlyDayItems = Array.from({ length: 31 }, (_, index) => ({ title: String(index + 1), value: index + 1 }));
-const previewCounts = computed<Record<string, number>>(() => {
-    const counts = preview.value?.counts;
-    return counts && typeof counts === 'object' ? counts as Record<string, number> : {};
-});
-const reviewWarnings = computed(() => {
-    const warnings: { type: 'warning' | 'error'; title: string; text: string }[] = [];
-    const removed = Number(previewCounts.value.removed ?? 0);
-    const protectedCount = Number(previewCounts.value.protected ?? 0);
-    const conflict = Number(previewCounts.value.conflict ?? 0);
-
-    if (removed > 0) warnings.push({ type: 'warning', title: 'Jadwal akan dihapus', text: `${removed} jadwal mendatang akan dihapus karena tidak sesuai dengan pola jadwal baru.` });
-    if (protectedCount > 0) warnings.push({ type: 'warning', title: 'Jadwal terlindungi', text: `${protectedCount} jadwal terlindungi tidak akan diubah. Perubahan yang berbenturan dengan jadwal ini tidak dapat diterapkan.` });
-    if (conflict > 0) warnings.push({ type: 'error', title: 'Konflik jadwal', text: `${conflict} tanggal berbenturan dengan jadwal atau data histori yang dilindungi. Sesuaikan jadwal sebelum menerapkan.` });
-
-    return warnings;
-});
+const scheduleReview = computed(() => buildScheduleReviewSummary({
+    isCreate: ! props.value.isEdit,
+    scheduleChanged: scheduleChanged.value,
+    newMachineSelected: newMachineSelected.value,
+    originalSchedule,
+    schedule: payload.value.schedule,
+    machineCount: selectedMachineIds.value.size,
+    newMachineCount: newMachineCount.value,
+    persistedActive: props.value.checksheet.is_active,
+    targetActive: form.is_active === '1',
+    preview: preview.value,
+    previewMatchesSchedule: previewMatchesSchedule.value,
+    previewBusy: previewBusy.value,
+    previewError: previewError.value,
+}));
 
 const frequencySummary = computed(() => formatSchedulePattern(payload.value.schedule));
 const scheduleDate = computed(() => localDateFromInput(payload.value.schedule.operational_from));
@@ -248,12 +263,22 @@ watch(selectedMachines, (machines) => {
 });
 
 function selectAllFilteredMachines(): void {
-    for (const machine of filteredMachines.value) toggleMachine(machine.id, true);
+    for (const machine of filteredMachines.value) {
+        if (!selectedMachineIds.value.has(machine.id)) toggleMachine(machine.id, true);
+    }
 }
 
 function clearFilteredMachines(): void {
-    const visibleIds = new Set(filteredMachines.value.map((machine) => machine.id));
-    for (const machineId of visibleIds) toggleMachine(machineId, false);
+    for (const machine of filteredMachines.value) {
+        if (selectedMachineIds.value.has(machine.id)) toggleMachine(machine.id, false);
+    }
+    confirmClearFiltered.value = false;
+}
+
+function updateMachineSelection(id: number, checked: boolean): void {
+    // Fokus tetap di panel saat checkbox Terpilih hilang dari daftar.
+    if (!checked && machineTab.value === 'selected') machinePanel.value?.focus();
+    toggleMachine(id, checked);
 }
 
 function editPartStandards(machineId: number, partId: string): void {
@@ -504,6 +529,26 @@ function removePart(machineId: number, partId: string): void {
     delete remainingEditors[partId];
     editingPartIds.value = remainingEditors;
 }
+type PendingRemoval =
+    | { kind: 'part'; machineId: number; partId: string; title: string; detail: string }
+    | { kind: 'standard'; partId: string; index: number; title: string; detail: string };
+const pendingRemoval = shallowRef<PendingRemoval | null>(null);
+
+function requestRemovePart(machineId: number, partId: string): void {
+    if (applyBusy.value) return;
+    const rows = payload.value.parts[String(machineId)] ?? [];
+    if (rows.length < 2) return;
+    const part = rows.find((candidate) => candidate.id === partId);
+    if (! part) return;
+    const standardTotal = payload.value.standards[partId]?.length ?? 0;
+    pendingRemoval.value = {
+        kind: 'part',
+        machineId,
+        partId,
+        title: part.name.trim() || 'Part tanpa nama',
+        detail: `${standardTotal} standard ikut dihapus dari draft.`,
+    };
+}
 
 function newStandard(): Record<string, unknown> {
     return { name: '', input_type: '', action_options: [], is_required: true, is_active: true, draftKey: createCandidateStandardDraftKey() };
@@ -531,7 +576,7 @@ async function loadConditionPresets(): Promise<void> {
         let lastPage = 1;
 
         do {
-            url.searchParams.set('page', String(pageNumber));
+            url.searchParams.set('preset_page', String(pageNumber));
             const response = await fetch(url, { headers: { Accept: 'application/json' } });
             const result = await responseJson(response);
             if (!response.ok || !Array.isArray(result?.data)) {
@@ -585,6 +630,30 @@ function removeStandard(partId: string, index: number): void {
     const rows = payload.value.standards[partId] ?? [];
     if (rows.length <= 1) return;
     rows.splice(index, 1);
+}
+function requestRemoveStandard(partId: string, index: number): void {
+    if (applyBusy.value) return;
+    const rows = payload.value.standards[partId] ?? [];
+    if (rows.length <= 1) return;
+    const row = rows[index] as Record<string, unknown> | undefined;
+    pendingRemoval.value = {
+        kind: 'standard',
+        partId,
+        index,
+        title: String(row?.name ?? '').trim() || `Standard ${index + 1}`,
+        detail: 'Konfigurasi standard ini akan dihapus dari draft.',
+    };
+}
+
+function confirmRemoval(): void {
+    const target = pendingRemoval.value;
+    if (! target) return;
+    pendingRemoval.value = null;
+    if (target.kind === 'part') {
+        removePart(target.machineId, target.partId);
+    } else {
+        removeStandard(target.partId, target.index);
+    }
 }
 
 function setStandardType(partId: string, index: number, type: string): void {
@@ -646,6 +715,7 @@ function invalidatePreview(): void {
     preview.value = null;
     previewBusy.value = false;
     status.value = '';
+    previewError.value = '';
 }
 // Token hanya berlaku untuk jadwal dan status tujuan yang ditinjau bersama.
 watch(previewDraft, invalidatePreview, { flush: 'sync' });
@@ -660,7 +730,17 @@ function submit(payloadSnapshot = serialize()): void {
         return;
     }
     form.wizard_payload = payloadSnapshot;
-    const options = { preserveScroll: true };
+    allowNavigation.value = true;
+    let succeeded = false;
+    const options = {
+        preserveScroll: true,
+        onSuccess: () => { succeeded = true; allowNavigation.value = true; },
+        onError: () => { allowNavigation.value = false; },
+        onFinish: () => {
+            // Request batal atau network error tidak boleh meninggalkan bypass konfirmasi.
+            if (! succeeded) allowNavigation.value = false;
+        },
+    };
     if (props.value.isEdit) {
         form.put(props.value.submitUrl, options);
         return;
@@ -710,7 +790,8 @@ async function loadPreview(): Promise<void> {
     const requestId = ++previewRequestId;
     preview.value = null;
     previewBusy.value = true;
-    status.value = 'Memuat pratinjau perubahan jadwal…';
+    status.value = 'Memeriksa jadwal...';
+    previewError.value = '';
 
     const isCurrentRequest = (): boolean => requestId === previewRequestId && draft === previewDraft.value;
 
@@ -721,11 +802,13 @@ async function loadPreview(): Promise<void> {
         if (!response.ok || !result) throw new Error('Pratinjau tidak dapat dimuat. Silakan coba kembali.');
 
         preview.value = result;
-        const state = String(result.status ?? '');
-        status.value = state === 'conflict' ? 'Ada konflik dengan jadwal atau data histori yang dilindungi; perubahan jadwal tidak dapat diterapkan.' : state === 'unresolved' ? 'Jadwal lama belum memiliki tanggal awal operasional; perubahan jadwal tidak akan disinkronkan.' : state === 'zero' ? 'Tidak ada perubahan jadwal baru; konfigurasi tetap dapat disimpan setelah pratinjau ditinjau.' : 'Pratinjau terbaru siap ditinjau.';
+        status.value = '';
         if (applyStatus.value) applyStatus.value = 'Pratinjau diperbarui karena kondisi jadwal berubah. Tinjau kembali sebelum menerapkan.';
     } catch (error) {
-        if (isCurrentRequest()) status.value = error instanceof Error ? error.message : 'Pratinjau tidak dapat dimuat.';
+        if (isCurrentRequest()) {
+            status.value = '';
+            previewError.value = 'Jadwal belum bisa diperiksa. Coba lagi.';
+        }
     } finally {
         if (isCurrentRequest()) previewBusy.value = false;
     }
@@ -767,6 +850,7 @@ async function applySchedule(): Promise<void> {
             return;
         }
         if (!props.value.showUrl) throw new Error('Halaman checksheet tidak tersedia setelah penerapan jadwal.');
+        allowNavigation.value = true;
         router.visit(props.value.showUrl);
     } catch (error) {
         applyStatus.value = error instanceof Error ? error.message : 'Penerapan jadwal gagal.';
@@ -778,6 +862,34 @@ async function applySchedule(): Promise<void> {
 function preventNavigationDuringApply(event: MouseEvent): void {
     if (applyBusy.value) event.preventDefault();
 }
+
+function draftSignature(): string {
+    return JSON.stringify([form.checksheet_code, form.checksheet_name, form.description, form.is_active, serialize()]);
+}
+
+function handleBeforeUnload(event: BeforeUnloadEvent): void {
+    if (! draftDirty.value || allowNavigation.value || form.processing || applyBusy.value) return;
+    event.preventDefault();
+    event.returnValue = '';
+}
+
+function handleInertiaBefore(): boolean | void {
+    if (! draftDirty.value || allowNavigation.value || form.processing || applyBusy.value) return;
+    if (typeof window !== 'undefined' && ! window.confirm('Perubahan checksheet belum disimpan. Tinggalkan halaman ini?')) {
+        return false;
+    }
+}
+
+let removeBeforeListener: (() => void) | null = null;
+onMounted(() => {
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    removeBeforeListener = router.on('before', handleInertiaBefore);
+});
+onBeforeUnmount(() => {
+    window.removeEventListener('beforeunload', handleBeforeUnload);
+    removeBeforeListener?.();
+    removeBeforeListener = null;
+});
 
 function runStep6Primary(): void {
     if (step6Action.value.mode === 'apply') void applySchedule();
@@ -797,14 +909,14 @@ function csrf(): string { return document.querySelector<HTMLMetaElement>('meta[n
             </header>
             <p v-if="form.hasErrors" class="rounded-card border border-red-200 bg-red-50 p-4 text-sm text-red-900" role="alert">{{ Object.values(form.errors)[0] }}</p>
             <form class="space-y-4" :inert="applyBusy" @submit.prevent="submit()">
-                <div class="rounded-card border border-prime-border bg-white p-4 shadow-level-2 sm:p-6">
+                <div class="rounded-card border border-prime-border bg-white p-4 sm:p-6">
                     <div class="mb-3 border-b border-prime-border pb-2">
-                        <div class="space-y-1 md:hidden">
-                            <p class="text-sm font-medium text-prime-ink">Langkah {{ step }} dari 6 · {{ labels[step - 1] }}</p>
-                            <VProgressLinear :model-value="step" :max="6" color="primary" height="6" rounded aria-label="Kemajuan wizard" />
+                        <div class="space-y-1 xl:hidden">
+                            <p class="text-sm font-medium text-prime-ink">Langkah {{ step }} dari {{ labels.length }} · {{ labels[step - 1] }}</p>
+                            <VProgressLinear :model-value="wizardProgress" color="primary" bg-color="divider" :bg-opacity="1" height="6" rounded aria-label="Kemajuan wizard" />
                         </div>
-                        <div class="hidden md:block">
-                            <VStepper :model-value="step" :items="stepItems" item-value="value" item-props="props" complete-icon="mdi-check" flat hide-actions class="min-w-0 [&_.v-stepper-window]:hidden" @update:model-value="(value) => Number(value) <= step ? setStep(Number(value)) : next()" />
+                        <div class="hidden xl:block">
+                            <VStepper :model-value="step" :items="stepItems" item-value="value" item-props="props" complete-icon="mdi-check" flat hide-actions class="wizard-stepper min-w-0 [&_.v-stepper-window]:hidden" @update:model-value="(value) => Number(value) <= step ? setStep(Number(value)) : next()" />
                         </div>
                     </div>
                     <section v-if="step === 1" class="space-y-3" aria-labelledby="step-one-title">
@@ -817,36 +929,56 @@ function csrf(): string { return document.querySelector<HTMLMetaElement>('meta[n
                         <VSelect v-model="form.is_active" :items="statusItems" label="Status" class="max-w-sm" />
                     </section>
                     <section v-else-if="step === 2" class="space-y-4" aria-labelledby="step-two-title">
-                        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(14rem,1fr)_14rem]">
+                        <h2 id="step-two-title" class="text-xl font-semibold text-prime-ink">Pilih mesin</h2>
+                        <div v-show="machineTab === 'all'" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(14rem,1fr)_14rem]">
                             <VTextField v-model="search" label="Cari nama atau kode mesin" prepend-inner-icon="mdi-magnify" hide-details />
-                            <VAutocomplete v-model="location" :items="locations" label="Lokasi" clearable hide-details />
+                            <VAutocomplete v-model="location" :items="locations" label="Lokasi" placeholder="Semua lokasi" persistent-placeholder clearable hide-details />
                         </div>
+                        <VTabs v-model="machineTab" aria-label="Tampilan daftar mesin" density="compact">
+                            <VTab id="machine-all-tab" value="all" aria-controls="machine-panel">Semua mesin</VTab>
+                            <VTab id="machine-selected-tab" value="selected" aria-controls="machine-panel">Terpilih ({{ selectedMachineIds.size }})</VTab>
+                        </VTabs>
                         <VAlert v-if="errors.selected_machine_ids || errors.wizard_payload" type="error" variant="tonal" density="compact">{{ errors.selected_machine_ids || errors.wizard_payload }}</VAlert>
-                        <div class="flex flex-wrap items-center justify-between gap-2">
-                            <VChip color="primary" variant="tonal">{{ payload.selected_machine_ids.length }} mesin dipilih</VChip>
-                            <div class="flex flex-wrap gap-2">
-                                <VBtn variant="text" :disabled="applyBusy || !filteredMachines.length" @click="selectAllFilteredMachines">Pilih semua hasil ({{ filteredMachines.length }})</VBtn>
-                                <VBtn variant="text" color="error" :disabled="applyBusy || !visibleSelectedCount" @click="confirmClearFiltered = true">Batalkan pilihan hasil ({{ visibleSelectedCount }})</VBtn>
+                        <div v-if="machineTab === 'all'" class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                            <p class="text-sm text-prime-muted" role="status">{{ filteredMachines.length }} mesin</p>
+                            <div class="flex flex-wrap gap-1">
+                                <VBtn size="small" variant="text" :disabled="applyBusy || filteredSelectedCount === filteredMachines.length" @click="selectAllFilteredMachines">Pilih semua hasil</VBtn>
+                                <VBtn size="small" variant="text" color="error" :disabled="applyBusy || !filteredSelectedCount" @click="confirmClearFiltered = true">Batalkan pilihan hasil</VBtn>
                             </div>
                         </div>
-                        <VList v-if="filteredMachines.length" lines="two" select-strategy="leaf" class="rounded-card border border-prime-border">
-                            <VListItem v-for="machine in filteredMachines" :key="machine.id" :disabled="applyBusy" @click="toggleMachine(machine.id, !payload.selected_machine_ids.includes(machine.id))">
-                                <template #prepend>
-                                    <VCheckbox :model-value="payload.selected_machine_ids.includes(machine.id)" :disabled="applyBusy" :aria-label="`Pilih ${machine.name}`" hide-details @click.stop @update:model-value="toggleMachine(machine.id, Boolean($event))" />
-                                </template>
-                                <VListItemTitle class="whitespace-normal break-words font-semibold">{{ machine.name }}</VListItemTitle>
-                                <VListItemSubtitle class="whitespace-normal break-words">{{ machine.code }} · {{ machine.location || 'Lokasi belum diatur' }}</VListItemSubtitle>
-                            </VListItem>
-                        </VList>
-                        <VAlert v-else type="info" variant="tonal" density="compact">Tidak ada mesin yang cocok dengan filter.</VAlert>
+                        <div id="machine-panel" role="tabpanel" :aria-labelledby="`machine-${machineTab}-tab`">
+                            <div ref="machinePanel" class="machine-list" tabindex="-1">
+                                <VList v-if="visibleMachines.length" density="compact" :lines="false" class="machine-list-content py-0">
+                                    <!-- Wadah gulir tunggal adalah `.machine-list`; VList sengaja tanpa overflow sendiri agar VVirtualScroll benar-benar memakainya sebagai viewport item. -->
+                                    <VVirtualScroll :items="visibleMachines" item-key="id" :item-height="56" renderless>
+                                        <template #default="{ item: machine, itemRef }">
+                                            <VListItem :ref="itemRef" class="machine-row">
+                                                <VCheckbox :model-value="selectedMachineIds.has(machine.id)" :disabled="applyBusy" density="comfortable" hide-details @update:model-value="updateMachineSelection(machine.id, Boolean($event))">
+                                                    <template #label>
+                                                        <span class="wizard-wrap min-w-0 py-1">
+                                                            <span class="block text-sm font-semibold text-prime-ink">{{ machine.name }}</span>
+                                                            <span class="block text-xs text-prime-muted">{{ machine.code }} · {{ machine.location || 'Lokasi belum diatur' }}</span>
+                                                        </span>
+                                                    </template>
+                                                </VCheckbox>
+                                            </VListItem>
+                                        </template>
+                                    </VVirtualScroll>
+                                </VList>
+                                <VAlert v-else type="info" variant="tonal" density="compact">
+                                    {{ machineTab === 'selected' ? 'Belum ada mesin dipilih.' : 'Tidak ada mesin yang cocok dengan filter.' }}
+                                </VAlert>
+                            </div>
+                        </div>
+                        <p class="text-sm font-medium text-prime-ink" role="status">{{ selectedMachineIds.size }} mesin dipilih</p>
                     </section>
                     <section v-else-if="step === 3" class="space-y-4" aria-labelledby="step-three-title">
                         <h2 id="step-three-title" class="text-xl font-semibold text-prime-ink">Atur part</h2>
                         <p v-if="errors.wizard_payload || errors.parts" class="text-sm text-prime-danger" role="alert">{{ errors.wizard_payload || errors.parts }}</p>
-                        <div class="grid gap-4" :class="selectedMachines.length > 1 ? 'lg:grid-cols-[18rem_minmax(0,1fr)]' : ''">
+                        <div class="grid min-w-0 gap-4">
                             <ChecksheetMachineNavigator v-if="selectedMachines.length > 1" :model-value="activeMachineId" :items="machineNavigation" label="Pilih mesin" :disabled="applyBusy" @update:model-value="setActiveMachine" />
                             <VCard v-if="activeMachine" variant="outlined">
-                                <VCardItem>
+                                <VCardItem class="wizard-wrap">
                                     <template #title>{{ activeMachine.name }}</template>
                                     <template #subtitle>{{ activeMachine.code }} · {{ activeMachine.location || 'Lokasi belum diatur' }}</template>
                                 </VCardItem>
@@ -862,13 +994,13 @@ function csrf(): string { return document.querySelector<HTMLMetaElement>('meta[n
                                     <div v-for="(part, index) in activeParts" :key="part.id" class="space-y-3 rounded-card border border-prime-border p-3">
                                         <div class="flex flex-wrap items-center justify-between gap-2">
                                             <div class="min-w-0">
-                                                <p class="font-semibold">{{ part.name.trim() || `Part ${index + 1}` }}</p>
+                                                <p class="wizard-wrap font-semibold">{{ part.name.trim() || `Part ${index + 1}` }}</p>
                                                 <p class="text-sm text-prime-muted">{{ partStandardCount(part.id) }} standard</p>
                                             </div>
                                             <div class="flex flex-wrap gap-1">
                                                 <VBtn size="small" variant="text" prepend-icon="mdi-pencil-outline" :disabled="applyBusy" @click="togglePartEditor(part.id)">{{ isPartEditing(part.id) ? 'Tutup' : 'Ubah' }}</VBtn>
                                                 <VBtn size="small" color="primary" variant="tonal" prepend-icon="mdi-content-copy" :disabled="applyBusy" @click="duplicatePart(activeMachine.id, part.id)">Duplikasi</VBtn>
-                                                <VBtn size="small" variant="text" color="error" :disabled="activeParts.length < 2 || applyBusy" @click="removePart(activeMachine.id, part.id)">Hapus</VBtn>
+                                                <VBtn size="small" variant="text" color="error" :disabled="activeParts.length < 2 || applyBusy" @click="requestRemovePart(activeMachine.id, part.id)">Hapus</VBtn>
                                             </div>
                                         </div>
                                         <div v-if="isPartEditing(part.id)" class="grid gap-3 border-t border-prime-border pt-3 sm:grid-cols-2">
@@ -884,14 +1016,15 @@ function csrf(): string { return document.querySelector<HTMLMetaElement>('meta[n
                     <section v-else-if="step === 4" class="space-y-4" aria-labelledby="step-four-title">
                         <h2 id="step-four-title" class="text-xl font-semibold text-prime-ink">Atur standard</h2>
                         <p v-if="errors.wizard_payload || errors.standards" class="text-sm text-prime-danger" role="alert">{{ errors.wizard_payload || errors.standards }}</p>
-                        <div class="grid gap-4" :class="selectedMachines.length > 1 ? 'lg:grid-cols-[18rem_minmax(0,1fr)]' : ''">
+                        <div class="grid min-w-0 gap-4">
                             <ChecksheetMachineNavigator v-if="selectedMachines.length > 1" :model-value="activeMachineId" :items="machineNavigation" label="Pilih mesin" :disabled="applyBusy" @update:model-value="setActiveMachine" />
                             <VCard v-if="activeMachine && activePart" variant="outlined">
-                                <VCardItem>
+                                <VCardItem class="wizard-wrap">
                                     <template #title>{{ activePart.name || 'Part belum diisi' }}</template>
                                     <template #subtitle>{{ activeMachine.name }} · {{ activeMachine.code }}</template>
                                 </VCardItem>
                                 <VCardText>
+                                    <p class="mb-3 text-sm text-prime-muted">{{ activeMachineProgress }}</p>
                                     <div class="mb-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                                         <VSelect :model-value="activePartId" :items="partOptions" label="Part" hide-details :disabled="!activeParts.length || applyBusy" @update:model-value="setActivePart" />
                                         <VBtn color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="applyBusy" @click="addStandard(activePart.id)">Tambah standard</VBtn>
@@ -900,22 +1033,22 @@ function csrf(): string { return document.querySelector<HTMLMetaElement>('meta[n
                                         <VExpansionPanel v-for="(row, index) in activeStandards" :key="String((row as Record<string, unknown>).draftKey)" :value="String((row as Record<string, unknown>).draftKey)">
                                             <VExpansionPanelTitle>
                                                 <div class="min-w-0 flex-1 pr-3">
-                                                    <p class="break-words font-semibold">{{ (row as Record<string, unknown>).name || `Standard ${index + 1}` }}</p>
-                                                    <p class="break-words text-sm text-prime-muted">{{ standardSummary(row as Record<string, unknown>) }}</p>
+                                                    <p class="wizard-wrap font-semibold">{{ (row as Record<string, unknown>).name || `Standard ${index + 1}` }}</p>
+                                                    <p class="wizard-wrap text-sm text-prime-muted">{{ standardSummary(row as Record<string, unknown>) }}</p>
                                                 </div>
                                             </VExpansionPanelTitle>
                                             <VExpansionPanelText>
                                                 <div class="space-y-3">
                                                     <div class="grid gap-3 sm:grid-cols-2">
                                                         <VTextField v-model="(row as Record<string, unknown>).name" label="Nama standard" required maxlength="150" />
-                                                        <VSelect :model-value="(row as Record<string, unknown>).input_type" :items="standardTypeItems" label="Tipe" clearable @update:model-value="setStandardType(activePart.id, index, String($event ?? ''))" />
+                                                        <VSelect :model-value="(row as Record<string, unknown>).input_type" :items="standardTypeItems" label="Tipe pemeriksaan" clearable @update:model-value="setStandardType(activePart.id, index, String($event ?? ''))" />
                                                     </div>
                                                     <div class="flex flex-wrap items-center gap-2">
                                                         <VCheckbox :model-value="Boolean((row as Record<string, unknown>).is_required)" label="Wajib diisi" hide-details @update:model-value="setStandardFlag(row as Record<string, unknown>, 'is_required', $event)" />
                                                         <VCheckbox :model-value="Boolean((row as Record<string, unknown>).is_active)" label="Aktif" hide-details @update:model-value="setStandardFlag(row as Record<string, unknown>, 'is_active', $event)" />
                                                         <VSpacer />
                                                         <VBtn size="small" color="primary" variant="tonal" :disabled="applyBusy" @click="duplicateStandard(activePart.id, index)">Duplikasi</VBtn>
-                                                        <VBtn size="small" variant="text" color="error" :disabled="activeStandards.length < 2 || applyBusy" @click="removeStandard(activePart.id, index)">Hapus</VBtn>
+                                                        <VBtn size="small" variant="text" color="error" :disabled="activeStandards.length < 2 || applyBusy" @click="requestRemoveStandard(activePart.id, index)">Hapus</VBtn>
                                                     </div>
                                                     <div v-if="(row as Record<string, unknown>).input_type === 'action'" class="space-y-3">
                                                         <ChecksheetStandardEditor v-if="(row as Record<string, unknown>).selection_mode === 'contextual'" :members="standardMembers(row)" :catalog="actionCatalog" :presets="presets" :presets-loading="presetsLoading" :action-store-url="props.actionStoreUrl" :disabled="applyBusy" @action-created="addCreatedAction" @update:members="updateStandardMembers(row, $event)" />
@@ -962,27 +1095,32 @@ function csrf(): string { return document.querySelector<HTMLMetaElement>('meta[n
                         </div>
                         <VSelect v-if="payload.schedule.frequency_type === 'monthly'" :model-value="payload.schedule.monthly_day" :items="monthlyDayItems" label="Tanggal dalam bulan" clearable @update:model-value="setMonthlyDay" />
                         <VDateInput :model-value="scheduleDate" input-format="yyyy-MM-dd" :display-format="formatDateOnly" label="Mulai jadwal" variant="outlined" density="comfortable" prepend-icon="" prepend-inner-icon="mdi-calendar" :error-messages="errors['schedule.operational_from']" @update:model-value="setScheduleDate" />
-                        <p v-if="startDateLabel" class="text-sm text-prime-muted">{{ frequencySummary }}<span class="block">Mulai jadwal: {{ startDateLabel }}</span><span v-if="nextPmDate" class="block">Jadwal PM berikutnya: {{ nextPmDate }}</span></p>
+                        <div v-if="startDateLabel || nextPmDate" class="space-y-1 text-sm text-prime-muted">
+                            <p>{{ frequencySummary }}</p>
+                            <p v-if="startDateLabel">Mulai jadwal: {{ startDateLabel }}</p>
+                            <p v-if="nextPmDate">{{ nextPmDateLabel }}: {{ nextPmDate }}</p>
+                        </div>
+                        <VChip v-if="props.isEdit" size="small" :color="scheduleApprovalRequired ? 'warning' : 'success'" variant="tonal">{{ scheduleApprovalRequired ? 'Pratinjau belum diterapkan' : 'Jadwal aktif' }}</VChip>
                         <VAlert v-if="scheduleDatesError" type="warning" variant="tonal" closable @click:close="scheduleDatesError = ''">{{ scheduleDatesError }}</VAlert>
                     </section>
                     <section v-else class="space-y-4" aria-labelledby="step-six-title">
-                        <h2 id="step-six-title" class="text-xl font-semibold text-prime-ink">Periksa & simpan</h2>
+                        <h2 id="step-six-title" class="text-xl font-semibold text-prime-ink">Tinjau &amp; Simpan</h2>
                         <VCard variant="outlined">
-                            <VCardItem title="Informasi checksheet">
-                                <template #append><VBtn size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="setStep(1)">Ubah</VBtn></template>
+                            <VCardItem class="wizard-wrap" title="Informasi Checksheet">
+                                <template #append><VBtn size="small" variant="text" aria-label="Ubah informasi checksheet" @click="setStep(1)">Ubah</VBtn></template>
                             </VCardItem>
                             <VCardText class="grid gap-3 text-sm sm:grid-cols-3">
                                 <div>
                                     <p class="text-prime-muted">Nama</p>
-                                    <p class="font-medium">{{ form.checksheet_name || '—' }}</p>
+                                    <p class="wizard-wrap font-medium">{{ form.checksheet_name || '—' }}</p>
                                 </div>
                                 <div>
                                     <p class="text-prime-muted">Kode</p>
-                                    <p class="font-medium">{{ form.checksheet_code || '—' }}</p>
+                                    <p class="wizard-wrap font-medium">{{ form.checksheet_code || '—' }}</p>
                                 </div>
                                 <div>
                                     <p class="text-prime-muted">Status</p>
-                                    <p class="font-medium">{{ form.is_active === '1' ? 'Aktif' : 'Nonaktif' }}</p>
+                                    <p class="font-medium">{{ scheduleReview.configuration.status }}</p>
                                 </div>
                                 <div v-if="form.description" class="sm:col-span-3">
                                     <p class="text-prime-muted">Deskripsi</p>
@@ -991,31 +1129,34 @@ function csrf(): string { return document.querySelector<HTMLMetaElement>('meta[n
                             </VCardText>
                         </VCard>
                         <VCard variant="outlined">
-                            <VCardItem title="Mesin dan pemeriksaan">
-                                <template #subtitle>{{ summary }}</template>
-                                <template #append><VBtn size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="setStep(3)">Ubah</VBtn></template>
+                            <VCardItem class="wizard-wrap" title="Mesin dan pemeriksaan">
+                                <template #append><VBtn size="small" variant="text" aria-label="Ubah mesin" @click="setStep(2)">Ubah</VBtn></template>
                             </VCardItem>
                             <VCardText>
+                                <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+                                    <p class="text-sm text-prime-muted">{{ scheduleReview.configuration.machines }} · {{ parts.length }} part · {{ standardCount }} standard</p>
+                                    <VBtn size="small" variant="text" @click="setStep(3)">Ubah part</VBtn>
+                                </div>
                                 <VExpansionPanels v-model="reviewExpandedMachineIds" multiple>
                                     <VExpansionPanel v-for="machine in selectedMachines" :key="machine.id" :value="machine.id">
                                         <VExpansionPanelTitle>
                                             <div class="min-w-0 flex-1 pr-3">
-                                                <p class="break-words font-semibold">{{ machine.name }}</p>
-                                                <p class="break-words text-sm text-prime-muted">{{ machine.code }} · {{ machine.location || 'Lokasi belum diatur' }} · {{ (payload.parts[String(machine.id)] ?? []).length }} part · {{ machineStandardCount(machine.id) }} standard</p>
+                                                <p class="wizard-wrap font-semibold">{{ machine.name }}</p>
+                                                <p class="wizard-wrap text-sm text-prime-muted">{{ machine.code }} · {{ machine.location || 'Lokasi belum diatur' }} · {{ (payload.parts[String(machine.id)] ?? []).length }} part · {{ machineStandardCount(machine.id) }} standard</p>
                                             </div>
                                         </VExpansionPanelTitle>
                                         <VExpansionPanelText>
                                             <div v-for="part in payload.parts[String(machine.id)] ?? []" :key="part.id" class="border-b border-prime-border py-3 last:border-0">
                                                 <div class="flex flex-wrap items-center justify-between gap-2">
                                                     <div class="min-w-0">
-                                                        <p class="break-words font-semibold">{{ part.name || 'Part belum diisi' }}</p>
-                                                        <p v-if="part.description" class="break-words text-sm text-prime-muted">{{ part.description }}</p>
+                                                        <p class="wizard-wrap font-semibold">{{ part.name || 'Part belum diisi' }}</p>
+                                                        <p v-if="part.description" class="wizard-wrap text-sm text-prime-muted">{{ part.description }}</p>
                                                     </div>
                                                     <VBtn size="small" variant="text" @click="editPartStandards(machine.id, part.id)">Ubah standard</VBtn>
                                                 </div>
                                                 <div v-if="payload.standards[part.id]?.length" class="mt-3 space-y-3">
                                                     <article v-for="standard in payload.standards[part.id]" :key="String(standard.draftKey)" class="space-y-1 border-l-2 border-prime-border pl-3 text-sm">
-                                                        <p class="break-words font-medium">{{ standard.name || 'Standard belum bernama' }}</p>
+                                                        <p class="wizard-wrap font-medium">{{ standard.name || 'Standard belum bernama' }}</p>
                                                         <template v-if="standard.input_type === 'action'">
                                                             <div class="space-y-1">
                                                                 <p class="font-medium">Pilihan kondisi</p>
@@ -1034,7 +1175,7 @@ function csrf(): string { return document.querySelector<HTMLMetaElement>('meta[n
                                                                 <p class="break-words">{{ actionGroups(standard as Record<string, unknown>).maintenance.join(', ') || 'Tidak ada' }}</p>
                                                             </div>
                                                         </template>
-                                                        <p v-else-if="standard.input_type === 'range'"><span class="font-medium">Rentang pengukuran:</span> {{ String(standard.min_value ?? '—') }}–{{ String(standard.max_value ?? '—') }} {{ String(standard.unit ?? '') }}</p>
+                                                        <p v-else-if="standard.input_type === 'range'"><span class="font-medium">Batas terima:</span> {{ String(standard.min_value ?? '—') }}–{{ String(standard.max_value ?? '—') }} {{ String(standard.unit ?? '') }}</p>
                                                         <p v-else-if="standard.input_type === 'number'"><span class="font-medium">Nilai target:</span> {{ String(standard.target_value ?? '—') }} {{ String(standard.unit ?? '') }}</p>
                                                         <p v-else>{{ standardSummary(standard as Record<string, unknown>) }}</p>
                                                     </article>
@@ -1047,23 +1188,31 @@ function csrf(): string { return document.querySelector<HTMLMetaElement>('meta[n
                             </VCardText>
                         </VCard>
                         <VCard variant="outlined">
-                            <VCardItem title="Jadwal PM">
-                                <template #append><VBtn size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="setStep(5)">Ubah</VBtn></template>
+                            <VCardItem class="wizard-wrap" title="Jadwal PM">
+                                <template #append><VBtn size="small" variant="text" aria-label="Ubah jadwal PM" @click="setStep(5)">Ubah</VBtn></template>
                             </VCardItem>
-                            <VCardText class="space-y-1 text-sm">
-                                <p>{{ frequencySummary }}</p>
-                                <p><span class="font-medium">Mulai jadwal:</span> {{ startDateLabel || 'belum diatur' }}</p>
-                                <p v-if="nextPmDate"><span class="font-medium">Jadwal PM berikutnya:</span> {{ nextPmDate }}</p>
+                            <VCardText class="space-y-3 text-sm">
+                                <dl class="grid gap-3 sm:grid-cols-2">
+                                    <div><dt class="text-prime-muted">Frekuensi PM</dt><dd class="font-medium">{{ scheduleReview.configuration.frequency }}</dd></div>
+                                    <div><dt class="text-prime-muted">Jadwal rutin</dt><dd class="font-medium">{{ scheduleReview.configuration.routine }}</dd></div>
+                                    <div><dt class="text-prime-muted">Mulai jadwal</dt><dd class="font-medium">{{ startDateLabel || 'Belum diatur' }}</dd></div>
+                                    <div><dt class="text-prime-muted">{{ nextPmDateLabel }}</dt><dd class="font-medium">{{ nextPmDate || '—' }}</dd></div>
+                                </dl>
+                                <p v-if="scheduleReview.unchanged" class="text-prime-muted">Jadwal PM tetap sama.</p>
                             </VCardText>
                         </VCard>
-                        <VAlert v-for="warning in reviewWarnings" :key="warning.title" :type="warning.type" variant="tonal" :title="warning.title">{{ warning.text }}</VAlert>
-                        <div v-if="status" class="flex items-center gap-3 rounded-card border border-prime-border p-3 text-sm" role="status">
+                        <div v-if="scheduleReview.cancellations || scheduleReview.reassurance" class="space-y-1 text-sm" role="status">
+                            <p v-if="scheduleReview.cancellations" class="font-medium">{{ scheduleReview.cancellations }}</p>
+                            <p v-if="scheduleReview.reassurance" class="text-prime-muted">{{ scheduleReview.reassurance }}</p>
+                        </div>
+                        <VAlert v-if="scheduleReview.blocking" type="warning" variant="tonal" role="alert">{{ scheduleReview.blocking }}</VAlert>
+                        <div v-if="status || previewBusy" class="flex items-center gap-3 rounded-card border border-prime-border p-3 text-sm" role="status">
                             <VProgressCircular v-if="previewBusy" indeterminate size="18" width="2" />
-                            <span>{{ status }}</span>
+                            <span>{{ status || 'Memeriksa jadwal...' }}</span>
                         </div>
                         <VAlert v-if="applyStatus" type="warning" variant="tonal" role="alert">{{ applyStatus }}</VAlert>
                         <div v-if="props.isEdit && step6Action.mode === 'apply' && (step6Action.reloadVisible || step6Action.reason)" class="space-y-2">
-                            <p v-if="step6Action.reason" class="text-sm text-prime-danger" role="alert">{{ step6Action.reason }}</p>
+                            <p v-if="step6Action.reason && !scheduleReview.blocking && !previewBusy" class="text-sm text-prime-danger" role="alert">{{ step6Action.reason }}</p>
                             <VBtn v-if="step6Action.reloadVisible" variant="tonal" prepend-icon="mdi-refresh" :disabled="previewBusy || applyBusy" @click="loadPreview">Muat ulang pratinjau</VBtn>
                         </div>
                     </section>
@@ -1079,15 +1228,14 @@ function csrf(): string { return document.querySelector<HTMLMetaElement>('meta[n
         </section>
         <VDialog :model-value="confirmClearFiltered" max-width="480" @update:model-value="confirmClearFiltered = Boolean($event)">
             <VCard>
-                <VCardTitle>Batalkan pilihan dari hasil filter?</VCardTitle>
-                <VCardText>{{ visibleSelectedCount }} mesin yang sedang tampil akan dilepas. Mesin yang dipilih di luar filter tetap tersimpan.</VCardText>
+                <VCardTitle class="wizard-wrap">Batalkan pilihan mesin?</VCardTitle>
+                <VCardText>{{ filteredSelectedCount }} mesin dari hasil pencarian akan dilepas. Pilihan mesin lainnya tetap tersimpan.</VCardText>
                 <VCardActions>
                     <VSpacer />
-                    <VBtn variant="text" @click="confirmClearFiltered = false">Batal</VBtn>
-                    <VBtn color="error" variant="text" @click="clearFilteredMachines">Batalkan pilihan</VBtn>
+                    <VBtn variant="text" autofocus @click="confirmClearFiltered = false">Kembali</VBtn>
+                    <VBtn color="error" variant="text" :disabled="!filteredSelectedCount || applyBusy" @click="clearFilteredMachines">Batalkan pilihan</VBtn>
                 </VCardActions>
             </VCard>
-
         </VDialog>
         <VDialog :model-value="copyPartOpen" max-width="520" @update:model-value="copyPartOpen = Boolean($event)">
             <VCard>
@@ -1103,6 +1251,20 @@ function csrf(): string { return document.querySelector<HTMLMetaElement>('meta[n
                 </VCardActions>
             </VCard>
         </VDialog>
+        <VDialog :model-value="Boolean(pendingRemoval)" max-width="480" @update:model-value="!$event && (pendingRemoval = null)">
+            <VCard>
+                <VCardTitle>Hapus dari draft?</VCardTitle>
+                <VCardText v-if="pendingRemoval" class="space-y-1">
+                    <p class="break-words font-semibold">{{ pendingRemoval.title }}</p>
+                    <p class="text-sm text-prime-muted">{{ pendingRemoval.detail }}</p>
+                </VCardText>
+                <VCardActions>
+                    <VSpacer />
+                    <VBtn variant="text" autofocus @click="pendingRemoval = null">Batal</VBtn>
+                    <VBtn color="error" variant="text" @click="confirmRemoval">Hapus</VBtn>
+                </VCardActions>
+            </VCard>
+        </VDialog>
     </AppShell>
 </template>
 
@@ -1115,5 +1277,42 @@ function csrf(): string { return document.querySelector<HTMLMetaElement>('meta[n
 .wizard-secondary.v-btn {
     background-color: rgb(var(--v-theme-surface));
     border-color: rgb(var(--v-theme-divider));
+}
+
+:deep(.v-card--variant-outlined) {
+    border-color: rgb(var(--v-theme-divider));
+}
+
+:deep(.wizard-stepper .v-stepper-item__title) {
+    white-space: normal;
+    line-height: 1.2;
+}
+
+.machine-list {
+    max-height: clamp(180px, 38dvh, 480px);
+    overflow-y: auto;
+    border: 1px solid rgb(var(--v-theme-divider));
+    border-radius: var(--radius-card);
+}
+
+/* `.machine-list` yang menggulir; VList harus tetap `overflow: visible` agar VVirtualScroll memakainya sebagai viewport. */
+.machine-list-content.v-list {
+    overflow: visible;
+}
+
+.machine-row + .machine-row {
+    border-top: 1px solid rgb(var(--v-theme-divider));
+}
+
+.wizard-wrap,
+.wizard-wrap :deep(.v-card-title),
+.wizard-wrap :deep(.v-card-subtitle) {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.wizard-wrap :deep(.v-card-subtitle) {
+    display: block;
 }
 </style>

@@ -134,7 +134,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         $this->actingAs($this->operator)
             ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
                 'execution_id' => $execution->id,
-                'execution_item_id' => $this->v2ItemId($execution),
+                'execution_part_id' => $this->v2ExecutionPartId($execution),
                 'media_file' => UploadedFile::fake()->image('gagal-store.jpg', 320, 240),
             ])
             ->assertStatus(422)
@@ -235,7 +235,7 @@ class PmExecutorV2MediaGateTest extends TestCase
 
         $this->actingAs($this->operator)
             ->postJson($uploadUrl, [
-                'execution_item_id' => $this->v2ItemId($execution),
+                'execution_part_id' => $this->v2ExecutionPartId($execution),
                 'media_file' => UploadedFile::fake()->image('tanpa-execution.jpg', 320, 240),
             ])
             ->assertStatus(422)
@@ -246,7 +246,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         $this->actingAs($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id + 1,
-                'execution_item_id' => $this->v2ItemId($execution),
+                'execution_part_id' => $this->v2ExecutionPartId($execution),
                 'media_file' => UploadedFile::fake()->image('stale.jpg', 320, 240),
             ])
             ->assertStatus(422);
@@ -256,28 +256,30 @@ class PmExecutorV2MediaGateTest extends TestCase
         $this->actingAs($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id,
-                'execution_item_id' => 0,
+                'execution_part_id' => 0,
                 'media_file' => UploadedFile::fake()->image('invalid-zero.jpg', 320, 240),
             ])
             ->assertStatus(422)
-            ->assertJsonValidationErrors('execution_item_id');
+            ->assertJsonValidationErrors('execution_part_id');
 
         $this->assertDatabaseCount('pm_execution_media', 0);
 
         $this->actingAs($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id,
-                'execution_item_id' => $this->v2ItemId($execution),
+                'execution_part_id' => $this->v2ExecutionPartId($execution),
                 'media_file' => UploadedFile::fake()->image('valid.jpg', 320, 240),
             ])
             ->assertOk()
             ->assertJsonPath('executionId', $execution->id)
-            ->assertJsonPath('executionItemId', $this->v2ItemId($execution))
+            ->assertJsonPath('executionPartId', $this->v2ExecutionPartId($execution))
             ->assertJsonPath('media.fileType', 'photo');
 
         $media = PmExecutionMedia::query()->sole();
         $this->assertSame((int) $execution->id, (int) $media->pm_execution_id);
-        $this->assertSame($this->v2ItemId($execution), (int) $media->pm_execution_item_id);
+        $this->assertSame($this->v2ExecutionPartId($execution), (int) $media->pm_execution_part_id);
+        $this->assertNull($media->pm_execution_item_id);
+        $this->assertNull($media->pm_checksheet_part_id);
     }
 
     public function test_v2_media_delete_requires_execution_id_and_rejects_foreign_media(): void
@@ -343,6 +345,8 @@ class PmExecutorV2MediaGateTest extends TestCase
     {
         config(['pm.executor_v2_enabled' => true]);
         $execution = $this->startV2Execution();
+        // Intent test ini jalur media item kontrak previous pada execution lama.
+        $execution->forceFill(['notes_contract' => null])->save();
         $sameMachineForeignItem = $this->createForeignV2Item($this->machine, 2);
         $otherMachine = Machine::query()->create([
             'location_id' => $this->machine->location_id,
@@ -392,7 +396,7 @@ class PmExecutorV2MediaGateTest extends TestCase
                 $this->actingAs($this->operator)
                     ->postJson($uploadUrl, [
                         'execution_id' => $execution->id,
-                        'execution_item_id' => $itemId,
+                        'execution_part_id' => $this->v2ExecutionPartId($execution),
                         'media_file' => new UploadedFile($path, $name, null, null, true),
                     ])
                     ->assertStatus(422)
@@ -421,7 +425,7 @@ class PmExecutorV2MediaGateTest extends TestCase
             $this->actingAs($this->operator)
                 ->postJson($uploadUrl, [
                     'execution_id' => $execution->id,
-                    'execution_item_id' => $itemId,
+                    'execution_part_id' => $this->v2ExecutionPartId($execution),
                     'media_file' => $file,
                 ])
                 ->assertStatus(422)
@@ -432,7 +436,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         $this->actingAs($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id,
-                'execution_item_id' => $itemId,
+                'execution_part_id' => $this->v2ExecutionPartId($execution),
                 'media_file' => UploadedFile::fake()->image($longName, 320, 240),
             ])
             ->assertOk();
@@ -456,7 +460,7 @@ class PmExecutorV2MediaGateTest extends TestCase
             $this->actingAs($this->operator)
                 ->postJson($uploadUrl, [
                     'execution_id' => $execution->id,
-                    'execution_item_id' => $itemId,
+                    'execution_part_id' => $this->v2ExecutionPartId($execution),
                     'media_file' => UploadedFile::fake()->create($name, $kilobytes, $mimeType),
                 ])
                 ->assertOk()
@@ -470,7 +474,7 @@ class PmExecutorV2MediaGateTest extends TestCase
             $this->actingAs($this->operator)
                 ->postJson($uploadUrl, [
                     'execution_id' => $execution->id,
-                    'execution_item_id' => $itemId,
+                    'execution_part_id' => $this->v2ExecutionPartId($execution),
                     'media_file' => UploadedFile::fake()->create($name, $kilobytes, $mimeType),
                 ])
                 ->assertStatus(422)
@@ -494,7 +498,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         $this->actingAs($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id,
-                'execution_item_id' => $itemId,
+                'execution_part_id' => $this->v2ExecutionPartId($execution),
                 'media_file' => UploadedFile::fake()->image('gate-disabled.jpg', 320, 240),
             ])
             ->assertStatus(422)
@@ -517,7 +521,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         $this->actingAs($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id,
-                'execution_item_id' => $itemId,
+                'execution_part_id' => $this->v2ExecutionPartId($execution),
                 'media_file' => UploadedFile::fake()->image('after-submit.jpg', 320, 240),
             ])
             ->assertStatus(422);
@@ -534,13 +538,13 @@ class PmExecutorV2MediaGateTest extends TestCase
         config(['pm.executor_v2_enabled' => true]);
         $execution = $this->startV2Execution();
         $this->uploadV2Media($execution);
-        $itemMedia = PmExecutionMedia::query()->sole();
+        $partMedia = PmExecutionMedia::query()->sole();
 
         $historicalPath = 'pm-execution-media/historical.jpg';
         Storage::disk('public')->put($historicalPath, 'historical');
         $historicalMedia = PmExecutionMedia::query()->create([
             'pm_execution_id' => $execution->id,
-            'pm_checksheet_part_id' => $this->part->id,
+            'pm_execution_part_id' => $partMedia->pm_execution_part_id,
             'part_name_snapshot' => $this->part->part_name,
             'file_type' => 'photo',
             'file_path' => $historicalPath,
@@ -563,6 +567,67 @@ class PmExecutorV2MediaGateTest extends TestCase
             'file_size' => 10,
         ]);
 
+        // Kontrak part_v1: media Part canonical dan media historis berpart beku
+        // tampil pada historicalMedia yang sama; tidak ada media per-item.
+        $this->actingAs($this->operator)
+            ->get("/pm/executor/{$this->machine->machine_code}")
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->has('parts.0.standards.0.media', 0)
+                ->has('parts.0.historicalMedia', 2)
+                ->where('parts.0.historicalMedia.0.id', $historicalMedia->id)
+                ->where('parts.0.historicalMedia.1.id', $partMedia->id)
+                ->has('unassignedMedia', 1)
+                ->where('unassignedMedia.0.id', $unassignedMedia->id)
+                ->where('unassignedMedia.0.partNameSnapshot', 'Part tidak diketahui')
+                ->missing('parts.0.media'));
+    }
+
+    public function test_show_groups_previous_contract_item_historical_and_unassigned_media(): void
+    {
+        config(['pm.executor_v2_enabled' => true]);
+        $execution = $this->createPreviousContractExecution();
+        $item = $execution->items()->orderBy('id')->firstOrFail();
+
+        $this->actingAs($this->operator)
+            ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
+                'execution_id' => $execution->id,
+                'execution_item_id' => $item->id,
+                'media_file' => UploadedFile::fake()->image('previous-item.jpg', 320, 240),
+            ])
+            ->assertOk()
+            ->assertJsonPath('executionItemId', $item->id);
+        $itemMedia = PmExecutionMedia::query()->sole();
+
+        $historicalPath = 'pm-execution-media/previous-historical.jpg';
+        Storage::disk('public')->put($historicalPath, 'historical');
+        $historicalMedia = PmExecutionMedia::query()->create([
+            'pm_execution_id' => $execution->id,
+            'pm_checksheet_part_id' => $this->part->id,
+            'part_name_snapshot' => $this->part->part_name,
+            'file_type' => 'photo',
+            'file_path' => $historicalPath,
+            'original_file_path' => $historicalPath,
+            'file_name' => 'previous-historical.jpg',
+            'mime_type' => 'image/jpeg',
+            'file_size' => 10,
+        ]);
+
+        $unassignedPath = 'pm-execution-media/previous-unassigned.jpg';
+        Storage::disk('public')->put($unassignedPath, 'unassigned');
+        $unassignedMedia = PmExecutionMedia::query()->create([
+            'pm_execution_id' => $execution->id,
+            'part_name_snapshot' => 'Part tidak diketahui',
+            'file_type' => 'photo',
+            'file_path' => $unassignedPath,
+            'original_file_path' => $unassignedPath,
+            'file_name' => 'unassigned.jpg',
+            'mime_type' => 'image/jpeg',
+            'file_size' => 10,
+        ]);
+
+        // Kontrak previous sejati: item tanpa pm_execution_part_id, media item
+        // tampil di standards.0.media, historis master-Part di historicalMedia.
         $this->actingAs($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertOk()
@@ -706,6 +771,42 @@ class PmExecutorV2MediaGateTest extends TestCase
         ]);
     }
 
+    private function createPreviousContractExecution(): PmExecution
+    {
+        $execution = PmExecution::query()->create([
+            'pm_schedule_date_id' => $this->scheduleDate->id,
+            'machine_id' => $this->machine->id,
+            'operator_id' => $this->operator->id,
+            'operator_name_snapshot' => $this->operator->name,
+            'status' => 'in_progress',
+            'started_at' => now(),
+            'definition_snapshot_at' => now(),
+            'checksheet_id_snapshot' => PmChecksheet::query()->value('id'),
+            'checksheet_code_snapshot' => 'PM-CH-V2-MEDIA',
+            'checksheet_name_snapshot' => 'Checksheet V2 Media',
+            'notes_contract' => null,
+        ]);
+
+        $standard = PmChecksheetStandard::query()->sole();
+        $execution->items()->create([
+            'pm_checksheet_part_id' => $this->part->id,
+            'pm_checksheet_standard_id' => $standard->id,
+            'pm_execution_part_id' => null,
+            'part_name_snapshot' => $this->part->part_name,
+            'standard_name_snapshot' => $standard->standard_name,
+            'input_type_snapshot' => $standard->input_type,
+            'action_options_snapshot' => ['OK', 'NG'],
+            'is_required_snapshot' => true,
+            'definition_context_snapshot' => ['version' => 'v2'],
+        ]);
+
+        $this->assertTrue($execution->hasV2Definition());
+        $this->assertFalse($execution->usesPartDocumentation());
+        $this->assertNull($execution->items()->firstOrFail()->pm_execution_part_id);
+
+        return $execution;
+    }
+
     private function startV2Execution(): PmExecution
     {
         $this->actingAs($this->operator)
@@ -737,10 +838,19 @@ class PmExecutorV2MediaGateTest extends TestCase
         $this->actingAs($this->operator)
             ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
                 'execution_id' => $execution->id,
-                'execution_item_id' => $this->v2ItemId($execution),
+                'execution_part_id' => $this->v2ExecutionPartId($execution),
                 'media_file' => UploadedFile::fake()->image('v2-media.jpg', 320, 240),
             ])
             ->assertOk();
+    }
+
+    private function v2ExecutionPartId(PmExecution $execution): int
+    {
+        $executionPartId = $execution->parts()->orderBy('id')->value('id');
+
+        $this->assertNotNull($executionPartId, 'Execution Part beku belum ada untuk fixture media canonical.');
+
+        return (int) $executionPartId;
     }
 
     private function v2ItemId(PmExecution $execution): int

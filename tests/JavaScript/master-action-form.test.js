@@ -8,6 +8,7 @@ import {
     createPresetCreateState,
     createPresetEditState,
     mergePresetChoices,
+    presetChoiceItemProps,
     validatePresetMembers,
 } from '../../resources/js/pages/Master/Action/preset-contract.ts';
 
@@ -127,4 +128,19 @@ test('Payload mempertahankan penilaian per ID setelah urutan berubah', () => {
 
     assert.deepEqual(before, [{ id: 5, semantic_code: 'ok' }, { id: 7, semantic_code: 'ng' }]);
     assert.deepEqual(after, [{ id: 7, semantic_code: 'ng' }, { id: 5, semantic_code: 'ok' }]);
+});
+
+test('Pilihan Action menampilkan kategori sebelum dipilih tanpa mengubah identitas pilihan', () => {
+    const choices = [
+        { id: 5, action_label: 'Suhu ruang', category: 'condition', is_active: true },
+        { id: 6, action_label: 'Pelumasan', category: 'maintenance', is_active: true },
+        { id: 7, action_label: 'Lama', category: 'legacy_unclassified', is_active: false },
+    ];
+    const snapshot = choices.map((choice) => ({ ...choice }));
+
+    assert.deepEqual(
+        choices.map((choice) => presetChoiceItemProps(choice)),
+        [{ subtitle: 'Kondisi' }, { subtitle: 'Maintenance' }, { subtitle: 'Belum diklasifikasikan' }],
+    );
+    assert.deepEqual(choices, snapshot);
 });

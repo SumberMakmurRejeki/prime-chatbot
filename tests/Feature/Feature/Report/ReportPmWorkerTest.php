@@ -534,7 +534,7 @@ class ReportPmWorkerTest extends TestCase
         $export = app(ReportPmExportRegistrationService::class)->register($fixture['admin'], 'excel', [
             'start_date' => '2026-10-01', 'end_date' => '2026-10-31',
         ]);
-        $tables = ['pm_schedule_dates', 'pm_schedules', 'pm_executions', 'pm_execution_items', 'pm_execution_item_action_results', 'machines', 'locations'];
+        $tables = ReportPmExportWorker::SNAPSHOT_TABLES;
         $engines = [];
         foreach ($tables as $name) {
             if ($name !== $table || $engine !== null) {

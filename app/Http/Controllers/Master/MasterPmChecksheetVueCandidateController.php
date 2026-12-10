@@ -23,38 +23,30 @@ use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
 
-/** Workflow Vue/Inertia; di produksi penulisan tetap didelegasikan ke jalur Blade lama. */
+/** Workflow Vue/Inertia kanonik untuk seluruh environment. */
 class MasterPmChecksheetVueCandidateController extends MasterPmChecksheetController
 {
     public function createCandidate(Request $request): InertiaResponse
     {
-        $this->assertCandidateEnvironment();
 
         return Inertia::render('Master/Checksheet/Form', $this->formProps($request, null));
     }
 
     public function editCandidate(Request $request, int $id): InertiaResponse
     {
-        $this->assertCandidateEnvironment();
 
         return Inertia::render('Master/Checksheet/Form', $this->formProps($request, $this->findChecksheet($id)));
     }
 
     public function storeCandidate(StorePmChecksheetVueCandidateRequest $request): RedirectResponse
     {
-        if (! $this->usesVueFrontend()) {
-            return parent::store($request);
-        }
         $checksheet = $this->checksheetService->create($request, $request->validated());
 
-        return redirect()->route('master-checksheet.show', $checksheet->id)->with('flash_success', 'Checksheet berhasil ditambahkan.');
+        return redirect()->route('master-checksheet.show', $checksheet->id)->with('flash_success', 'Perubahan berhasil disimpan.');
     }
 
     public function updateCandidate(UpdatePmChecksheetVueCandidateRequest $request, int $id): RedirectResponse
     {
-        if (! $this->usesVueFrontend()) {
-            return parent::update($request, $id);
-        }
         $payload = $request->validated();
 
         DB::transaction(function () use ($request, $id, $payload): void {
@@ -84,12 +76,11 @@ class MasterPmChecksheetVueCandidateController extends MasterPmChecksheetControl
             );
         });
 
-        return redirect()->route('master-checksheet.show', $id)->with('flash_success', 'Checksheet berhasil diperbarui.');
+        return redirect()->route('master-checksheet.show', $id)->with('flash_success', 'Perubahan berhasil disimpan.');
     }
 
     public function previewCandidateScheduleDates(Request $request): JsonResponse
     {
-        $this->assertCandidateEnvironment();
         $rawPayload = $request->input('wizard_payload');
         $payload = is_string($rawPayload) ? json_decode($rawPayload, true) : $rawPayload;
         $validated = validator(['wizard_payload' => $payload], [
@@ -116,7 +107,6 @@ class MasterPmChecksheetVueCandidateController extends MasterPmChecksheetControl
 
     public function previewCandidateScheduleUpdate(PreviewPmChecksheetVueCandidateScheduleRequest $request, int $id): JsonResponse
     {
-        $this->assertCandidateEnvironment();
         $payload = $request->validated()['wizard_payload'];
         $status = $request->validate([
             'is_active' => ['sometimes', 'boolean'],
@@ -135,7 +125,6 @@ class MasterPmChecksheetVueCandidateController extends MasterPmChecksheetControl
 
     public function applyCandidateScheduleUpdate(ApplyPmChecksheetVueCandidateScheduleRequest $request, int $id): JsonResponse
     {
-        $this->assertCandidateEnvironment();
         $payload = $request->validated();
         $checksheet = $this->findChecksheet($id);
         $targetActive = isset($payload['is_active']) ? (bool) $payload['is_active'] : null;
@@ -156,6 +145,9 @@ class MasterPmChecksheetVueCandidateController extends MasterPmChecksheetControl
                     );
                 },
             );
+            if ($result['status'] === 'applied') {
+                $request->session()->flash('flash_success', 'Perubahan berhasil disimpan.');
+            }
 
             return response()->json($result, $result['status'] === 'applied' ? 200 : 422);
         } catch (StalePreviewException) {

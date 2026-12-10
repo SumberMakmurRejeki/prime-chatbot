@@ -90,3 +90,36 @@ export interface Step6Action {
 }
 
 export declare function resolveStep6Action(state?: Step6ActionState): Step6Action;
+
+export interface ScheduleReviewConfiguration {
+    frequency: string;
+    routine: string;
+    machines: string;
+    status: string;
+}
+
+export interface ScheduleReviewSummary {
+    unchanged: boolean;
+    blocking: string;
+    configuration: ScheduleReviewConfiguration;
+    cancellations: string;
+    reassurance: string;
+}
+
+export interface ScheduleReviewState {
+    isCreate?: boolean;
+    scheduleChanged?: boolean;
+    newMachineSelected?: boolean;
+    originalSchedule?: Record<string, unknown>;
+    schedule?: Record<string, unknown>;
+    machineCount?: number;
+    newMachineCount?: number;
+    persistedActive?: boolean;
+    targetActive?: boolean;
+    preview?: Record<string, unknown> | null;
+    previewMatchesSchedule?: boolean;
+    previewBusy?: boolean;
+    previewError?: string;
+}
+
+export declare function buildScheduleReviewSummary(state?: ScheduleReviewState): ScheduleReviewSummary;

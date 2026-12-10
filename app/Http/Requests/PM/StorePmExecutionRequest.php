@@ -18,14 +18,19 @@ class StorePmExecutionRequest extends FormRequest
     protected function prepareForValidation(): void
     {
         // Bentuk Action harus tetap utuh agar array multiple dan key yang absen tidak menjadi scalar/CLEAR.
-        $normalizedNotes = [];
-        foreach ((array) $this->input('part_notes', []) as $partId => $value) {
-            $normalizedNotes[$partId] = trim((string) $value);
-        }
+        // Nilai catatan invalid juga dibiarkan utuh agar validator yang menolaknya.
+        if ($this->exists('part_notes')) {
+            $raw = $this->input('part_notes');
 
-        $this->merge([
-            'part_notes' => $normalizedNotes,
-        ]);
+            if (is_array($raw)) {
+                $this->merge([
+                    'part_notes' => array_map(
+                        static fn ($value) => is_string($value) ? trim($value) : $value,
+                        $raw,
+                    ),
+                ]);
+            }
+        }
     }
 
     /**

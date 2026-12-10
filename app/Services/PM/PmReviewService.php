@@ -30,6 +30,7 @@ class PmReviewService
         protected PmActionService $actionService,
         protected ActivityLogService $activityLogService,
         protected PmContextualResultService $contextualResultService,
+        protected PmExecutionPartNoteService $partNoteService,
     ) {}
 
     /**
@@ -163,6 +164,7 @@ class PmReviewService
                     ->orderBy('pm_checksheet_part_id')
                     ->orderBy('id'),
                 'media' => fn ($query) => $query->orderByDesc('id'),
+                'parts' => fn ($query) => $query->orderBy('position')->orderBy('id'),
                 'history' => fn ($query) => $query->with('changer')->orderByDesc('changed_at')->orderByDesc('id'),
             ])
             ->findOrFail($executionId);
@@ -181,6 +183,7 @@ class PmReviewService
                     ->with('actionResults')
                     ->orderBy('pm_checksheet_part_id')
                     ->orderBy('id'),
+                'parts' => fn ($query) => $query->orderBy('position')->orderBy('id'),
             ])
             ->findOrFail($executionId);
     }
@@ -347,6 +350,12 @@ class PmReviewService
             $standardNotes = [];
             foreach ((array) ($payload['standard_notes'] ?? []) as $rawItemId => $note) {
                 $standardNotes[$this->normalizeItemId($rawItemId, "standard_notes.{$rawItemId}")] = $note;
+            }
+
+            if ($execution->usesPartDocumentation() && $standardNotes !== []) {
+                throw ValidationException::withMessages([
+                    'standard_notes' => 'Catatan tersedia pada bagian mesin.',
+                ]);
             }
 
             // Prevalidasi ownership/tipe seluruh payload di bawah lock canonical
@@ -661,28 +670,44 @@ class PmReviewService
                     $item->save();
                 }
             }
-
-            foreach ((array) ($payload['part_notes'] ?? []) as $partId => $note) {
-                $partItems = $itemsById->filter(fn (PmExecutionItem $item): bool => (int) $item->pm_checksheet_part_id === (int) $partId);
-                if ($partItems->isEmpty()) {
-                    continue;
-                }
-                $newNote = trim((string) $note);
-                $newNote = $newNote === '' ? null : $newNote;
-                $firstPartItem = $partItems->first();
-                $oldNote = $firstPartItem->note !== null && trim((string) $firstPartItem->note) !== ''
-                    ? trim((string) $firstPartItem->note)
-                    : null;
-                if ($oldNote !== $newNote) {
-                    $changes[] = [
-                        'field_name' => 'Catatan Part: '.(string) $firstPartItem->part_name_snapshot,
-                        'old_value' => $oldNote,
-                        'new_value' => $newNote,
-                        'change_note' => $changeNote,
-                    ];
-                    foreach ($partItems as $partItem) {
-                        $partItem->note = $newNote;
-                        $partItem->save();
+            if ($execution->usesPartDocumentation()) {
+                $canonicalPartNotes = (array) ($payload['part_notes'] ?? []);
+                $changes = array_merge(
+                    $changes,
+                    $this->partNoteService->apply(
+                        $execution,
+                        $canonicalPartNotes,
+                        $changeNote,
+                    ),
+                );
+            } else {
+                foreach ((array) ($payload['part_notes'] ?? []) as $partId => $note) {
+                    $partItems = $itemsById->filter(fn (PmExecutionItem $item): bool => (int) $item->pm_checksheet_part_id === (int) $partId);
+                    if ($partItems->isEmpty()) {
+                        continue;
+                    }
+                    if ($partItems->contains(fn (PmExecutionItem $item): bool => $item->isFrozenContextual())) {
+                        throw ValidationException::withMessages([
+                            "part_notes.{$partId}" => 'Catatan bagian ini tidak dapat diubah.',
+                        ]);
+                    }
+                    $newNote = trim((string) $note);
+                    $newNote = $newNote === '' ? null : $newNote;
+                    $firstPartItem = $partItems->first();
+                    $oldNote = $firstPartItem->note !== null && trim((string) $firstPartItem->note) !== ''
+                        ? trim((string) $firstPartItem->note)
+                        : null;
+                    if ($oldNote !== $newNote) {
+                        $changes[] = [
+                            'field_name' => 'Catatan Part: '.(string) $firstPartItem->part_name_snapshot,
+                            'old_value' => $oldNote,
+                            'new_value' => $newNote,
+                            'change_note' => $changeNote,
+                        ];
+                        foreach ($partItems as $partItem) {
+                            $partItem->note = $newNote;
+                            $partItem->save();
+                        }
                     }
                 }
             }

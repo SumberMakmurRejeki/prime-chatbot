@@ -1241,12 +1241,14 @@ class MasterPmChecksheetTest extends TestCase
     }
 
     /**
-     * Halaman detail checksheet harus menampilkan label Master Action dari pivot
+     * Halaman detail checksheet harus mengirim label Master Action dari pivot
      * bila ada, dan jatuh ke proyeksi legacy action_options bila pivot kosong.
      */
-    public function test_checksheet_detail_displays_pivot_actions_and_legacy_fallback(): void
+    public function test_checksheet_detail_sends_pivot_actions_and_legacy_fallback(): void
     {
-        $action = PmAction::query()->create(['action_label' => 'PIVOT ACTION', 'is_active' => true]);
+        $maintenance = PmAction::query()->create(['action_label' => 'PIVOT ACTION', 'is_active' => true]);
+        $conditionOk = PmAction::query()->create(['action_label' => 'NORMAL', 'category' => 'condition', 'is_active' => true]);
+        $conditionNg = PmAction::query()->create(['action_label' => 'ABNORMAL', 'category' => 'condition', 'is_active' => true]);
         $checksheet = PmChecksheet::query()->create([
             'checksheet_code' => 'PM-CH-ACT-SHOW',
             'checksheet_name' => 'Action Detail',
@@ -1271,20 +1273,127 @@ class MasterPmChecksheetTest extends TestCase
             'is_required' => true,
             'is_active' => true,
         ]);
-        $standard->actions()->sync([$action->id => ['position' => 1]]);
+        $standard->actions()->sync([
+            $conditionOk->id => ['position' => 1, 'semantic_code' => 'ok'],
+            $maintenance->id => ['position' => 2, 'semantic_code' => null],
+            $conditionNg->id => ['position' => 3, 'semantic_code' => 'ng'],
+        ]);
 
         $this->actingAs($this->admin)
             ->get("/pm/master-checksheet/{$checksheet->id}")
             ->assertOk()
-            ->assertSee('PIVOT ACTION')
-            ->assertDontSee('LEGACY ACTION');
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Show')
+                ->where('checksheet.code', 'PM-CH-ACT-SHOW')
+                ->where('checksheet.machine_count', 1)
+                ->has('machines', 1)
+                ->where('machines.0.parts.0.standards.0.maintenance_options.0.label', 'PIVOT ACTION')
+                ->where('machines.0.parts.0.standards.0.condition_options.0.label', 'NORMAL')
+                ->where('machines.0.parts.0.standards.0.condition_options.0.semantic_code', 'ok')
+                ->where('machines.0.parts.0.standards.0.condition_options.1.semantic_code', 'ng')
+                ->where('machines.0.parts.0.standards.0.legacy_options', [])
+                ->missing('reconcile')
+                ->reloadOnly('reconcile', fn (Assert $reload) => $reload
+                    ->where('reconcile.state', 'empty')
+                    ->where('reconcile.can_apply', false)
+                    ->etc()
+                )
+                ->etc()
+            );
 
         $standard->actions()->detach();
 
         $this->actingAs($this->admin)
             ->get("/pm/master-checksheet/{$checksheet->id}")
             ->assertOk()
-            ->assertSee('LEGACY ACTION');
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('machines.0.parts.0.standards.0.maintenance_options', [])
+                ->where('machines.0.parts.0.standards.0.legacy_options.0', 'LEGACY ACTION')
+                ->etc()
+            );
+    }
+
+    /**
+     * Banyak mesin dan jadwal current era harus tampil terpisah di halaman detail.
+     */
+    public function test_checksheet_detail_exposes_machine_schedules_and_measurement_standards(): void
+    {
+        $location = Location::query()->firstOrFail();
+        $secondMachine = Machine::query()->create([
+            'location_id' => $location->id,
+            'machine_code' => 'MC-02',
+            'machine_name' => 'Filling Machine',
+            'qr_token' => 'qr-mc-02',
+            'is_active' => true,
+        ]);
+        $checksheet = PmChecksheet::query()->create([
+            'checksheet_code' => 'PM-CH-SHOW-MULTI',
+            'checksheet_name' => 'Multi Machine Detail',
+            'is_active' => true,
+            'created_by' => $this->admin->id,
+        ]);
+        $firstAssignment = PmChecksheetMachine::query()->create([
+            'pm_checksheet_id' => $checksheet->id,
+            'machine_id' => $this->machine->id,
+            'created_by' => $this->admin->id,
+        ]);
+        PmChecksheetMachine::query()->create([
+            'pm_checksheet_id' => $checksheet->id,
+            'machine_id' => $secondMachine->id,
+            'created_by' => $this->admin->id,
+        ]);
+        $part = PmChecksheetPart::query()->create([
+            'pm_checksheet_machine_id' => $firstAssignment->id,
+            'part_name' => 'Seal',
+            'is_active' => true,
+        ]);
+        PmChecksheetStandard::query()->create([
+            'pm_checksheet_part_id' => $part->id,
+            'standard_name' => 'Tekanan',
+            'input_type' => 'number',
+            'target_value' => '2.5',
+            'unit' => 'bar',
+            'is_required' => true,
+            'is_active' => true,
+        ]);
+        PmChecksheetStandard::query()->create([
+            'pm_checksheet_part_id' => $part->id,
+            'standard_name' => 'Suhu',
+            'input_type' => 'range',
+            'min_value' => '180',
+            'max_value' => '220',
+            'unit' => '°C',
+            'is_required' => false,
+            'is_active' => true,
+        ]);
+        PmSchedule::query()->create([
+            'pm_checksheet_machine_id' => $firstAssignment->id,
+            'frequency_type' => 'weekly',
+            'weekly_days' => [1, 3],
+            'operational_from' => '2026-05-01',
+            'start_date' => '2026-05-01',
+            'generate_until' => '2026-06-01',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->get("/pm/master-checksheet/{$checksheet->id}")
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Show')
+                ->has('machines', 2)
+                ->where('machines.0.code', 'MC-01')
+                ->where('machines.1.code', 'MC-02')
+                ->where('machines.0.schedules.0.frequency_type', 'weekly')
+                ->where('machines.0.schedules.0.weekly_days', [1, 3])
+                ->where('machines.1.schedules', [])
+                ->where('machines.0.parts.0.standards.0.input_type', 'number')
+                ->where('machines.0.parts.0.standards.0.target_value', '2.50')
+                ->where('machines.0.parts.0.standards.0.unit', 'bar')
+                ->where('machines.0.parts.0.standards.1.min_value', '180.00')
+                ->where('machines.0.parts.0.standards.1.max_value', '220.00')
+                ->etc()
+            );
     }
 
     /**

@@ -78,11 +78,13 @@ Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): 
     Route::delete('/pm/executor/{machine}/media/{media}', [PmExecutorController::class, 'deleteMedia'])
         ->middleware('prime.role:operator')
         ->name('pm-executor.media.destroy');
+    // Halaman Input Breakdown sudah dimigrasikan ke Inertia/Vuetify; endpoint
+    // store dan media tetap memakai kontrak POST/fetch existing.
     Route::get('/breakdown/input/{machine}', [BreakdownInputController::class, 'create'])
-        ->middleware('prime.role:admin,operator')
+        ->middleware([HandleInertiaRequests::class, 'prime.role:admin,operator'])
         ->name('machines.breakdown-input');
     Route::get('/breakdown/input', [BreakdownInputController::class, 'index'])
-        ->middleware('prime.role:admin,operator')
+        ->middleware([HandleInertiaRequests::class, 'prime.role:admin,operator'])
         ->name('breakdown-input.index');
     Route::post('/breakdown/input/{machine}', [BreakdownInputController::class, 'store'])
         ->middleware('prime.role:admin,operator')
@@ -178,7 +180,7 @@ Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): 
         // untuk update jadwal PM dari halaman edit wizard.
         Route::post('/{id}/preview-schedule-update', [MasterPmChecksheetController::class, 'previewScheduleUpdate'])->name('master-checksheet.preview-schedule-update');
         Route::post('/{id}/apply-schedule-update', [MasterPmChecksheetController::class, 'applyScheduleUpdate'])->name('master-checksheet.apply-schedule-update');
-        Route::get('/{id}', [MasterPmChecksheetController::class, 'show'])->name('master-checksheet.show');
+        Route::middleware(HandleInertiaRequests::class)->get('/{id}', [MasterPmChecksheetController::class, 'show'])->name('master-checksheet.show');
         Route::put('/{id}', [MasterPmChecksheetController::class, 'update'])->name('master-checksheet.update');
         Route::patch('/{id}/nonaktifkan', [MasterPmChecksheetController::class, 'deactivate'])->name('master-checksheet.deactivate');
         Route::patch('/{id}/aktifkan', [MasterPmChecksheetController::class, 'activate'])->name('master-checksheet.activate');

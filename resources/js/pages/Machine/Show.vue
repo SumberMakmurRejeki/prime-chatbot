@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { Head, usePage } from '@inertiajs/vue3';
 import OperatorLayout from '../../layouts/OperatorLayout.vue';
+import MachineIdentityCard from '../../components/MachineIdentityCard.vue';
 import type { AuthProps } from '../../types';
 
 /**
@@ -63,25 +64,20 @@ const pmTitle = computed(() => ({
 }[props.pmAction.type]));
 
 const pmDescription = computed(() => {
+    const date = formatDate(props.currentPm?.scheduledDate ?? null);
     if (props.pmAction.type === 'continue') {
-        return 'Pemeriksaan PM untuk mesin ini sedang berjalan. Lanjutkan dari titik terakhir.';
+        return date === '—'
+            ? 'Pemeriksaan PM sedang berjalan. Lanjutkan dari titik terakhir.'
+            : `Pemeriksaan PM ${date} sedang berjalan. Lanjutkan dari titik terakhir.`;
     }
     if (props.pmAction.type === 'start') {
-        return 'Jadwal PM siap dikerjakan. Buka Executor untuk memulai pemeriksaan.';
+        return date === '—'
+            ? 'Jadwal PM siap dikerjakan. Buka Executor untuk memulai pemeriksaan.'
+            : `Jadwal PM ${date} siap dikerjakan. Buka Executor untuk memulai pemeriksaan.`;
     }
     return props.pmAction.reason ?? 'Pekerjaan PM belum tersedia untuk mesin ini.';
 });
 
-const currentPmNote = computed(() => {
-    const current = props.currentPm;
-    if (current === null) {
-        return null;
-    }
-    if (current.type === 'continue') {
-        return `Pemeriksaan ${formatDate(current.scheduledDate)} sedang berjalan.`;
-    }
-    return `Jadwal ${formatDate(current.scheduledDate)} siap dikerjakan.`;
-});
 </script>
 
 <template>
@@ -89,16 +85,17 @@ const currentPmNote = computed(() => {
     <OperatorLayout :auth="auth" :context="machine.code">
         <div class="machine-page">
             <header class="machine-header">
-                <VBtn :href="backUrl" icon="mdi-arrow-left" variant="text" aria-label="Kembali" />
-                <div class="machine-header__copy">
-                    <p class="machine-eyebrow">{{ machine.location }}</p>
-                    <h1>{{ machine.name }}</h1>
-                    <p class="machine-code">Kode {{ machine.code }}</p>
-                </div>
-                <VChip :color="machine.isActive ? 'success' : 'warning'" variant="tonal" size="small">
-                    {{ machine.isActive ? 'Aktif' : 'Nonaktif' }}
-                </VChip>
+                <VBtn :href="backUrl" icon="mdi-arrow-left" variant="text" aria-label="Kembali" class="machine-touch" />
+                <p class="machine-header__title">Machine Profile</p>
             </header>
+
+            <MachineIdentityCard
+                :name="machine.name"
+                :code="machine.code"
+                :location="machine.location"
+                :is-active="machine.isActive"
+                class="machine-identity"
+            />
 
             <VAlert v-if="props.flash.success" type="success" variant="tonal" role="status" class="machine-alert">{{ props.flash.success }}</VAlert>
             <VAlert v-else-if="props.flash.error" type="error" variant="tonal" role="alert" class="machine-alert">{{ props.flash.error }}</VAlert>
@@ -116,7 +113,6 @@ const currentPmNote = computed(() => {
                     </VChip>
                 </div>
                 <p class="pm-card__description">{{ pmDescription }}</p>
-                <p v-if="currentPmNote" class="pm-card__note">{{ currentPmNote }}</p>
 
                 <VBtn
                     v-if="props.pmAction.type !== 'unavailable' && props.pmAction.url"
@@ -129,7 +125,6 @@ const currentPmNote = computed(() => {
                     {{ props.pmAction.type === 'continue' ? 'Lanjutkan PM' : 'Mulai PM' }}
                     <VIcon end icon="mdi-arrow-right" aria-hidden="true" />
                 </VBtn>
-                <p v-else class="pm-card__unavailable" role="note">{{ props.pmAction.reason }}</p>
             </VCard>
 
             <div class="summary-grid">
@@ -168,13 +163,14 @@ const currentPmNote = computed(() => {
                                 <p class="breakdown-card__part">{{ item.partName }}</p>
                                 <p class="breakdown-card__meta">{{ item.code }} · {{ item.time ?? '—' }} · PIC {{ item.pic }}</p>
                             </div>
-                            <!-- Target Close Breakdown masih Blade; navigasi dokumen biasa. -->
+                            <!-- Target Tutup Breakdown masih Blade; navigasi dokumen biasa. -->
                             <VBtn
                                 v-if="props.breakdown.enabled"
                                 :href="item.closeUrl"
                                 variant="tonal"
                                 size="small"
-                            >Close Breakdown</VBtn>
+                                class="machine-touch"
+                            >Tutup Breakdown</VBtn>
                         </div>
                         <p class="breakdown-card__problem">{{ item.problem }}</p>
                     </VCard>
@@ -204,28 +200,17 @@ const currentPmNote = computed(() => {
 
 .machine-header {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 8px;
     padding-bottom: 16px;
 }
 
-.machine-header__copy {
-    min-width: 0;
+.machine-header__title {
+    margin: 0;
     flex: 1 1 auto;
-}
-
-.machine-header__copy h1 {
-    margin: 2px 0 0;
-    font-size: 1.35rem;
-    line-height: 1.25;
+    font-size: 1.1rem;
     font-weight: 650;
     overflow-wrap: anywhere;
-}
-
-.machine-code {
-    margin: 4px 0 0;
-    color: rgb(var(--v-theme-navigation-text));
-    font-size: 0.85rem;
 }
 
 .machine-eyebrow {
@@ -235,6 +220,11 @@ const currentPmNote = computed(() => {
     font-weight: 600;
     letter-spacing: 0.035em;
     text-transform: uppercase;
+}
+
+.machine-touch {
+    min-width: 44px;
+    min-height: 44px;
 }
 
 .machine-alert {
@@ -266,24 +256,11 @@ const currentPmNote = computed(() => {
     line-height: 1.5;
 }
 
-.pm-card__note {
-    margin: 6px 0 0;
-    color: rgb(var(--v-theme-secondary-text));
-    font-size: 0.85rem;
-}
 
 .pm-card__action {
     margin-top: 14px;
 }
 
-.pm-card__unavailable {
-    margin: 14px 0 0;
-    padding: 10px 12px;
-    border-radius: 8px;
-    background: rgb(var(--v-theme-background));
-    color: rgb(var(--v-theme-navigation-text));
-    font-size: 0.875rem;
-}
 
 .summary-grid {
     display: grid;

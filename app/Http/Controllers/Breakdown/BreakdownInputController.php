@@ -7,6 +7,7 @@ use App\Http\Requests\Breakdown\StoreBreakdownRequest;
 use App\Http\Requests\Breakdown\UploadBreakdownMediaRequest;
 use App\Models\Location;
 use App\Models\Machine;
+use App\Models\PmChecksheetPart;
 use App\Services\Auth\PrimeAuthService;
 use App\Services\Breakdown\BreakdownMediaService;
 use App\Services\Breakdown\BreakdownService;
@@ -14,8 +15,10 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Validation\ValidationException;
-use Illuminate\View\View;
+use Inertia\Inertia;
+use Inertia\Response as InertiaResponse;
 
 class BreakdownInputController extends Controller
 {
@@ -25,77 +28,124 @@ class BreakdownInputController extends Controller
         protected BreakdownMediaService $breakdownMediaService,
     ) {}
 
-    public function index(Request $request): View
+    /**
+     * Daftar mesin untuk picker Breakdown. Pencarian, filter, dan paginasi
+     * dijalankan di server agar respons tidak mengirim seluruh katalog.
+     */
+    public function index(Request $request): InertiaResponse
     {
-        $filters = [
-            'search' => trim((string) $request->query('search', '')),
-            'location_id' => (int) $request->query('location_id', 0),
-            'status_breakdown' => (string) $request->query('status_breakdown', ''),
-        ];
-
-        $hasFilters = $filters['search'] !== ''
-            || $filters['location_id'] > 0
-            || in_array($filters['status_breakdown'], ['none', 'open'], true);
-
         $loadError = false;
         $loadErrorMessage = null;
-        $machines = collect();
+        $queryParameters = [];
+        $page = 1;
         $locations = collect();
-        try {
-            $locations = Location::query()
-                ->orderBy('location_name')
-                ->get(['id', 'location_name']);
 
+        $filters = $request->validate([
+            'q' => ['nullable', 'string', 'max:255'],
+            'location_id' => ['nullable', 'integer', 'min:0'],
+            'status' => ['nullable', 'in:open,none'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        $search = trim((string) ($filters['q'] ?? ''));
+        $locationId = (int) ($filters['location_id'] ?? 0);
+        $status = (string) ($filters['status'] ?? '');
+        $page = (int) ($filters['page'] ?? 1);
+
+        $queryParameters = array_filter([
+            'q' => $search,
+            'location_id' => $locationId > 0
+                ? $locationId
+                : null,
+            'status' => $status,
+        ], static fn ($value): bool => $value !== null && $value !== '');
+
+        try {
             $query = Machine::query()
                 ->with('location')
                 ->withCount([
                     'breakdowns as breakdown_open_count' => fn (Builder $builder) => $builder->where('status', 'open'),
                 ]);
 
-            if ($filters['search'] !== '') {
-                $search = $filters['search'];
+            if ($search !== '') {
                 $query->where(function (Builder $builder) use ($search): void {
-                    $builder
-                        ->where('machine_code', 'like', "%{$search}%")
-                        ->orWhere('machine_name', 'like', "%{$search}%");
+                    $builder->where('machine_code', 'like', '%'.$search.'%')
+                        ->orWhere('machine_name', 'like', '%'.$search.'%');
                 });
             }
 
-            if ($filters['location_id'] > 0) {
-                $query->where('location_id', $filters['location_id']);
+            if ($locationId > 0) {
+                $query->where('location_id', $locationId);
             }
 
-            if ($filters['status_breakdown'] === 'none') {
-                $query->having('breakdown_open_count', '=', 0);
+            if ($status === 'open') {
+                $query->whereHas('breakdowns', fn (Builder $builder): Builder => $builder->where('status', 'open'));
+            } elseif ($status === 'none') {
+                $query->whereDoesntHave('breakdowns', fn (Builder $builder): Builder => $builder->where('status', 'open'));
             }
 
-            if ($filters['status_breakdown'] === 'open') {
-                $query->having('breakdown_open_count', '>', 0);
-            }
-
-            $machines = $query
-                ->orderBy('machine_code')
-                ->paginate(10)
-                ->withQueryString();
+            $machines = $query->orderBy('machine_code')
+                ->orderBy('id')
+                ->paginate(10, ['id', 'machine_code', 'machine_name', 'location_id', 'is_active'], page: $page)
+                ->appends($queryParameters);
+            $locations = Location::query()
+                ->orderBy('location_name')
+                ->get(['id', 'location_name']);
         } catch (\Throwable $throwable) {
             report($throwable);
             $loadError = true;
-            $loadErrorMessage = 'Terjadi kendala saat memuat data mesin. Silakan coba kembali.';
+            $loadErrorMessage = 'Data mesin belum dapat dimuat. Silakan coba lagi.';
+
+            $machines = new LengthAwarePaginator(
+                [],
+                0,
+                10,
+                $page,
+                ['path' => $request->url()],
+            );
+            $machines->appends($queryParameters);
+            $locations = collect();
         }
 
-        return view('pages.breakdown.index', [
-            'actorName' => $this->primeAuth->name($request),
-            'role' => $this->primeAuth->role($request),
-            'machines' => $machines,
-            'locations' => $locations,
-            'filters' => $filters,
-            'hasFilters' => $hasFilters,
+        $machineRows = $machines->through(fn (Machine $machine): array => $this->machineRow($machine));
+
+        return Inertia::render('Breakdown/MachinePicker', [
+            'machines' => $machineRows->items(),
+            'machinesPagination' => $machineRows->toArray(),
+            'locations' => $locations->map(fn (Location $location): array => [
+                'id' => (int) $location->id,
+                'name' => (string) $location->location_name,
+            ])->values()->all(),
             'loadError' => $loadError,
             'loadErrorMessage' => $loadErrorMessage,
+            'flash' => [
+                'success' => session('flash_success'),
+                'error' => session('flash_error'),
+            ],
         ]);
     }
 
-    public function create(Request $request, Machine $machine): View|RedirectResponse
+    /**
+     * Membungkus baris mesin agar paginator tidak kehilangan metadata saat
+     * konversi koleksi menjadi array.
+     *
+     * @return array<string, mixed>
+     */
+    private function machineRow(Machine $machine): array
+    {
+        return [
+            'id' => (int) $machine->id,
+            'code' => (string) $machine->machine_code,
+            'name' => (string) $machine->machine_name,
+            'location' => (string) ($machine->location?->location_name ?? '-'),
+            'locationId' => (int) ($machine->location_id ?? 0),
+            'isActive' => (bool) $machine->is_active,
+            'openCount' => (int) ($machine->breakdown_open_count ?? 0),
+            'inputUrl' => route('machines.breakdown-input', $machine),
+        ];
+    }
+
+    public function create(Request $request, Machine $machine): InertiaResponse|RedirectResponse
     {
         if (! $machine->is_active) {
             return redirect()
@@ -106,12 +156,34 @@ class BreakdownInputController extends Controller
         $machine->load('location');
         $context = $this->breakdownService->inputContext($machine);
 
-        return view('pages.breakdown.input', [
-            'actorName' => $this->primeAuth->name($request),
-            'role' => $this->primeAuth->role($request),
-            'machine' => $machine,
-            'parts' => $context['parts'],
-            'tempMedia' => collect($request->session()->get($this->tempSessionKey($machine), [])),
+        // Halaman Input Breakdown kini dirender Inertia/Vuetify. Controller tetap
+        // memakai service, validasi, media, dan session media yang sama dengan
+        // alur Blade agar perilaku bisnis existing tidak berubah.
+        return Inertia::render('Breakdown/Create', [
+            'machine' => [
+                'code' => (string) $machine->machine_code,
+                'name' => (string) $machine->machine_name,
+                'location' => (string) ($machine->location?->location_name ?? '-'),
+                'isActive' => (bool) $machine->is_active,
+            ],
+            'parts' => $context['parts']->map(fn (PmChecksheetPart $part): array => [
+                'id' => (int) $part->id,
+                'name' => (string) $part->part_name,
+            ])->values()->all(),
+            'tempMedia' => collect($request->session()->get($this->tempSessionKey($machine), []))
+                ->map(fn (array $media): array => [
+                    'id' => (string) ($media['id'] ?? ''),
+                    'file_name' => (string) ($media['file_name'] ?? ''),
+                    'file_type' => (string) ($media['file_type'] ?? ''),
+                    'file_size' => (int) ($media['file_size'] ?? 0),
+                ])->values()->all(),
+            'storeUrl' => route('breakdown-input.store', $machine),
+            'uploadUrl' => route('breakdown-media.upload'),
+            'backUrl' => route('machines.show', $machine),
+            'flash' => [
+                'success' => session('flash_success'),
+                'error' => session('flash_error'),
+            ],
         ]);
     }
 
@@ -149,7 +221,7 @@ class BreakdownInputController extends Controller
 
         return redirect()
             ->route('machines.show', $machine)
-            ->with('flash_success', 'Breakdown OPEN berhasil dibuat.');
+            ->with('flash_success', 'Laporan breakdown berhasil disimpan.');
     }
 
     public function uploadMedia(UploadBreakdownMediaRequest $request): JsonResponse

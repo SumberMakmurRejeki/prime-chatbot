@@ -103,12 +103,14 @@ function csrfToken(): string {
 
 .operator-header__brand {
     display: flex;
+    flex: 1 1 auto;
     min-width: 0;
     align-items: baseline;
     gap: 6px;
 }
 
 .operator-brand {
+    flex: 0 0 auto;
     font-family: var(--v-font-heading);
     font-size: 0.95rem;
     font-weight: 600;
@@ -125,6 +127,8 @@ function csrfToken(): string {
 }
 
 .operator-account {
+    flex: 0 0 auto;
+    min-width: 44px;
     min-height: 44px;
     gap: 8px;
     padding-inline: 8px;
@@ -178,6 +182,13 @@ function csrfToken(): string {
 }
 .operator-main :deep(:is(input, textarea, select, button, [tabindex])) {
     scroll-margin-block: 80px 120px;
+}
+
+@media (max-width: 599px) {
+    /* Nama lengkap tetap menjadi accessible name lewat aria-label tombol. */
+    .operator-account__name {
+        display: none;
+    }
 }
 
 @media (min-width: 720px) {

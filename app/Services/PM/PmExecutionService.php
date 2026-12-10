@@ -39,6 +39,7 @@ class PmExecutionService
         protected PmActionService $actionService,
         protected LifecyclePolicy $lifecyclePolicy,
         protected PmContextualResultService $contextualResultService,
+        protected PmExecutionPartNoteService $partNoteService,
     ) {}
 
     /**
@@ -116,6 +117,7 @@ class PmExecutionService
         $mediaByItem = [];
         $historicalMediaByPart = [];
         $unassignedMedia = [];
+        $mediaByExecutionPart = [];
 
         if ($execution?->hasV2Definition()) {
             $validItemIds = [];
@@ -137,6 +139,15 @@ class PmExecutionService
                 $partId = $media->pm_checksheet_part_id !== null
                     ? (int) $media->pm_checksheet_part_id
                     : null;
+                $executionPartId = $media->pm_execution_part_id !== null
+                    ? (int) $media->pm_execution_part_id
+                    : null;
+
+                if ($execution->usesPartDocumentation() && $executionPartId !== null) {
+                    $mediaByExecutionPart[$executionPartId][] = $media;
+
+                    continue;
+                }
 
                 if ($itemId !== null && isset($validItemIds[$itemId])) {
                     $mediaByItem[$itemId][] = $media;
@@ -178,6 +189,7 @@ class PmExecutionService
                     'operator_id' => (int) $execution->operator_id,
                     'operator_name' => $execution->operator_name_snapshot,
                     'definition_version' => $execution->hasV2Definition() ? 'v2' : 'legacy',
+                    'notes_contract' => $execution->usesPartDocumentation() ? 'part_v1' : 'previous',
                 ],
                 'checksheet' => [
                     'code' => $execution?->definition_snapshot_at !== null
@@ -192,6 +204,7 @@ class PmExecutionService
             'media_by_item' => $mediaByItem,
             'historical_media_by_part' => $historicalMediaByPart,
             'unassigned_media' => $unassignedMedia,
+            'media_by_execution_part' => $mediaByExecutionPart,
         ];
     }
 
@@ -211,9 +224,13 @@ class PmExecutionService
                 ->with('actionResults')
                 ->orderBy('id')
                 ->get();
+            $executionParts = $execution->usesPartDocumentation()
+                ? $execution->parts()->orderBy('position')->orderBy('id')->get()->keyBy('id')
+                : collect();
 
             $rows = $items->map(fn (PmExecutionItem $item): array => [
                 'part_id' => $item->pm_checksheet_part_id !== null ? (int) $item->pm_checksheet_part_id : null,
+                'execution_part_id' => $item->pm_execution_part_id !== null ? (int) $item->pm_execution_part_id : null,
                 'part_name' => (string) $item->part_name_snapshot,
                 'key' => (string) $item->id,
                 'name' => (string) $item->standard_name_snapshot,
@@ -234,7 +251,9 @@ class PmExecutionService
                 'warning_message' => $item->warning_message,
                 'is_warning' => (bool) $item->is_warning,
                 'standard_note' => $item->standard_note,
-                'note' => $item->note,
+                'note' => $execution->usesPartDocumentation()
+                    ? $executionParts->get($item->pm_execution_part_id)?->note
+                    : $item->note,
                 'definition_version' => $item->hasV2Definition() ? 'v2' : 'legacy',
                 'contextual' => $item->isFrozenContextual()
                     ? $this->contextualResultService->present($item, $item->actionResults)
@@ -291,6 +310,7 @@ class PmExecutionService
                     'action_value' => $item?->action_value !== null ? strtoupper((string) $item->action_value) : null,
                     'number_value' => $item?->number_value,
                     'warning_message' => $item?->warning_message,
+                    'is_warning' => (bool) ($item?->is_warning ?? false),
                     'note' => $item?->note,
                 ];
             }
@@ -314,22 +334,27 @@ class PmExecutionService
         foreach ($rows as $row) {
             $index = count($groups) - 1;
             $current = $index >= 0 ? $groups[$index] : null;
+            $executionPartId = $row['execution_part_id'] ?? null;
 
             if ($current === null
-                || $current['part_id'] !== $row['part_id']
-                || $current['name'] !== $row['part_name']
+                || ($executionPartId !== null
+                    ? ($current['execution_part_id'] ?? null) !== $executionPartId
+                    : ($current['part_id'] !== $row['part_id'] || $current['name'] !== $row['part_name']))
             ) {
                 $groups[] = [
                     'part_id' => $row['part_id'],
+                    'execution_part_id' => $executionPartId,
                     'name' => $row['part_name'],
                     'note' => $row['note'],
-                    'note_key' => $row['part_id'] !== null ? (string) $row['part_id'] : 'item'.$row['key'],
+                    'note_key' => $executionPartId !== null
+                        ? (string) $executionPartId
+                        : ($row['part_id'] !== null ? (string) $row['part_id'] : 'item'.$row['key']),
                     'items' => [],
                 ];
                 $index = count($groups) - 1;
             }
 
-            unset($row['part_id'], $row['part_name'], $row['note']);
+            unset($row['part_id'], $row['execution_part_id'], $row['part_name'], $row['note']);
             $groups[$index]['items'][] = $row;
         }
 
@@ -629,6 +654,16 @@ class PmExecutionService
         array $standardNotes,
         bool $confirmMaintenanceNone,
     ): PmExecution {
+        $usesPartDocumentation = $execution->usesPartDocumentation();
+
+        if ($usesPartDocumentation && $standardNotes !== []) {
+            throw ValidationException::withMessages([
+                'standard_notes' => 'Catatan tersedia pada bagian mesin.',
+            ]);
+        }
+
+        $canonicalPartNotes = $usesPartDocumentation ? $partNotes : [];
+        $partNotes = $usesPartDocumentation ? [] : $partNotes;
         $items = PmExecutionItem::query()
             ->where('pm_execution_id', $execution->id)
             ->orderBy('id')
@@ -682,6 +717,7 @@ class PmExecutionService
             $items,
             $contextualValues,
             $standardNotes,
+            $partNotes,
             $resultsByItem,
             $submitting,
             $confirmMaintenanceNone,
@@ -843,10 +879,11 @@ class PmExecutionService
             ], $newState['number'] === null ? null : (float) $newState['number']);
             $newState['warning'] = (bool) $warning['is_warning'];
             $newState['warning_message'] = $warning['warning_message'] !== null ? trim((string) $warning['warning_message']) : null;
-            $noteKey = $item->pm_checksheet_part_id !== null ? (string) $item->pm_checksheet_part_id : 'item'.$item->id;
+
+            $noteKey = $this->partNoteKey($item);
             if (array_key_exists($noteKey, $partNotes)) {
-                $note = trim((string) $partNotes[$noteKey]);
-                $newState['note'] = $note === '' ? null : $note;
+                $newNote = trim((string) $partNotes[$noteKey]);
+                $newState['note'] = $newNote === '' ? null : $newNote;
             }
 
             if ($oldState !== $newState) {
@@ -894,6 +931,16 @@ class PmExecutionService
             }
         }
 
+        if ($usesPartDocumentation) {
+            $partChanges = $this->partNoteService->apply(
+                $execution,
+                $canonicalPartNotes,
+                $submitting ? 'Operator: Submit PM' : 'Operator: Simpan Draft',
+            );
+            $changes = array_merge($changes, $partChanges);
+            $changed = $changed || $partChanges !== [];
+        }
+
         if ($submitting && $execution->status !== 'in_progress') {
             throw ValidationException::withMessages(['machine' => 'PM sudah disubmit dan menunggu review.']);
         }
@@ -938,6 +985,7 @@ class PmExecutionService
         Collection $items,
         array $contextualValues,
         array $standardNotes,
+        array $partNotes,
         Collection $resultsByItem,
         bool $submitting,
         bool $confirmMaintenanceNone,
@@ -949,7 +997,15 @@ class PmExecutionService
                 ]);
             }
 
-            if (! $submitting || ! $item->isFrozenContextual()) {
+            if ($item->isFrozenContextual()) {
+                $noteKey = $this->partNoteKey($item);
+                if (array_key_exists($noteKey, $partNotes)) {
+                    throw ValidationException::withMessages([
+                        "part_notes.{$noteKey}" => 'Catatan bagian ini tidak dapat diubah.',
+                    ]);
+                }
+            }
+            if (! $item->isFrozenContextual()) {
                 continue;
             }
 
@@ -960,6 +1016,10 @@ class PmExecutionService
                 ]);
             }
 
+            if (! $submitting) {
+                continue;
+            }
+
             $this->contextualResultService->validateSubmitCandidate(
                 $item,
                 $entry,
@@ -967,6 +1027,11 @@ class PmExecutionService
                 $confirmMaintenanceNone,
             );
         }
+    }
+
+    private function partNoteKey(PmExecutionItem $item): string
+    {
+        return $item->pm_checksheet_part_id !== null ? (string) $item->pm_checksheet_part_id : 'item'.$item->id;
     }
 
     private function assertExpectedRevision(PmExecution $execution, int $expectedRevision): void
@@ -1774,6 +1839,7 @@ class PmExecutionService
             'status' => 'in_progress',
             'started_at' => now(),
             'checksheet_id_snapshot' => $v2Start ? $scheduleDate->schedule?->checksheetMachine?->pm_checksheet_id : null,
+            'notes_contract' => $v2Start ? PmExecution::NOTES_CONTRACT_PART : null,
             ...$this->resolveTransactionIdentitySnapshots($machine, $scheduleDate),
         ]);
 
@@ -1803,6 +1869,36 @@ class PmExecutionService
             throw ValidationException::withMessages([
                 'machine' => 'Part atau standard checksheet belum tersedia.',
             ]);
+        }
+
+        if ($execution->usesPartDocumentation()) {
+            $executionPartIds = [];
+
+            foreach ($rows as &$row) {
+                $partId = $row['pm_checksheet_part_id'] ?? null;
+
+                if ($partId === null || (int) $partId <= 0) {
+                    throw ValidationException::withMessages([
+                        'machine' => 'Bagian mesin pada checksheet tidak valid.',
+                    ]);
+                }
+
+                $partId = (int) $partId;
+
+                if (! isset($executionPartIds[$partId])) {
+                    $part = $execution->parts()->create([
+                        'part_id_snapshot' => $partId,
+                        'part_name_snapshot' => $row['part_name_snapshot'],
+                        'position' => count($executionPartIds) + 1,
+                    ]);
+
+                    $executionPartIds[$partId] = $part->id;
+                }
+
+                $row['pm_execution_part_id'] = $executionPartIds[$partId];
+            }
+
+            unset($row);
         }
 
         PmExecutionItem::query()->insert($this->definitionRowsForInsert($rows));

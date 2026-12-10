@@ -10,6 +10,7 @@ import { compileScript, parse } from 'vue/compiler-sfc';
 
 import {
     buildCandidateApplyRequest,
+    buildScheduleReviewSummary,
     candidateErrorStep,
     candidateRangeGuidance,
     candidateStandardSummary,
@@ -469,13 +470,13 @@ test('Motor Servo copy preserves six Standard configurations without shared iden
 
 test('Step 6 create and unchanged Edit keep a single Simpan checksheet action', () => {
     const create = resolveStep6Action({ isCreate: true });
-    assert.equal(create.label, 'Simpan checksheet');
+    assert.equal(create.label, 'Simpan Checksheet');
     assert.equal(create.mode, 'post');
     assert.equal(create.disabled, false);
     assert.equal(create.reloadVisible, false);
 
     const unchanged = resolveStep6Action({ isCreate: false, scheduleChanged: false, newMachineSelected: false });
-    assert.equal(unchanged.label, 'Simpan checksheet');
+    assert.equal(unchanged.label, 'Simpan Perubahan');
     assert.equal(unchanged.mode, 'put');
     assert.equal(unchanged.disabled, false);
     assert.equal(unchanged.reloadVisible, false);
@@ -488,7 +489,7 @@ test('Step 6 zero-impact and new-machine previews apply through the same primary
         previewToken: 'token-zero',
         previewMatchesSchedule: true,
     });
-    assert.equal(zero.label, 'Simpan & terapkan jadwal');
+    assert.equal(zero.label, 'Simpan Perubahan');
     assert.equal(zero.mode, 'apply');
     assert.equal(zero.disabled, false);
     assert.equal(zero.reloadVisible, false);
@@ -499,7 +500,7 @@ test('Step 6 zero-impact and new-machine previews apply through the same primary
         previewToken: 'token-new-machine',
         previewMatchesSchedule: true,
     });
-    assert.equal(newMachine.label, 'Simpan & terapkan jadwal');
+    assert.equal(newMachine.label, 'Simpan Perubahan');
     assert.equal(newMachine.mode, 'apply');
     assert.equal(newMachine.disabled, false);
 });
@@ -511,7 +512,7 @@ test('Step 6 stale preview never applies from token presence alone', () => {
         previewToken: 'token-stale',
         previewMatchesSchedule: false,
     });
-    assert.equal(stale.label, 'Simpan & terapkan jadwal');
+    assert.equal(stale.label, 'Simpan Perubahan');
     assert.equal(stale.disabled, true);
     assert.equal(stale.reloadVisible, true);
     assert.match(stale.reason, /Muat ulang pratinjau/);
@@ -545,7 +546,98 @@ test('Step 6 conflict and unresolved block apply while reload stays available', 
     });
     assert.equal(unresolved.disabled, true);
     assert.equal(unresolved.reloadVisible, true);
-    assert.match(unresolved.reason, /belum memiliki tanggal awal operasional/i);
+    assert.match(unresolved.reason, /Tanggal mulai PM belum ditentukan/);
+});
+
+test('Ringkasan Step 6 memakai konfigurasi dan dampak dari backend', () => {
+    const summary = buildScheduleReviewSummary({
+        scheduleChanged: true,
+        originalSchedule: { frequency_type: 'daily', weekly_days: [], monthly_day: null },
+        schedule: { frequency_type: 'weekly', weekly_days: [1], monthly_day: null },
+        machineCount: 12,
+        preview: {
+            status: 'normal',
+            counts: { created: 4, restored: 1, removed: 100, retained: 2, protected: 0, conflict: 0 },
+        },
+    });
+
+    assert.deepEqual(summary.configuration, {
+        frequency: 'Harian → Mingguan',
+        routine: 'Setiap Senin',
+        machines: '12 mesin',
+        status: 'Aktif',
+    });
+    assert.equal(summary.cancellations, '100 jadwal lama akan dibatalkan.');
+    assert.equal(summary.unchanged, false);
+    assert.equal(summary.blocking, '');
+    assert.equal(summary.reassurance, 'PM yang sedang dikerjakan tetap bisa dilanjutkan. Riwayat PM tetap tersimpan.');
+});
+
+test('Ringkasan Step 6 menjelaskan kondisi tetap sama, konflik, dan unresolved', () => {
+    const unchanged = buildScheduleReviewSummary({ scheduleChanged: false, newMachineSelected: false });
+    assert.equal(unchanged.unchanged, true);
+    assert.equal(unchanged.blocking, '');
+
+    const conflict = buildScheduleReviewSummary({
+        scheduleChanged: true,
+        preview: { status: 'conflict', counts: { conflict: 2 } },
+    });
+    assert.equal(conflict.unchanged, false);
+    assert.equal(conflict.blocking, '2 tanggal berbenturan dengan jadwal atau data histori yang dilindungi. Sesuaikan jadwal, lalu periksa ulang.');
+
+    const unresolved = buildScheduleReviewSummary({
+        scheduleChanged: true,
+        preview: { status: 'unresolved', counts: {} },
+    });
+    assert.equal(unresolved.blocking, 'Tanggal mulai PM belum ditentukan. Atur tanggal mulai PM pada pengaturan jadwal.');
+
+    const stale = buildScheduleReviewSummary({
+        scheduleChanged: true,
+        preview: { status: 'normal', counts: { removed: 8, protected: 2 } },
+        previewMatchesSchedule: false,
+    });
+    assert.equal(stale.blocking, 'Jadwal PM sudah berubah. Periksa ulang sebelum menyimpan.');
+    assert.equal(stale.cancellations, '');
+    assert.equal(stale.reassurance, '');
+
+    const failed = buildScheduleReviewSummary({ scheduleChanged: true, previewError: 'network' });
+    assert.equal(failed.blocking, 'Jadwal belum bisa diperiksa. Coba lagi.');
+
+    const loading = buildScheduleReviewSummary({ scheduleChanged: true, previewBusy: true });
+    assert.equal(loading.unchanged, false);
+});
+
+test('Ringkasan Step 6 menampilkan aktivasi dan mesin baru tanpa menghitung tanggal', () => {
+    const summary = buildScheduleReviewSummary({
+        newMachineSelected: true,
+        persistedActive: false,
+        targetActive: true,
+        machineCount: 13,
+        newMachineCount: 1,
+        schedule: { frequency_type: 'monthly', monthly_day: 5 },
+        preview: { status: 'normal', counts: { created: 2 } },
+    });
+
+    assert.equal(summary.configuration.status, 'Nonaktif → Aktif');
+    assert.equal(summary.configuration.machines, '13 mesin · 1 mesin baru');
+    assert.equal(summary.configuration.routine, 'Setiap tanggal 5');
+    assert.equal(summary.unchanged, false);
+    assert.equal(summary.cancellations, '');
+    assert.equal(summary.reassurance, '');
+});
+
+test('Perubahan hari rutin tidak mengulang label frekuensi dan tetap menunjukkan perlindungan pekerjaan', () => {
+    const summary = buildScheduleReviewSummary({
+        scheduleChanged: true,
+        originalSchedule: { frequency_type: 'weekly', weekly_days: [1] },
+        schedule: { frequency_type: 'weekly', weekly_days: [5] },
+        preview: { status: 'normal', counts: { protected: 1 } },
+    });
+
+    assert.equal(summary.configuration.frequency, 'Mingguan');
+    assert.equal(summary.configuration.routine, 'Setiap Jumat');
+    assert.equal(summary.cancellations, '');
+    assert.match(summary.reassurance, /Riwayat PM tetap tersimpan/);
 });
 
 test('Step 6 primary is disabled while processing in every mode', () => {
@@ -597,9 +689,13 @@ function mountCandidatePage(t, pagePath, props) {
     const root = document.createElement('div');
     document.body.append(root);
     const app = createApp(module.exports.default);
-    for (const name of 'VAlert VAutocomplete VCard VCardActions VCardItem VCardText VCardTitle VCheckbox VChip VDataTableServer VDateInput VDialog VExpansionPanel VExpansionPanels VExpansionPanelText VExpansionPanelTitle VIcon VList VListItem VListItemSubtitle VListItemTitle VNumberInput VPagination VProgressCircular VProgressLinear VSpacer VStepper VTextarea VTextField'.split(' ')) {
+    for (const name of 'VAlert VAutocomplete VCard VCardActions VCardItem VCardText VCardTitle VCheckbox VChip VDataTableServer VDateInput VDialog VExpansionPanel VExpansionPanels VExpansionPanelText VExpansionPanelTitle VIcon VList VListItem VListItemSubtitle VListItemTitle VNumberInput VPagination VProgressCircular VProgressLinear VSpacer VStepper VTabs VTab VTextarea VTextField'.split(' ')) {
         app.component(name, passSlots);
     }
+    app.component('VVirtualScroll', {
+        props: ['items', 'itemKey', 'itemHeight'],
+        setup: (field, { slots }) => () => (field.items ?? []).flatMap((item) => slots.default?.({ item, itemRef: () => {} }) ?? []),
+    });
     app.component('VBtn', {
         props: ['type', 'disabled'],
         setup: (field, { slots }) => () => h('button', { type: field.type ?? 'button', disabled: field.disabled }, slots.default?.()),
@@ -676,7 +772,7 @@ for (const targetActive of [true, false]) {
         assert.equal(preview.body.is_active, targetActive);
         preview.complete('reviewed');
         await flushPreview();
-        wizard.button('Simpan & terapkan jadwal').click();
+        wizard.button('Simpan Perubahan').click();
 
         assert.deepEqual(wizard.applies.map(({ is_active, wizard_payload, token }) => ({ is_active, wizard_payload, token })), [{
             is_active: targetActive, wizard_payload: preview.body.wizard_payload, token: 'reviewed',
@@ -690,7 +786,7 @@ test('Changing the reactive status draft invalidates an available Preview before
     await openSchedulePreview(wizard);
     wizard.previews[0].complete('active-token');
     await flushPreview();
-    const apply = wizard.button('Simpan & terapkan jadwal');
+    const apply = wizard.button('Simpan Perubahan');
     assert.equal(apply.disabled, false);
 
     wizard.draft.is_active = '0';
@@ -706,11 +802,11 @@ test('A delayed Active Preview cannot become applicable after the target status 
     wizard.draft.is_active = '0';
     wizard.previews[0].complete('late-active-token');
     await flushPreview();
-    assert.equal(wizard.button('Simpan & terapkan jadwal').disabled, true);
+    assert.equal(wizard.button('Simpan Perubahan').disabled, true);
     wizard.button('Muat ulang pratinjau').click();
     wizard.previews[1].complete('inactive-token');
     await flushPreview();
-    wizard.button('Simpan & terapkan jadwal').click();
+    wizard.button('Simpan Perubahan').click();
     assert.deepEqual(wizard.applies.map(({ token }) => token), ['inactive-token']);
     await flushPreview();
 });
@@ -729,7 +825,7 @@ test('A delayed Preview A cannot replace the token from the newer Preview B', as
     older.complete('late-active-token');
     await flushPreview();
 
-    wizard.button('Simpan & terapkan jadwal').click();
+    wizard.button('Simpan Perubahan').click();
     assert.deepEqual(wizard.applies.map(({ token }) => token), ['inactive-token']);
     await flushPreview();
 });

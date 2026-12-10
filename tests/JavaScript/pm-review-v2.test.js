@@ -11,6 +11,7 @@ import {
     jakartaLocalToUtcIso,
     hasSparseChanges,
     isMixedContextual,
+    partNoteLocked,
     selectIndexLocation,
     toggleMaintenanceSelection,
     validateEditDraft,
@@ -346,6 +347,66 @@ test('Sparse catatan: tidak berubah dihilangkan, catatan kosong eksplisit mengha
         submitted_at: '2026-12-02T09:05:00.000Z',
         standard_notes: { 33: '' },
     });
+});
+
+test('Part note disiarkan hanya saat berubah dan dikunci pada identitas Part', () => {
+    const baseline = createEditBaseline([
+        part('p1', 21, [numeric(33, '3.50')], { partNote: 'Catatan Part awal' }),
+        part('p2', null, [numeric(34, '3.50')], { partNote: 'Catatan tanpa identitas' }),
+    ], '2026-12-02T16:01', 'Catatan review awal');
+    const draft = createEditDraft(baseline);
+
+    // Ahli Part hanya dikunci ke pId numerik; Part tanpa pId tidak punya
+    // jalur backend dan tidak boleh menerima field catatan.
+    assert.equal(draft.partNotes[21], 'Catatan Part awal');
+    assert.deepEqual(draft.partNotes, { 21: 'Catatan Part awal' });
+
+    // Unchanged dan Part tanpa pId tidak mengeluarkan field apa pun.
+    assert.deepEqual(buildEditPayload(draft, baseline, 7, 'Koreksi catatan Part'), {
+        expected_revision: 7,
+        change_note: 'Koreksi catatan Part',
+    });
+
+    draft.partNotes[21] = '  Catatan Part baru  ';
+    assert.deepEqual(buildEditPayload(draft, baseline, 2, 'Koreksi catatan Part'), {
+        expected_revision: 2,
+        change_note: 'Koreksi catatan Part',
+        part_notes: { 21: 'Catatan Part baru' },
+    });
+    assert.equal(hasSparseChanges(buildEditPayload(draft, baseline, 2, '')), true);
+
+    // Spasi-only dianggap belum berubah, agar tidak memicu penulisan
+    // yang berlaku faktanya sama.
+    draft.partNotes[21] = '   ';
+    assert.deepEqual(buildEditPayload(draft, baseline, 2, ''), {
+        expected_revision: 2,
+        change_note: '',
+        part_notes: { 21: '' },
+    });
+});
+
+test('part_notes dihilangkan untuk Part yang memuat Standard contextual', () => {
+    const baseline = createEditBaseline([
+        part('lock', 31, [contextual(101, { condition: null, maintenance: null })], { partNote: 'Catatan historis terkunci' }),
+        part('open', 32, [numeric(102, '3.50')], { partNote: 'Catatan biasa' }),
+    ], '2026-12-02T16:01', '');
+    const draft = createEditDraft(baseline);
+
+    // Part contextual tidak di-seed pada draft, sehingga tetap read-only.
+    assert.deepEqual(draft.partNotes, { 32: 'Catatan biasa' });
+    assert.equal(partNoteLocked(baseline.parts[0]), true);
+    assert.equal(partNoteLocked(baseline.parts[1]), false);
+
+    // Payload tidak membawa part_notes sama sekali: Part terkunci tidak boleh
+    // terkirim, dan Part lain belum berubah sehingga sparse.
+    draft.partNotes[31] = 'Percobaan';
+    const payload = buildEditPayload(draft, baseline, 7, 'Koreksi catatan');
+    assert.equal('part_notes' in payload, false);
+
+    // Perubahan pada Part lain tetap dikirim secara sparse.
+    draft.partNotes[32] = 'Catatan diperbarui';
+    const changed = buildEditPayload(draft, baseline, 7, 'Koreksi catatan');
+    assert.deepEqual(changed.part_notes, { 32: 'Catatan diperbarui' });
 });
 
 test('Dirty dan validasi klien memakai path error backend', () => {

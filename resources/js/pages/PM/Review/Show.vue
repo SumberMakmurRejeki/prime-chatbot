@@ -31,6 +31,10 @@ const execution = computed(() => props.value.execution);
 const actions = computed(() => props.value.actions);
 const summary = computed(() => props.value.summary);
 const machineName = computed(() => execution.value.identity?.machineName ?? 'Data historis tidak tersedia (legacy)');
+
+// Pada part_v1 media Part adalah dokumentasi canonical per Part; label
+// historis hanya berlaku untuk kontrak previous.
+const usesPartDocumentation = computed(() => execution.value.notesContract === 'part_v1');
 const checksheetText = computed(() => (
     execution.value.checksheet === null
         ? 'Checksheet historis tidak tersedia'
@@ -502,7 +506,7 @@ function reloadLatest(): void {
                             <div class="space-y-3">
                                 <p v-if="part.description" class="break-words text-sm text-prime-muted">{{ part.description }}</p>
                                 <p v-if="part.partNote !== null && part.partNote.trim() !== ''" class="break-words text-sm">
-                                    <span class="font-medium">Catatan Part:</span> {{ part.partNote }}
+                                    <span class="font-medium">{{ usesPartDocumentation ? 'Catatan bagian:' : 'Catatan Part:' }}</span> {{ part.partNote }}
                                 </p>
 
                                 <div class="divide-y divide-prime-border">
@@ -597,9 +601,9 @@ function reloadLatest(): void {
                                 </div>
 
                                 <div v-if="!warningOnly && (part.historicalMedia ?? []).length > 0">
-                                    <h4 class="text-xs font-medium text-prime-muted">Dokumentasi historis Part</h4>
-                                    <p class="mb-2 text-xs text-prime-muted">Lampiran lama tanpa identitas Standard yang dapat dipastikan.</p>
-                                    <ReviewMediaGrid :media="part.historicalMedia ?? []" :label="`Dokumentasi historis ${part.name}`" @open="openMedia" />
+                                    <h4 class="text-xs font-medium text-prime-muted">{{ usesPartDocumentation ? 'Dokumentasi bagian' : 'Dokumentasi historis Part' }}</h4>
+                                    <p v-if="!usesPartDocumentation" class="mb-2 text-xs text-prime-muted">Lampiran lama tanpa identitas Standard yang dapat dipastikan.</p>
+                                    <ReviewMediaGrid :media="part.historicalMedia ?? []" :label="`Dokumentasi ${part.name}`" @open="openMedia" />
                                 </div>
                             </div>
                         </template>

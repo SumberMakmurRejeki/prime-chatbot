@@ -17,9 +17,9 @@ use App\Services\PM\PmScheduleDateReconciler;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
+use Inertia\Testing\AssertableInertia as Assert;
 use Mockery;
 use Tests\TestCase;
 
@@ -1532,12 +1532,15 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
             ])
             ->get(route('master-checksheet.show', $checksheet->id));
 
-        $response->assertOk();
-        $response->assertSee('dormant', false);
-        $response->assertSee($this->machine->machine_code, false);
-        $response->assertSee($this->machine->machine_name, false);
-        $response->assertSee('Era schedule terakhir berstatus ended.', false);
-        $response->assertSee('Gunakan recommission eksplisit untuk memulai era baru.', false);
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Master/Checksheet/Show')
+            ->has('dormantAssignments', 1)
+            ->where('dormantAssignments.0.machine_code', $this->machine->machine_code)
+            ->where('dormantAssignments.0.machine_name', $this->machine->machine_name)
+            ->where('dormantAssignments.0.reason', 'Era schedule terakhir berstatus ended.')
+            ->where('dormantAssignments.0.instruction', 'Gunakan recommission eksplisit untuk memulai era baru.')
+            ->etc()
+        );
     }
 
     /**
@@ -1550,8 +1553,11 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
         $response = $this->actingAs($this->admin)
             ->get(route('master-checksheet.show', $checksheet->id));
 
-        $response->assertOk();
-        $response->assertDontSee('tidak diubah (dormant)', false);
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Master/Checksheet/Show')
+            ->where('dormantAssignments', [])
+            ->etc()
+        );
     }
 
     /**

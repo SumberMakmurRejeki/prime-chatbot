@@ -164,6 +164,26 @@ test('warning numeric mengikuti hasil saat ini dan mengabaikan nilai tidak valid
     assert.equal(assessNumericWarning({ ...range, minValue: null }, '3.1'), false);
 });
 
+test('numeric 0 dianggap lengkap dan tidak memunculkan warning range', () => {
+    const target = {
+        id: 7, name: 'Nol', inputType: 'number', selectionMode: 'single', required: true, actionOptions: [], selectedActions: [],
+        actionValue: null, numberValue: null, targetValue: 0, minValue: null, maxValue: null, unit: 'bar',
+        warningMessage: null, isWarning: false, standardNote: null, description: null, contextual: null, media: [],
+    };
+    // Target 0: nilai 0 adalah jawaban lengkap tanpa warning; jawaban 2 memunculkan warning.
+    const form = createExecutorForm([{ id: 1, key: 'p', name: 'P', description: null, note: null, standards: [target], historicalMedia: [] }]);
+    form.numbers['7'] = '0';
+    assert.equal(isStandardComplete(target, form), true);
+    assert.equal(assessNumericWarning(target, '0'), false);
+    assert.equal(assessNumericWarning(target, '2'), true);
+
+    // Range meliputi 0: warning non-blocking tetap false pada batas bawah.
+    const range = { ...target, id: 8, inputType: 'range', targetValue: null, minValue: -1, maxValue: 2 };
+    assert.equal(assessNumericWarning(range, '0'), false);
+    assert.equal(assessNumericWarning(range, '2.1'), true);
+    assert.equal(assessNumericWarning(range, '-1'), false);
+});
+
 
 
 test('progress memakai rasio aktual untuk fill dan tidak pernah penuh sebelum lengkap', () => {
@@ -202,13 +222,16 @@ test('media dokumentasi tidak mempengaruhi kelengkapan maupun payload jawaban', 
     );
 });
 
-test('payload tidak lagi membawa part_notes sehingga catatan Part historis tidak terhapus', () => {
+test('payload membawa part_notes kosong saat tidak ada Part yang diedit', () => {
     const standard = contextual(1, [action(10)], [action(20)]);
     const parts = [part([standard])];
     const form = createExecutorForm(parts);
 
     const payload = buildExecutorPayload(parts, form, 3, 4);
-    assert.equal(Object.hasOwn(payload, 'part_notes'), false);
+    // part_notes tetap ada sebagai kontrak sparse; kosong karena tidak ada
+    // Part yang diedit, sehingga catatan Part historis tidak ikut terkirim.
+    assert.equal(Object.hasOwn(payload, 'part_notes'), true);
+    assert.deepEqual(payload.part_notes, {});
     assert.equal(Object.hasOwn(payload.standard_notes, '1'), true);
     assert.equal(payload.standard_notes['1'], '');
 });

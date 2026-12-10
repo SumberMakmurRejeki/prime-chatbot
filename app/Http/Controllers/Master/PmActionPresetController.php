@@ -22,8 +22,11 @@ class PmActionPresetController extends Controller
                 ->whereHas('actions', fn ($actions) => $actions->where('pm_actions.category', 'condition'))
                 ->whereDoesntHave('actions', fn ($actions) => $actions->where('pm_actions.category', '!=', 'condition')))
             ->when($request->filled('search'), fn ($query) => $query->where('preset_name', 'like', '%'.$request->string('search').'%'))
+            // preset_name sudah unik; id menjadi tie-breaker deterministik bila keunikan itu kelak dilonggarkan.
             ->orderBy('preset_name')
-            ->paginate(10)
+            ->orderBy('id')
+            // Halaman Preset memakai parameter sendiri agar independen dari `page` Daftar Action.
+            ->paginate(10, ['*'], 'preset_page')
             ->through(fn (PmActionPreset $preset): array => [
                 'id' => $preset->id,
                 'preset_name' => $preset->preset_name,

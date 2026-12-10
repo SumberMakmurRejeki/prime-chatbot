@@ -1,5 +1,5 @@
 import type { PageProps } from '@inertiajs/core';
-import type { AuthProps, NotificationEndpoints } from '../../../types';
+import type { AuthProps, NotesContract, NotificationEndpoints } from '../../../types';
 
 /**
  * Tipe dan serialisasi lokal PM Review.
@@ -86,6 +86,7 @@ export interface ReviewExecution {
     approvedAt: string | null;
     approvedByName: string | null;
     reviewNote: string | null;
+    notesContract?: NotesContract;
 }
 
 export interface ReviewActionOption {
@@ -148,11 +149,15 @@ export interface ReviewStandard {
     standardNote: string | null;
     warning: { active: boolean; message: string | null };
     media?: ReviewMedia[];
+    canManageStandardNotes?: boolean;
+    canManagePartDocumentation?: boolean;
+    canUploadPartMedia?: boolean;
 }
 
 export interface ReviewPart {
     key: string;
     partId: number | null;
+    executionPartId?: number | null;
     name: string;
     description: string | null;
     partNote: string | null;
@@ -222,6 +227,7 @@ export interface ReviewEditDraft {
     legacyClear: Record<number, true>;
     contextual: Record<number, ReviewContextualEdit>;
     standardNotes: Record<number, string>;
+    partNotes: Record<number, string>;
     submittedAt: string;
     reviewNote: string;
 }
@@ -230,6 +236,7 @@ export interface ReviewEditBaseline {
     parts: ReviewPart[];
     submittedAt: string | null;
     reviewNote: string | null;
+    notesContract: NotesContract;
 }
 
 export interface ReviewUpdateItem {
@@ -251,6 +258,7 @@ export interface ReviewUpdatePayload {
     execution_contextual?: Record<number, ReviewContextualPatch>;
     execution_clear?: Record<number, 1>;
     standard_notes?: Record<number, string>;
+    part_notes?: Record<number, string>;
 }
 
 export type ReviewIndexLocationState =
@@ -333,8 +341,9 @@ export function createEditBaseline(
     parts: ReviewPart[],
     submittedAt: string | null,
     reviewNote: string | null,
+    notesContract: NotesContract = 'previous',
 ): ReviewEditBaseline {
-    return { parts, submittedAt, reviewNote };
+    return { parts, submittedAt, reviewNote, notesContract };
 }
 
 export function createEditDraft(baseline: ReviewEditBaseline): ReviewEditDraft {
@@ -344,13 +353,23 @@ export function createEditDraft(baseline: ReviewEditBaseline): ReviewEditDraft {
         legacyClear: {},
         contextual: {},
         standardNotes: {},
+        partNotes: {},
         submittedAt: baseline.submittedAt ?? '',
         reviewNote: baseline.reviewNote ?? '',
     };
 
     for (const part of baseline.parts) {
+        // Identitas catatan mengikuti kontrak: Execution Part ID beku pada
+        // part_v1, Master Part ID historis pada previous. Tanpa identitas
+        // yang valid catatan tetap tampil read-only tanpa jalur koreksi.
+        const partId = partNoteId(part, baseline.notesContract);
+        if (partId !== null && ! partNoteLocked(part, baseline.notesContract)) {
+            draft.partNotes[partId] = part.partNote ?? '';
+        }
         for (const standard of part.standards) {
-            draft.standardNotes[standard.id] = standard.standardNote ?? '';
+            if (baseline.notesContract === 'previous' && standard.definitionVersion === 'v2') {
+                draft.standardNotes[standard.id] = standard.standardNote ?? '';
+            }
             if (standard.result.kind === 'numeric') {
                 draft.numbers[standard.id] = standard.result.actual ?? '';
             } else if (standard.result.kind === 'legacyAction') {
@@ -381,6 +400,36 @@ export function isMixedContextual(standard: ReviewStandard): boolean {
     return standard.result.kind === 'contextual'
         && standard.result.condition_actions.length > 0
         && standard.result.maintenance_actions.length > 0;
+}
+
+/**
+ * Identitas catatan Part mengikuti kontrak penyimpanan: Execution Part ID
+ * beku untuk part_v1, Master Part ID historis untuk previous.
+ */
+export function partNoteId(
+    part: ReviewPart,
+    notesContract: NotesContract,
+): number | null {
+    return notesContract === 'part_v1'
+        ? part.executionPartId ?? null
+        : part.partId;
+}
+
+/**
+ * True apabila editor catatan Part dikunci. Pada part_v1 kunci mengikuti
+ * ketersediaan Execution Part ID, sehingga Part numeric, contextual, dan
+ * campuran dapat dikoreksi sama rata. Pada previous Part dengan Standard
+ * contextual tetap read-only mengikuti guard backend historis.
+ */
+export function partNoteLocked(
+    part: ReviewPart,
+    notesContract: NotesContract = 'previous',
+): boolean {
+    if (notesContract === 'part_v1') {
+        return part.executionPartId == null;
+    }
+
+    return part.standards.some((standard) => standard.result.kind === 'contextual');
 }
 
 /**
@@ -518,9 +567,29 @@ export function buildEditPayload(
             continue;
         }
         const current = (standard.standardNote ?? '').trim();
+        if (baseline.notesContract !== 'previous') {
+            continue;
+        }
         if (next !== current) {
             payload.standard_notes ??= {};
             payload.standard_notes[Number(standardId)] = next;
+        }
+    }
+    for (const partId of Object.keys(draft.partNotes)) {
+        const part = baseline.parts.find(
+            (candidate) => partNoteId(candidate, baseline.notesContract) === Number(partId),
+        );
+        if (part === undefined || partNoteLocked(part, baseline.notesContract)) {
+            continue;
+        }
+        // Backend memangkas catatan sebelum membandingkan dan menulis null
+        // untuk hasil kosong, jadi klien memakai normalisasi yang sama agar
+        // catatan spasi tidak dikirim sebagai koreksi.
+        const next = (draft.partNotes[Number(partId)] ?? '').trim();
+        const current = (part.partNote ?? '').trim();
+        if (next !== current) {
+            payload.part_notes ??= {};
+            payload.part_notes[Number(partId)] = next;
         }
     }
 
@@ -546,6 +615,7 @@ export function hasSparseChanges(payload: ReviewUpdatePayload): boolean {
         || nonEmpty(payload.execution_contextual)
         || nonEmpty(payload.execution_clear)
         || nonEmpty(payload.standard_notes)
+        || nonEmpty(payload.part_notes)
 }
 
 /**

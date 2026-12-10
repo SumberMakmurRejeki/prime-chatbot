@@ -30,6 +30,7 @@ class UploadPmMediaRequest extends FormRequest
         return [
             'execution_id' => ['nullable', 'integer', 'min:1'],
             'execution_item_id' => ['nullable', 'integer', 'min:1'],
+            'execution_part_id' => ['nullable', 'integer', 'min:1'],
             'part_id' => ['nullable', 'integer'],
             'part_note' => ['nullable', 'string'],
             'media_file' => ['required', 'file'],

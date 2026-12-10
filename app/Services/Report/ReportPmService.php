@@ -2,7 +2,9 @@
 
 namespace App\Services\Report;
 
+use App\Models\PmExecution;
 use App\Models\PmExecutionItem;
+use App\Models\PmExecutionPart;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
@@ -74,6 +76,20 @@ class ReportPmService
             ->orderBy('id')
             ->get();
 
+        $executionsById = PmExecution::query()
+            ->whereIn('id', $executionIds)
+            ->get(['id', 'notes_contract'])
+            ->keyBy('id');
+
+        // Catatan canonical dibaca dari Execution Part beku, bukan dari item.
+        $partNotesByExecution = PmExecutionPart::query()
+            ->whereIn('pm_execution_id', $executionIds)
+            ->get(['pm_execution_id', 'id', 'note'])
+            ->groupBy('pm_execution_id')
+            ->map(fn (Collection $parts): array => $parts->mapWithKeys(
+                fn ($part): array => [(int) $part->id => $part->note]
+            )->all());
+
         $matchingItemIds = $this->matchingPreviewItemIds($executionIds, $filters);
         $matchingItemIdsByExecution = $matchingItemIds->groupBy('pm_execution_id')
             ->map(fn (Collection $matches): array => $matches->pluck('id')->all());
@@ -91,10 +107,20 @@ class ReportPmService
                 $executionItems = $executionItems->whereIn('id', $matchingIds);
             }
 
+            $execution = $executionsById->get((int) $row->execution_id);
+            $usesPartDocumentation = $execution?->usesPartDocumentation() ?? false;
+            $partNotes = $partNotesByExecution->get((int) $row->execution_id, []);
+
             $row->execution_child_parts = $executionItems
-                ->groupBy(fn (PmExecutionItem $item): int|string => $item->pm_checksheet_part_id ?? 'snapshot:'.($item->part_name_snapshot ?: 'legacy'))
+                ->groupBy(fn (PmExecutionItem $item): int|string => $usesPartDocumentation && $item->pm_execution_part_id !== null
+                    ? 'epart:'.$item->pm_execution_part_id
+                    : ($item->pm_checksheet_part_id ?? 'snapshot:'.($item->part_name_snapshot ?: 'legacy')))
                 ->map(fn (Collection $partItems): array => [
                     'name' => $partItems->first()->part_name_snapshot ?: 'Part',
+                    'note' => $usesPartDocumentation
+                        ? $partNotes[(int) $partItems->first()->pm_execution_part_id] ?? null
+                        : $partItems->map(fn (PmExecutionItem $item): ?string => $item->note !== null && trim($item->note) !== '' ? trim($item->note) : null)
+                            ->first(fn (?string $note): bool => $note !== null),
                     'items' => $partItems,
                 ])
                 ->values();
@@ -290,6 +316,10 @@ class ReportPmService
                     ->whereNull('pe.deleted_at');
             })
             ->leftJoin('pm_execution_items as pei', 'pei.pm_execution_id', '=', 'pe.id')
+            ->leftJoin('pm_execution_parts as pep', function ($join): void {
+                $join->on('pep.id', '=', 'pei.pm_execution_part_id')
+                    ->whereColumn('pep.pm_execution_id', '=', 'pe.id');
+            })
             ->whereNull('psd.deleted_at')
             ->when(
                 $filters['start_date'] ?? null,
@@ -352,7 +382,7 @@ class ReportPmService
                 'pei.max_value_snapshot',
                 'pei.unit_snapshot',
                 'pei.is_warning',
-                'pei.note as operator_note',
+                DB::raw("CASE WHEN pe.notes_contract = 'part_v1' THEN pep.note ELSE pei.note END as operator_note"),
             ])
             ->orderByRaw("CASE WHEN LOWER(COALESCE(pe.status, psd.status)) IN ('overdue', 'missed') THEN 0 ELSE 1 END")
             ->orderByDesc('psd.scheduled_date')

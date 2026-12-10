@@ -1126,6 +1126,172 @@ class PmReviewV2Test extends TestCase
         ]);
     }
 
+    public function test_v2_put_part_notes_updates_items_and_audits_change(): void
+    {
+        config(['pm.review_v2_enabled' => true]);
+        $url = route('pm-review.update', $this->execution->id);
+
+        // Dua item pada Part yang sama berbagi satu catatan; field absen
+        // untuk item lain tidak boleh mengubah hasilnya.
+        $this->inertiaPut($url, [
+            'expected_revision' => 0,
+            'part_notes' => [$this->part->id => 'Catatan Part baru'],
+            'change_note' => 'Menambah catatan Part.',
+        ])->assertStatus(303)
+            ->assertRedirect(route('pm-review.show', $this->execution->id))
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('Catatan Part baru', $this->actionItem->fresh()->note);
+        $this->assertSame('Catatan Part baru', $this->numberItem->fresh()->note);
+        $this->assertSame(1, (int) $this->execution->fresh()->revision);
+        $this->assertDatabaseHas('pm_execution_history', [
+            'pm_execution_id' => $this->execution->id,
+            'field_name' => 'Catatan Part: Sistem Mekanikal',
+            'old_value' => 'Catatan lama',
+            'new_value' => 'Catatan Part baru',
+            'change_note' => 'Menambah catatan Part.',
+        ]);
+
+        $this->inertiaPut($url, [
+            'expected_revision' => 1,
+            'part_notes' => [$this->part->id => '   '],
+            'change_note' => 'Menghapus catatan Part.',
+        ])->assertStatus(303)
+            ->assertSessionHasNoErrors();
+
+        $this->assertNull($this->actionItem->fresh()->note);
+        $this->assertNull($this->numberItem->fresh()->note);
+        $this->assertSame(2, (int) $this->execution->fresh()->revision);
+        $this->assertDatabaseHas('pm_execution_history', [
+            'pm_execution_id' => $this->execution->id,
+            'field_name' => 'Catatan Part: Sistem Mekanikal',
+            'old_value' => 'Catatan Part baru',
+            'new_value' => null,
+        ]);
+
+        // Payload tanpa part_notes mempertahankan nilai tersimpan.
+        $this->inertiaPut($url, [
+            'expected_revision' => 2,
+            'items' => [$this->actionItem->id => ['action_value' => 'LUBRIKASI']],
+            'change_note' => 'Tanpa catatan Part.',
+        ])->assertStatus(303);
+        $this->assertNull($this->actionItem->fresh()->note);
+        $this->assertSame(3, (int) $this->execution->fresh()->revision);
+    }
+
+    /**
+     * Regresi koreksi A (P0) di jalur Review: Part note pada Part yang seluruh
+     * itemnya contextual V2 harus ditolak read-only dan tidak mengubah apa pun.
+     */
+    public function test_v2_put_part_notes_rejects_frozen_contextual_part_as_read_only(): void
+    {
+        // Seluruh item Part dibekukan contextual V2: guard read-only berlaku.
+        foreach ([$this->actionItem, $this->numberItem] as $index => $item) {
+            $item->forceFill([
+                'selection_mode_snapshot' => 'contextual',
+                'definition_context_snapshot' => ['version' => 'v2'],
+                'note' => $index === 0 ? 'Catatan historis' : 'Catatan lama kedua',
+            ])->save();
+        }
+        $url = route('pm-review.update', $this->execution->id);
+
+        $this->inertiaPut($url, [
+            'expected_revision' => 0,
+            'part_notes' => [$this->part->id => 'Catatan Part baru'],
+            'change_note' => 'Mencoba mengubah catatan Part contextual.',
+        ])->assertSessionHasErrors("part_notes.{$this->part->id}");
+
+        $this->assertSame('Catatan historis', $this->actionItem->fresh()->note);
+        $this->assertSame(0, (int) $this->execution->fresh()->revision);
+    }
+
+    /**
+     * Regresi koreksi A: Part campuran masih melanggar kontrak read-only
+     * karena Part note bersifat shared value untuk seluruh item Part.
+     */
+    public function test_v2_put_part_notes_rejects_mixed_part_containing_contextual_item(): void
+    {
+        $contextualItem = $this->contextualItem(
+            $this->execution,
+            ['condition'],
+            true,
+            'Kondisi Contextual',
+        );
+
+        $this->actionItem->forceFill(['note' => 'Catatan legacy A'])->save();
+        $this->numberItem->forceFill(['note' => 'Catatan legacy B'])->save();
+        $contextualItem->forceFill(['note' => 'Catatan historis'])->save();
+
+        $historyCount = DB::table('pm_execution_history')
+            ->where('pm_execution_id', $this->execution->id)
+            ->count();
+        $url = route('pm-review.update', $this->execution->id);
+
+        $this->inertiaPut($url, [
+            'expected_revision' => 0,
+            'part_notes' => [$this->part->id => 'Catatan baru'],
+            'change_note' => 'Koreksi catatan.',
+        ])->assertStatus(303)
+            ->assertSessionHasErrors("part_notes.{$this->part->id}");
+
+        $this->assertSame('Catatan legacy A', $this->actionItem->fresh()->note);
+        $this->assertSame('Catatan legacy B', $this->numberItem->fresh()->note);
+        $this->assertSame('Catatan historis', $contextualItem->fresh()->note);
+        $this->assertSame(0, (int) $this->execution->fresh()->revision);
+        $this->assertSame(
+            $historyCount,
+            DB::table('pm_execution_history')
+                ->where('pm_execution_id', $this->execution->id)
+                ->count(),
+        );
+    }
+
+    public function test_v2_put_numeric_reevaluates_warning_from_snapshot(): void
+    {
+        config(['pm.review_v2_enabled' => true]);
+        $this->numberItem->forceFill(['is_warning' => false, 'warning_message' => null])->save();
+
+        $this->inertiaPut(route('pm-review.update', $this->execution->id), [
+            'expected_revision' => 0,
+            'items' => [$this->numberItem->id => ['number_value' => '99']],
+            'change_note' => 'Koreksi di luar target.',
+        ])->assertStatus(303)
+            ->assertSessionHasNoErrors();
+
+        $outOfRange = $this->numberItem->fresh();
+        $this->assertSame('99.00', $outOfRange->number_value);
+        $this->assertTrue($outOfRange->is_warning);
+        $this->assertStringContainsString('tidak sesuai target', (string) $outOfRange->warning_message);
+
+        $this->inertiaPut(route('pm-review.update', $this->execution->id), [
+            'expected_revision' => 1,
+            'items' => [$this->numberItem->id => ['number_value' => '50']],
+            'change_note' => 'Koreksi ke target.',
+        ])->assertStatus(303)
+            ->assertSessionHasNoErrors();
+
+        $inRange = $this->numberItem->fresh();
+        $this->assertSame('50.00', $inRange->number_value);
+        $this->assertFalse($inRange->is_warning);
+        $this->assertNull($inRange->warning_message);
+
+        // Optional numeric V2 yang dikosongkan juga menghapus warning.
+        $optional = $this->v2NumericItem($this->execution, false, 'Optional Warning');
+        $optional->forceFill(['number_value' => 99, 'is_warning' => true, 'warning_message' => 'Di luar target.'])->save();
+        $optional->refresh();
+        $this->inertiaPut(route('pm-review.update', $this->execution->id), [
+            'expected_revision' => 2,
+            'items' => [$optional->id => ['number_value' => null]],
+            'change_note' => 'Kosongkan hasil optional.',
+        ])->assertStatus(303)
+            ->assertSessionHasNoErrors();
+
+        $cleared = $optional->fresh();
+        $this->assertNull($cleared->number_value);
+        $this->assertFalse($cleared->is_warning);
+        $this->assertNull($cleared->warning_message);
+    }
+
     /**
      * @param  array<int, string>  $categories
      */
