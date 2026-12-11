@@ -13,8 +13,7 @@ class EnsurePrimeRole
     public function __construct(
         protected PrimeAuthService $primeAuth,
         protected ActivityLogService $activityLog,
-    ) {
-    }
+    ) {}
 
     /**
      * Handle an incoming request.

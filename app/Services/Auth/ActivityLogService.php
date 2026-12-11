@@ -147,10 +147,10 @@ class ActivityLogService
     private const MAX_USER_AGENT_LENGTH = 255;
 
     private const MAX_ACTOR_NAME_LENGTH = 100;
+
     public function __construct(
         protected PrimeAuthService $primeAuth,
-    ) {
-    }
+    ) {}
 
     /**
      * @param  array<string, mixed>|null  $oldValues
