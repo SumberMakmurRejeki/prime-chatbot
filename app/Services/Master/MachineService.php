@@ -44,7 +44,7 @@ class MachineService
                 description: sprintf('Create machine %s', $machine->machine_code),
                 tableName: 'machines',
                 recordId: $machine->id,
-                newValues: $machine->only(['location_id', 'machine_code', 'machine_name', 'qr_token', 'qr_code_path', 'description', 'is_active']),
+                newValues: $machine->only(['location_id', 'machine_code', 'machine_name', 'qr_code_path', 'description', 'is_active']),
             );
 
             return $machine;
@@ -56,7 +56,7 @@ class MachineService
      */
     public function update(Request $request, Machine $machine, array $payload): Machine
     {
-        $oldValues = $machine->only(['location_id', 'machine_code', 'machine_name', 'qr_token', 'qr_code_path', 'description', 'is_active']);
+        $oldValues = $machine->only(['location_id', 'machine_code', 'machine_name', 'qr_code_path', 'description', 'is_active']);
 
         $machine->fill($this->normalizeUpdatePayload($payload));
         $machine->save();
@@ -69,7 +69,7 @@ class MachineService
             tableName: 'machines',
             recordId: $machine->id,
             oldValues: $oldValues,
-            newValues: $machine->only(['location_id', 'machine_code', 'machine_name', 'qr_token', 'qr_code_path', 'description', 'is_active']),
+            newValues: $machine->only(['location_id', 'machine_code', 'machine_name', 'qr_code_path', 'description', 'is_active']),
         );
 
         return $machine;
@@ -107,7 +107,7 @@ class MachineService
             ])->save();
         }
 
-        $oldValues = $machine->only(['qr_token', 'qr_code_path']);
+        $oldValues = $machine->only(['qr_code_path']);
 
         $machine->forceFill([
             'qr_code_path' => $this->qrCodeService->generateForMachine($machine),
@@ -121,7 +121,7 @@ class MachineService
             tableName: 'machines',
             recordId: $machine->id,
             oldValues: $oldValues,
-            newValues: $machine->only(['qr_token', 'qr_code_path']),
+            newValues: $machine->only(['qr_code_path']),
         );
 
         return $machine;
@@ -244,7 +244,6 @@ class MachineService
                 'location_id',
                 'machine_code',
                 'machine_name',
-                'qr_token',
                 'qr_code_path',
                 'description',
                 'is_active',

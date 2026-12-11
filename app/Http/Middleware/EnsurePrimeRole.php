@@ -33,9 +33,9 @@ class EnsurePrimeRole
                 moduleName: 'authorization',
                 action: 'access_denied',
                 description: sprintf(
-                    'Role %s tried to access %s',
+                    'Role %s ditolak pada rute %s.',
                     $currentRole,
-                    $request->path(),
+                    $request->route()?->getName() ?? 'tanpa nama',
                 ),
             );
 

@@ -42,7 +42,7 @@ class MachineAccessController extends Controller
                 request: $request,
                 moduleName: 'machine',
                 action: 'machine_not_found',
-                description: sprintf('Manual machine code %s not found', $request->validated('machine_code')),
+                description: 'Kode mesin manual tidak ditemukan.',
                 tableName: 'machines',
             );
 
