@@ -14,19 +14,21 @@
         <div class="flex flex-wrap items-center justify-between gap-3">
             <a href="{{ route('pm-review.index') }}" class="text-sm font-semibold text-[var(--color-prime-muted)]">&larr; Kembali ke List</a>
             <div class="flex flex-wrap gap-2">
-                <form
-                    method="POST"
-                    action="{{ route('pm-review.destroy', $execution->id) }}"
-                    data-confirmable-form
-                    data-confirm-variant="danger"
-                    data-confirm-title="Hapus Data Permanen?"
-                    data-confirm-description="Tindakan ini tidak dapat dibatalkan. Data eksekusi PM akan dihapus permanen, sementara histori mesin terkait tetap tersimpan."
-                    data-confirm-action-label="Hapus Data"
-                >
-                    @csrf
-                    @method('DELETE')
-                    <x-ui.button type="submit" variant="danger">Delete</x-ui.button>
-                </form>
+                @if ($canDelete)
+                    <form
+                        method="POST"
+                        action="{{ route('pm-review.destroy', $execution->id) }}"
+                        data-confirmable-form
+                        data-confirm-variant="danger"
+                        data-confirm-title="Hapus Data Permanen?"
+                        data-confirm-description="Tindakan ini tidak dapat dibatalkan. Data eksekusi PM akan dihapus permanen, sementara histori mesin terkait tetap tersimpan."
+                        data-confirm-action-label="Hapus Data"
+                    >
+                        @csrf
+                        @method('DELETE')
+                        <x-ui.button type="submit" variant="danger">Delete</x-ui.button>
+                    </form>
+                @endif
                 @if ($execution->status === 'waiting_review')
                     <a href="{{ route('pm-review.edit', $execution->id) }}" class="inline-flex items-center rounded-xl border border-[var(--color-prime-border)] bg-white px-4 py-2 text-sm font-semibold">Edit Hasil</a>
                     <form

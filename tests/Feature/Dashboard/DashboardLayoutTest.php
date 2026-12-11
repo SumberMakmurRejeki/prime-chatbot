@@ -95,11 +95,11 @@ class DashboardLayoutTest extends TestCase
     {
         $response = $this->actingAs($this->operator)->get('/machines/MC-001');
 
-        $response->assertStatus(200);
-        $response->assertSee('Halaman Mesin PRIME');
-        $response->assertSee('PM Executor');
-        $response->assertDontSee('DASHBOARD PRIME');
-        $response->assertDontSee('PM Management');
-        $response->assertDontSee('data-testid="admin-notification-toggle"', false);
+        // Profil Operator memakai Inertia; shell ringkas dibuktikan oleh komponen
+        // dan absennya data admin pada props, bukan markup sidebar Blade.
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Machine/Show')
+            ->where('auth.role', 'operator')
+            ->missing('notificationEndpoints'));
     }
 }

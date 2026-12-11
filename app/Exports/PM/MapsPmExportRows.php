@@ -40,7 +40,7 @@ trait MapsPmExportRows
      * @param  object  $row
      * @return array<int, string>
      */
-    public function map($row): array
+    public function map(mixed $row): array
     {
         return [
             $this->reportPmService->dateTimeOrDash($row->scheduled_date, 'Y-m-d'),

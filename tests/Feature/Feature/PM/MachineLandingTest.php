@@ -11,8 +11,10 @@ use App\Models\PmExecution;
 use App\Models\PmSchedule;
 use App\Models\PmScheduleDate;
 use App\Models\User;
+use App\Services\PM\BusinessDate;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 class MachineLandingTest extends TestCase
@@ -112,7 +114,9 @@ class MachineLandingTest extends TestCase
         PmScheduleDate::query()->create([
             'pm_schedule_id' => $schedule->id,
             'machine_id' => $this->activeMachine->id,
-            'scheduled_date' => now()->addDay()->toDateString(),
+            // Tanggal bisnis (Asia/Jakarta), bukan now() UTC: pada malam UTC
+            // now()->addDay() bisa menjadi "hari ini" Jakarta dan mengubah hasil.
+            'scheduled_date' => BusinessDate::today()->addDay()->toDateString(),
             'status' => 'scheduled',
         ]);
 
@@ -131,12 +135,18 @@ class MachineLandingTest extends TestCase
 
         $response = $this->actingAs($this->operator)->get('/machines/MCH-001');
 
-        $response->assertOk();
-        $response->assertSee('Machine Status');
-        $response->assertSee('CNC Milling');
-        $response->assertSee('Open Breakdowns');
-        $response->assertSee('Spindle');
-        $response->assertSee('PM Executor');
+        // Profil Operator sekarang Inertia; kontrak props yang diuji, bukan markup Blade.
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Machine/Show')
+            ->where('machine.code', 'MCH-001')
+            ->where('machine.name', 'CNC Milling')
+            // Jadwal besok belum jatuh tempo: Eligibility Machine Profile sama
+            // dengan Executor (BR-PM-SCH-001), sehingga Mulai PM tidak ditawarkan.
+            ->where('pmAction.type', 'unavailable')
+            ->where('pmAction.url', null)
+            ->where('pmAction.reason', 'PM terjadwal belum jatuh tempo. Pekerjaan dapat dimulai pada tanggal jadwalnya.')
+            ->has('breakdown.items', 1)
+            ->where('breakdown.items.0.partName', 'Spindle'));
     }
 
     public function test_operator_sees_pm_executor_navigable_control_with_correct_href(): void
@@ -165,20 +175,18 @@ class MachineLandingTest extends TestCase
         PmScheduleDate::query()->create([
             'pm_schedule_id' => $schedule->id,
             'machine_id' => $this->activeMachine->id,
-            'scheduled_date' => now()->toDateString(),
+            'scheduled_date' => BusinessDate::today()->toDateString(),
             'status' => 'scheduled',
         ]);
 
         $response = $this->actingAs($this->operator)->get('/machines/MCH-001');
 
-        $response->assertOk();
-        // Buktikan href menuju route pm-executor.show untuk mesin ini.
-        $executorHref = 'href="'.route('pm-executor.show', $this->activeMachine).'"';
-        $response->assertSee($executorHref, false);
-        // Kontrol operator harus benar-benar dapat diklik, bukan sekadar memiliki href.
-        $response->assertDontSee('pointer-events-none opacity-50', false);
-        $response->assertDontSee('Admin tidak mengerjakan PM Executor.');
-        $response->assertDontSee('Tidak ada jadwal PM aktif.');
+        // Kontrol operator aktif menuju Executor, bukan sekadar memiliki href Blade.
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Machine/Show')
+            ->where('pmAction.type', 'start')
+            ->where('pmAction.url', route('pm-executor.show', $this->activeMachine))
+            ->where('pmAction.reason', null));
     }
 
     public function test_admin_sees_pm_executor_control_as_disabled_after_role_check(): void
@@ -264,11 +272,11 @@ class MachineLandingTest extends TestCase
 
         $response = $this->actingAs($this->operator)->get('/machines/MCH-001');
 
-        $response->assertOk();
-        $response->assertSee('10 Jun 2026');
-        $response->assertSee('Waiting Review');
-        $response->assertDontSee('05 Jun 2026');
-        $response->assertSee('17 Jun 2026');
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Machine/Show')
+            ->where('lastPm.submittedDate', '2026-06-10')
+            ->where('lastPm.statusLabel', 'Menunggu Review')
+            ->where('nextPm.scheduledDate', '2026-06-17'));
     }
 
     public function test_machine_landing_shows_dash_for_last_pm_when_no_valid_execution_exists(): void
@@ -305,9 +313,10 @@ class MachineLandingTest extends TestCase
 
         $response = $this->actingAs($this->operator)->get('/machines/MCH-001');
 
-        $response->assertOk();
-        $response->assertSeeTextInOrder(['Terakhir Melakukan PM', '-', 'Belum ada data']);
-        $response->assertSee('Belum ada data');
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Machine/Show')
+            ->where('lastPm', null)
+            ->where('nextPm.status', 'scheduled'));
     }
 
     public function test_machine_landing_prioritizes_unfinished_schedule_for_next_pm_card(): void
@@ -351,9 +360,10 @@ class MachineLandingTest extends TestCase
 
         $response = $this->actingAs($this->operator)->get('/machines/MCH-001');
 
-        $response->assertOk();
-        $response->assertSee('09 Jun 2026');
-        $response->assertSee('Overdue');
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Machine/Show')
+            ->where('nextPm.scheduledDate', '2026-06-09')
+            ->where('nextPm.status', 'overdue'));
     }
 
     public function test_admin_sees_pm_executor_disabled_message(): void
@@ -368,17 +378,23 @@ class MachineLandingTest extends TestCase
     {
         $response = $this->actingAs($this->operator)->get('/machines/MCH-002');
 
-        $response->assertOk();
-        $response->assertSee('Mesin nonaktif. Transaksi baru tidak dapat dibuat.');
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Machine/Show')
+            ->where('machine.isActive', false)
+            ->where('pmAction.type', 'unavailable')
+            ->where('pmAction.reason', 'Mesin nonaktif. PM baru tidak dapat dimulai.')
+            ->where('breakdown.enabled', false));
     }
 
     public function test_operator_without_active_schedule_sees_disabled_reason(): void
     {
         $response = $this->actingAs($this->operator)->get('/machines/MCH-001');
 
-        $response->assertOk();
-        $response->assertSee('Tidak ada jadwal PM aktif.');
-        $response->assertSee('pointer-events-none opacity-50', false);
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Machine/Show')
+            ->where('pmAction.type', 'unavailable')
+            ->where('pmAction.url', null)
+            ->where('pmAction.reason', 'Tidak ada jadwal PM aktif.'));
     }
 
     public function test_operator_machine_back_button_uses_machine_access_return_target(): void
@@ -389,8 +405,9 @@ class MachineLandingTest extends TestCase
             ])
             ->get('/machines/MCH-001');
 
-        $response->assertOk();
-        $response->assertSee('href="'.route('machine-access').'"', false);
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Machine/Show')
+            ->where('backUrl', route('machine-access')));
     }
 
     /**
@@ -455,7 +472,7 @@ class MachineLandingTest extends TestCase
 
     /**
      * Memeriksa class disabled pada anchor PM Executor itu sendiri, bukan
-     * elemen lain yang memang disabled pada mesin non-live.
+     * elemen lain yang memang disabled pada mesin non-live. Profil Admin tetap Blade.
      */
     private function executorControlMarkup(string $html, Machine $machine): string
     {
@@ -471,17 +488,12 @@ class MachineLandingTest extends TestCase
 
         $response = $this->actingAs($this->operator)->get("/machines/{$machine->machine_code}");
 
-        $response->assertOk();
-        $response->assertSee('href="'.route('pm-executor.show', $machine).'"', false);
-        // Notice mesin non-live tetap tampil sebagai informasi.
-        $response->assertSee('Mesin nonaktif. Transaksi baru tidak dapat dibuat.');
-        $response->assertDontSee('Mesin nonaktif. PM Executor tidak dapat dibuka.');
-
-        // Kontrol PM Executor benar-benar aktif untuk continuation canonical.
-        $this->assertStringNotContainsString(
-            'pointer-events-none',
-            $this->executorControlMarkup((string) $response->getContent(), $machine)
-        );
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Machine/Show')
+            ->where('machine.isActive', false)
+            ->where('pmAction.type', 'continue')
+            ->where('pmAction.url', route('pm-executor.show', $machine))
+            ->where('pmAction.reason', null));
     }
 
     public function test_admin_with_continuable_execution_keeps_executor_control_disabled(): void
@@ -506,11 +518,9 @@ class MachineLandingTest extends TestCase
 
         $response = $this->actingAs($this->operator)->get("/machines/{$machine->machine_code}");
 
-        $response->assertOk();
-        $response->assertSee('Mesin nonaktif. Transaksi baru tidak dapat dibuat.');
-        $this->assertStringContainsString(
-            'pointer-events-none',
-            $this->executorControlMarkup((string) $response->getContent(), $machine)
-        );
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Machine/Show')
+            ->where('pmAction.type', 'unavailable')
+            ->where('pmAction.reason', 'Mesin nonaktif. PM baru tidak dapat dimulai.'));
     }
 }

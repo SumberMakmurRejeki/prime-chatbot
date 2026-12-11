@@ -21,6 +21,7 @@ use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 class MasterPmChecksheetTest extends TestCase
@@ -74,10 +75,66 @@ class MasterPmChecksheetTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_admin_can_access_master_checksheet_pages(): void
+    public function test_admin_can_access_master_checksheet_pages_through_inertia(): void
     {
-        $this->actingAs($this->admin)->get('/pm/master-checksheet')->assertOk()->assertSee('Master PM Checksheet');
-        $this->actingAs($this->admin)->get('/pm/master-checksheet/create')->assertOk()->assertSee('Buat Checksheet Baru');
+        $this->actingAs($this->admin)
+            ->get('/pm/master-checksheet')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Index')
+                ->has('checksheets.data')
+                ->where('urls.create', route('master-checksheet.create')));
+
+        $this->actingAs($this->admin)
+            ->get('/pm/master-checksheet/create')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Form')
+                ->where('isEdit', false)
+                ->where('submitUrl', route('master-checksheet.vue-candidate.store')));
+
+        $checksheet = PmChecksheet::query()->create([
+            'checksheet_code' => 'PM-CANONICAL-EDIT',
+            'checksheet_name' => 'Canonical edit',
+            'is_active' => true,
+            'assignment_history_known' => true,
+        ]);
+        $this->actingAs($this->admin)
+            ->get(route('master-checksheet.edit', $checksheet->id))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Form')
+                ->where('isEdit', true)
+                ->where('checksheet.id', $checksheet->id)
+                ->where('submitUrl', route('master-checksheet.vue-candidate.update', $checksheet->id)));
+    }
+
+    public function test_index_filters_are_server_side_and_keep_query_string(): void
+    {
+        $location = Location::query()->firstOrFail();
+        PmChecksheet::query()->create([
+            'checksheet_code' => 'PM-FILTER-MATCH',
+            'checksheet_name' => 'Filter match',
+            'is_active' => true,
+        ])->machineAssignments()->create(['machine_id' => $this->machine->id]);
+        PmChecksheet::query()->create([
+            'checksheet_code' => 'PM-FILTER-MISS',
+            'checksheet_name' => 'Filter miss',
+            'is_active' => false,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->get('/pm/master-checksheet?search=FILTER-MATCH&status=active&location_id='.$location->id.'&machine_id='.$this->machine->id)
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Index')
+                ->has('checksheets.data', 1)
+                ->where('checksheets.data.0.code', 'PM-FILTER-MATCH')
+                ->where('filters.search', 'FILTER-MATCH')
+                ->where('filters.status', 'active')
+                ->where('filters.location_id', $location->id)
+                ->where('filters.machine_id', $this->machine->id)
+                ->where('checksheets.next_page_url', null));
     }
 
     public function test_only_admin_can_access_master_checksheet_pages(): void
@@ -1184,12 +1241,14 @@ class MasterPmChecksheetTest extends TestCase
     }
 
     /**
-     * Halaman detail checksheet harus menampilkan label Master Action dari pivot
+     * Halaman detail checksheet harus mengirim label Master Action dari pivot
      * bila ada, dan jatuh ke proyeksi legacy action_options bila pivot kosong.
      */
-    public function test_checksheet_detail_displays_pivot_actions_and_legacy_fallback(): void
+    public function test_checksheet_detail_sends_pivot_actions_and_legacy_fallback(): void
     {
-        $action = PmAction::query()->create(['action_label' => 'PIVOT ACTION', 'is_active' => true]);
+        $maintenance = PmAction::query()->create(['action_label' => 'PIVOT ACTION', 'is_active' => true]);
+        $conditionOk = PmAction::query()->create(['action_label' => 'NORMAL', 'category' => 'condition', 'is_active' => true]);
+        $conditionNg = PmAction::query()->create(['action_label' => 'ABNORMAL', 'category' => 'condition', 'is_active' => true]);
         $checksheet = PmChecksheet::query()->create([
             'checksheet_code' => 'PM-CH-ACT-SHOW',
             'checksheet_name' => 'Action Detail',
@@ -1214,20 +1273,127 @@ class MasterPmChecksheetTest extends TestCase
             'is_required' => true,
             'is_active' => true,
         ]);
-        $standard->actions()->sync([$action->id => ['position' => 1]]);
+        $standard->actions()->sync([
+            $conditionOk->id => ['position' => 1, 'semantic_code' => 'ok'],
+            $maintenance->id => ['position' => 2, 'semantic_code' => null],
+            $conditionNg->id => ['position' => 3, 'semantic_code' => 'ng'],
+        ]);
 
         $this->actingAs($this->admin)
             ->get("/pm/master-checksheet/{$checksheet->id}")
             ->assertOk()
-            ->assertSee('PIVOT ACTION')
-            ->assertDontSee('LEGACY ACTION');
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Show')
+                ->where('checksheet.code', 'PM-CH-ACT-SHOW')
+                ->where('checksheet.machine_count', 1)
+                ->has('machines', 1)
+                ->where('machines.0.parts.0.standards.0.maintenance_options.0.label', 'PIVOT ACTION')
+                ->where('machines.0.parts.0.standards.0.condition_options.0.label', 'NORMAL')
+                ->where('machines.0.parts.0.standards.0.condition_options.0.semantic_code', 'ok')
+                ->where('machines.0.parts.0.standards.0.condition_options.1.semantic_code', 'ng')
+                ->where('machines.0.parts.0.standards.0.legacy_options', [])
+                ->missing('reconcile')
+                ->reloadOnly('reconcile', fn (Assert $reload) => $reload
+                    ->where('reconcile.state', 'empty')
+                    ->where('reconcile.can_apply', false)
+                    ->etc()
+                )
+                ->etc()
+            );
 
         $standard->actions()->detach();
 
         $this->actingAs($this->admin)
             ->get("/pm/master-checksheet/{$checksheet->id}")
             ->assertOk()
-            ->assertSee('LEGACY ACTION');
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('machines.0.parts.0.standards.0.maintenance_options', [])
+                ->where('machines.0.parts.0.standards.0.legacy_options.0', 'LEGACY ACTION')
+                ->etc()
+            );
+    }
+
+    /**
+     * Banyak mesin dan jadwal current era harus tampil terpisah di halaman detail.
+     */
+    public function test_checksheet_detail_exposes_machine_schedules_and_measurement_standards(): void
+    {
+        $location = Location::query()->firstOrFail();
+        $secondMachine = Machine::query()->create([
+            'location_id' => $location->id,
+            'machine_code' => 'MC-02',
+            'machine_name' => 'Filling Machine',
+            'qr_token' => 'qr-mc-02',
+            'is_active' => true,
+        ]);
+        $checksheet = PmChecksheet::query()->create([
+            'checksheet_code' => 'PM-CH-SHOW-MULTI',
+            'checksheet_name' => 'Multi Machine Detail',
+            'is_active' => true,
+            'created_by' => $this->admin->id,
+        ]);
+        $firstAssignment = PmChecksheetMachine::query()->create([
+            'pm_checksheet_id' => $checksheet->id,
+            'machine_id' => $this->machine->id,
+            'created_by' => $this->admin->id,
+        ]);
+        PmChecksheetMachine::query()->create([
+            'pm_checksheet_id' => $checksheet->id,
+            'machine_id' => $secondMachine->id,
+            'created_by' => $this->admin->id,
+        ]);
+        $part = PmChecksheetPart::query()->create([
+            'pm_checksheet_machine_id' => $firstAssignment->id,
+            'part_name' => 'Seal',
+            'is_active' => true,
+        ]);
+        PmChecksheetStandard::query()->create([
+            'pm_checksheet_part_id' => $part->id,
+            'standard_name' => 'Tekanan',
+            'input_type' => 'number',
+            'target_value' => '2.5',
+            'unit' => 'bar',
+            'is_required' => true,
+            'is_active' => true,
+        ]);
+        PmChecksheetStandard::query()->create([
+            'pm_checksheet_part_id' => $part->id,
+            'standard_name' => 'Suhu',
+            'input_type' => 'range',
+            'min_value' => '180',
+            'max_value' => '220',
+            'unit' => '°C',
+            'is_required' => false,
+            'is_active' => true,
+        ]);
+        PmSchedule::query()->create([
+            'pm_checksheet_machine_id' => $firstAssignment->id,
+            'frequency_type' => 'weekly',
+            'weekly_days' => [1, 3],
+            'operational_from' => '2026-05-01',
+            'start_date' => '2026-05-01',
+            'generate_until' => '2026-06-01',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->get("/pm/master-checksheet/{$checksheet->id}")
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Show')
+                ->has('machines', 2)
+                ->where('machines.0.code', 'MC-01')
+                ->where('machines.1.code', 'MC-02')
+                ->where('machines.0.schedules.0.frequency_type', 'weekly')
+                ->where('machines.0.schedules.0.weekly_days', [1, 3])
+                ->where('machines.1.schedules', [])
+                ->where('machines.0.parts.0.standards.0.input_type', 'number')
+                ->where('machines.0.parts.0.standards.0.target_value', '2.50')
+                ->where('machines.0.parts.0.standards.0.unit', 'bar')
+                ->where('machines.0.parts.0.standards.1.min_value', '180.00')
+                ->where('machines.0.parts.0.standards.1.max_value', '220.00')
+                ->etc()
+            );
     }
 
     /**
@@ -1408,11 +1574,14 @@ class MasterPmChecksheetTest extends TestCase
             ->assertSessionHas('flash_success');
 
         $this->actingAs($this->admin)->get("/pm/master-checksheet/{$checksheet->id}/edit")
-            ->assertViewHas('actionOptions', fn ($actions): bool => $actions->contains(
-                fn (PmAction $action): bool => $action->id === $inactive->id
-                    && $action->action_label === 'RUSAK'
-                    && $action->is_active === false
-            ));
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Form')
+                ->where('actions', fn ($actions): bool => collect($actions)->contains(
+                    fn (array $action): bool => (int) $action['id'] === $inactive->id
+                        && $action['action_label'] === 'RUSAK'
+                        && $action['is_active'] === false
+                )));
 
         $this->actingAs($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
             'checksheet_code' => 'PM-CH-RETAIN',
@@ -1564,7 +1733,12 @@ class MasterPmChecksheetTest extends TestCase
 
         $newAction = PmAction::query()->create(['action_label' => 'BERSIHKAN', 'is_active' => true]);
         $this->actingAs($this->admin)->get("/pm/master-checksheet/{$checksheet->id}/edit")
-            ->assertViewHas('actionOptions', fn ($actions): bool => $actions->contains('id', $newAction->id));
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Form')
+                ->where('actions', fn ($actions): bool => collect($actions)->contains(
+                    fn (array $action): bool => (int) $action['id'] === $newAction->id
+                )));
         $newAction->forceFill(['is_active' => false])->save();
 
         $this->actingAs($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
@@ -1585,7 +1759,7 @@ class MasterPmChecksheetTest extends TestCase
         $actions = collect(['PROOF BAIK', 'PROOF BERSIHKAN', 'PROOF GANTI'])
             ->map(function (string $label): PmAction {
                 $this->actingAs($this->admin)
-                    ->post('/pm/master-checksheet/actions', ['action_label' => $label])
+                    ->post('/pm/master-checksheet/actions', ['action_label' => $label, 'category' => 'maintenance'])
                     ->assertRedirect('/pm/master-checksheet/actions')
                     ->assertSessionHasNoErrors();
 
@@ -1667,7 +1841,7 @@ class MasterPmChecksheetTest extends TestCase
         $actions = collect(['PROOF BAIK', 'PROOF BERSIHKAN', 'PROOF GANTI'])
             ->map(function (string $label): PmAction {
                 $this->actingAs($this->admin)
-                    ->post('/pm/master-checksheet/actions', ['action_label' => $label])
+                    ->post('/pm/master-checksheet/actions', ['action_label' => $label, 'category' => 'maintenance'])
                     ->assertRedirect('/pm/master-checksheet/actions')
                     ->assertSessionHasNoErrors();
 
@@ -2299,7 +2473,9 @@ class MasterPmChecksheetTest extends TestCase
 
         $this->actingAs($this->admin)->get("/pm/master-checksheet/{$checksheet->id}/edit")
             ->assertOk()
-            ->assertSee('<option value="0" selected>Nonaktif</option>', false);
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Form')
+                ->where('checksheet.is_active', false));
 
         $this->actingAs($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
             'checksheet_code' => $checksheet->checksheet_code,
@@ -2351,9 +2527,11 @@ class MasterPmChecksheetTest extends TestCase
             'checksheet_name' => 'Step Proof',
             'wizard_payload' => $submittedJson,
         ])->assertOk()
-            ->assertSee('data-error-step="4"', false)
-            ->assertSee('Nama standard duplikat')
-            ->assertSee('Cek indikator');
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Form')
+                ->where('checksheet.checksheet_code', 'PM-STEP-STANDARDS')
+                ->where('errors', fn ($errors): bool => str_contains(json_encode($errors, JSON_THROW_ON_ERROR), 'duplikat'))
+                ->has('payload.standards.part-1'));
 
         $this->assertDatabaseMissing('pm_checksheets', ['checksheet_code' => 'PM-STEP-STANDARDS']);
     }
@@ -2377,7 +2555,10 @@ class MasterPmChecksheetTest extends TestCase
             'checksheet_name' => '',
             'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
         ])->assertOk()
-            ->assertSee('data-error-step="1"', false);
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Form')
+                ->where('checksheet.checksheet_code', 'PM-STEP-HEADER')
+                ->has('errors.checksheet_name'));
     }
 
     public function test_failed_store_schedule_error_reopens_wizard_at_step_five(): void
@@ -2405,7 +2586,9 @@ class MasterPmChecksheetTest extends TestCase
             'checksheet_name' => 'Schedule Proof',
             'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
         ])->assertOk()
-            ->assertSee('data-error-step="5"', false);
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Form')
+                ->where('errors', fn ($errors): bool => str_contains(json_encode($errors, JSON_THROW_ON_ERROR), 'schedule')));
     }
 
     public function test_failed_edit_reopens_wizard_at_standards_step_preserving_edit_input(): void
@@ -2441,8 +2624,10 @@ class MasterPmChecksheetTest extends TestCase
             'checksheet_name' => 'Edit Proof Revised',
             'wizard_payload' => $submittedJson,
         ])->assertOk()
-            ->assertSee('data-error-step="4"', false)
-            ->assertSee('Nama Standard Baru');
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Form')
+                ->where('checksheet.checksheet_name', 'Edit Proof Revised')
+                ->where('errors', fn ($errors): bool => str_contains(json_encode($errors, JSON_THROW_ON_ERROR), 'duplikat')));
 
         $this->assertSame('Edit Proof', $checksheet->fresh()->checksheet_name);
     }

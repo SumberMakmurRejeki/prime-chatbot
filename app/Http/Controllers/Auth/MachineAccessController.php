@@ -9,7 +9,8 @@ use App\Services\Auth\ActivityLogService;
 use App\Services\Auth\PrimeAuthService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\View\View;
+use Inertia\Inertia;
+use Inertia\Response as InertiaResponse;
 
 class MachineAccessController extends Controller
 {
@@ -18,11 +19,15 @@ class MachineAccessController extends Controller
         protected PrimeAuthService $primeAuth,
     ) {}
 
-    public function create(Request $request): View
+    public function create(Request $request): InertiaResponse
     {
-        return view('pages.auth.machine-access', [
+        return Inertia::render('Auth/MachineAccess', [
             'actorName' => $this->primeAuth->name($request),
             'role' => $this->primeAuth->role($request),
+            'flash' => [
+                'success' => session('flash_success'),
+                'error' => session('flash_error'),
+            ],
         ]);
     }
 
@@ -37,7 +42,7 @@ class MachineAccessController extends Controller
                 request: $request,
                 moduleName: 'machine',
                 action: 'machine_not_found',
-                description: sprintf('Manual machine code %s not found', $request->validated('machine_code')),
+                description: 'Kode mesin manual tidak ditemukan.',
                 tableName: 'machines',
             );
 

@@ -17,9 +17,9 @@ use App\Services\PM\PmScheduleDateReconciler;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
+use Inertia\Testing\AssertableInertia as Assert;
 use Mockery;
 use Tests\TestCase;
 
@@ -819,7 +819,7 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
         $scheduleDate->update(['status' => 'waiting_review']);
 
         // Buat eksekusi agar protected. Status eksekusi: 'in_progress' (valid CHECK).
-        // Status schedule_date 'waiting_review' saja sudah immutable (bukan MUTABLE_STATUSES),
+        // Status schedule_date 'waiting_review' sudah melindungi baris tersebut,
         // namun eksekusi memastikan reconciler tidak menghapus baris ini.
         PmExecution::query()->create([
             'pm_schedule_date_id' => $scheduleDate->id,
@@ -1219,10 +1219,8 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
                 'wizard_payload' => $payload,
             ]);
 
-        // Preview returns 'zero' karena belum ada schedule aktif untuk dibandingkan,
-        // tetapi token fingerprint tetap dikembalikan agar apply dapat berjalan.
-        $preview->assertOk();
-        $this->assertContains($preview->json('status'), ['ready', 'zero']);
+        $preview->assertOk()->assertJsonPath('status', 'normal');
+        $this->assertContains('2026-06-15', $preview->json('impact.created'));
         $token = $preview->json('token');
         $this->assertNotEmpty($token, 'Preview harus selalu mengembalikan token fingerprint');
         // Apply harus berhasil dan membuat schedule baru
@@ -1235,6 +1233,7 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
 
         $apply->assertOk();
         $apply->assertJsonPath('status', 'applied');
+        $apply->assertJsonPath('counts.created', $preview->json('counts.created'));
 
         // Verifikasi schedule baru dibuat untuk assignment
         $assignment = $checksheet->machineAssignments()->first();
@@ -1533,12 +1532,15 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
             ])
             ->get(route('master-checksheet.show', $checksheet->id));
 
-        $response->assertOk();
-        $response->assertSee('dormant', false);
-        $response->assertSee($this->machine->machine_code, false);
-        $response->assertSee($this->machine->machine_name, false);
-        $response->assertSee('Era schedule terakhir berstatus ended.', false);
-        $response->assertSee('Gunakan recommission eksplisit untuk memulai era baru.', false);
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Master/Checksheet/Show')
+            ->has('dormantAssignments', 1)
+            ->where('dormantAssignments.0.machine_code', $this->machine->machine_code)
+            ->where('dormantAssignments.0.machine_name', $this->machine->machine_name)
+            ->where('dormantAssignments.0.reason', 'Era schedule terakhir berstatus ended.')
+            ->where('dormantAssignments.0.instruction', 'Gunakan recommission eksplisit untuk memulai era baru.')
+            ->etc()
+        );
     }
 
     /**
@@ -1551,8 +1553,11 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
         $response = $this->actingAs($this->admin)
             ->get(route('master-checksheet.show', $checksheet->id));
 
-        $response->assertOk();
-        $response->assertDontSee('tidak diubah (dormant)', false);
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Master/Checksheet/Show')
+            ->where('dormantAssignments', [])
+            ->etc()
+        );
     }
 
     /**
@@ -1711,13 +1716,12 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
         $real = app(PmScheduleDateReconciler::class);
         $reconcileCalls = [];
         $reconciler = Mockery::mock(PmScheduleDateReconciler::class);
-        $reconciler->shouldReceive('preview')
-            ->andReturnUsing(fn (PmSchedule $target): array => $real->preview($target));
-        $reconciler->shouldReceive('reconcile')
-            ->andReturnUsing(function (PmSchedule $target) use ($real, &$reconcileCalls): array {
+        $reconciler->shouldReceive('plan')->andReturnUsing($real->plan(...));
+        $reconciler->shouldReceive('assertApplicable')->andReturnUsing($real->assertApplicable(...));
+        $reconciler->shouldReceive('applyPlan')
+            ->andReturnUsing(function (PmSchedule $target, Machine $machine, array $plan) use ($real, &$reconcileCalls): void {
                 $reconcileCalls[] = $target->id;
-
-                return $real->reconcile($target);
+                $real->applyPlan($target, $machine, $plan);
             });
         $this->app->instance(PmScheduleDateReconciler::class, $reconciler);
 
@@ -1741,6 +1745,55 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
             $reconcileCalls,
             'Satu apply hanya boleh mereconcile satu kali per schedule ACTIVE.',
         );
+    }
+
+    public function test_schedule_roundtrip_restores_the_same_occurrence_after_changing_frequency_and_start(): void
+    {
+        $checksheet = $this->seedChecksheetWithSchedule([
+            'frequency_type' => 'daily',
+            'weekly_days' => null,
+            'operational_from' => '2026-06-18',
+            'start_date' => '2026-06-18',
+        ]);
+        $schedule = PmSchedule::query()->firstOrFail();
+        $original = $schedule->scheduleDates()->create([
+            'machine_id' => $this->machine->id,
+            'scheduled_date' => '2026-06-19',
+            'status' => 'scheduled',
+            'generated_at' => '2026-06-15 08:00:00',
+            'status_changed_at' => '2026-06-15 08:00:00',
+        ])->fresh();
+        $laterWeekly = $this->wizardPayload([
+            'frequency_type' => 'weekly',
+            'weekly_days' => [4],
+            'monthly_day' => null,
+            'operational_from' => '2026-06-25',
+        ]);
+
+        $preview = $this->postPreview($checksheet->id, $laterWeekly)->assertOk()->json();
+        $this->assertSame(['2026-06-19'], $preview['impact']['removed']);
+        $this->postApply($checksheet->id, $laterWeekly, $preview['token'])->assertOk()->assertJsonPath('counts.removed', 1);
+        $this->assertSoftDeleted($original);
+
+        $earlierDaily = $this->wizardPayload([
+            'frequency_type' => 'daily',
+            'weekly_days' => [],
+            'monthly_day' => null,
+            'operational_from' => '2026-06-18',
+        ]);
+        $preview = $this->postPreview($checksheet->id, $earlierDaily)->assertOk()->json();
+        $this->assertSame(['2026-06-19'], $preview['impact']['restored']);
+        $this->assertContains('2026-06-19', $preview['impact']['created']);
+        $this->postApply($checksheet->id, $earlierDaily, $preview['token'])
+            ->assertOk()
+            ->assertJsonPath('counts.restored', 1)
+            ->assertJsonPath('counts.created', $preview['counts']['created'] - 1);
+
+        $restored = PmScheduleDate::query()->findOrFail($original->id);
+        $this->assertSame('scheduled', $restored->status);
+        $this->assertSame($original->getRawOriginal('generated_at'), $restored->getRawOriginal('generated_at'));
+        $this->assertSame($original->getRawOriginal('status_changed_at'), $restored->getRawOriginal('status_changed_at'));
+        $this->assertSame(1, $schedule->scheduleDates()->withTrashed()->whereDate('scheduled_date', '2026-06-19')->count());
     }
 
     /**

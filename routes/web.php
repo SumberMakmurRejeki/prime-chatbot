@@ -20,6 +20,7 @@ use App\Http\Controllers\Master\MasterMesinController;
 use App\Http\Controllers\Master\MasterPmActionController;
 use App\Http\Controllers\Master\MasterPmChecksheetController;
 use App\Http\Controllers\Master\MasterPmChecksheetVueCandidateController;
+use App\Http\Controllers\Master\PmActionPresetController;
 use App\Http\Controllers\Notification\AdminNotificationController;
 use App\Http\Controllers\PM\MachineLandingController;
 use App\Http\Controllers\PM\PmExecutorController;
@@ -52,15 +53,15 @@ Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): 
         ->name('dashboard');
     Route::get('/machine-access', [MachineAccessController::class, 'create'])
         ->name('machine-access')
-        ->middleware('prime.role:operator');
+        ->middleware([HandleInertiaRequests::class, 'prime.role:operator']);
     Route::post('/machine-access', [MachineAccessController::class, 'store'])
         ->name('machine-access.store')
         ->middleware('prime.role:operator');
     Route::get('/machines/{machine}', [MachineLandingController::class, 'show'])
-        ->middleware('prime.role:admin,operator')
+        ->middleware([HandleInertiaRequests::class, 'prime.role:admin,operator'])
         ->name('machines.show');
     Route::get('/pm/executor/{machine}', [PmExecutorController::class, 'show'])
-        ->middleware('prime.role:operator')
+        ->middleware([HandleInertiaRequests::class, 'prime.role:operator'])
         ->name('pm-executor.show');
     Route::post('/pm/executor/{machine}/start', [PmExecutorController::class, 'start'])
         ->middleware('prime.role:operator')
@@ -77,11 +78,13 @@ Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): 
     Route::delete('/pm/executor/{machine}/media/{media}', [PmExecutorController::class, 'deleteMedia'])
         ->middleware('prime.role:operator')
         ->name('pm-executor.media.destroy');
+    // Halaman Input Breakdown sudah dimigrasikan ke Inertia/Vuetify; endpoint
+    // store dan media tetap memakai kontrak POST/fetch existing.
     Route::get('/breakdown/input/{machine}', [BreakdownInputController::class, 'create'])
-        ->middleware('prime.role:admin,operator')
+        ->middleware([HandleInertiaRequests::class, 'prime.role:admin,operator'])
         ->name('machines.breakdown-input');
     Route::get('/breakdown/input', [BreakdownInputController::class, 'index'])
-        ->middleware('prime.role:admin,operator')
+        ->middleware([HandleInertiaRequests::class, 'prime.role:admin,operator'])
         ->name('breakdown-input.index');
     Route::post('/breakdown/input/{machine}', [BreakdownInputController::class, 'store'])
         ->middleware('prime.role:admin,operator')
@@ -130,8 +133,11 @@ Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): 
     });
 
     Route::middleware('prime.role:admin')->prefix('/pm/master-checksheet')->group(function (): void {
-        Route::get('/', [MasterPmChecksheetController::class, 'index'])->name('master-checksheet.index');
-        Route::get('/create', [MasterPmChecksheetController::class, 'create'])->name('master-checksheet.create');
+        Route::middleware(HandleInertiaRequests::class)->group(function (): void {
+            Route::get('/', [MasterPmChecksheetController::class, 'index'])->name('master-checksheet.index');
+            Route::get('/create', [MasterPmChecksheetController::class, 'create'])->name('master-checksheet.create');
+            Route::get('/{id}/edit', [MasterPmChecksheetController::class, 'edit'])->whereNumber('id')->name('master-checksheet.edit');
+        });
         Route::post('/', [MasterPmChecksheetController::class, 'store'])->name('master-checksheet.store');
         Route::middleware(HandleInertiaRequests::class)->group(function (): void {
             Route::get('/vue-candidate/create', [MasterPmChecksheetVueCandidateController::class, 'createCandidate'])
@@ -165,19 +171,22 @@ Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): 
         Route::patch('/actions/{action}', [MasterPmActionController::class, 'update'])->name('master-checksheet.actions.update');
         Route::patch('/actions/{action}/aktifkan', [MasterPmActionController::class, 'activate'])->name('master-checksheet.actions.activate');
         Route::patch('/actions/{action}/nonaktifkan', [MasterPmActionController::class, 'deactivate'])->name('master-checksheet.actions.deactivate');
+        Route::get('/action-presets', [PmActionPresetController::class, 'index'])->name('master-checksheet.action-presets.index');
+        Route::post('/action-presets', [PmActionPresetController::class, 'store'])->name('master-checksheet.action-presets.store');
+        Route::put('/action-presets/{preset}', [PmActionPresetController::class, 'update'])->name('master-checksheet.action-presets.update');
+        Route::patch('/action-presets/{preset}/toggle', [PmActionPresetController::class, 'toggle'])->name('master-checksheet.action-presets.toggle');
         Route::post('/{id}/reconcile-schedule-dates', [MasterPmChecksheetController::class, 'reconcileScheduleDates'])->name('master-checksheet.reconcile-schedule-dates');
         // Slice 2: preview (tanpa tulis DB) dan apply (dengan transaksi + lock)
         // untuk update jadwal PM dari halaman edit wizard.
         Route::post('/{id}/preview-schedule-update', [MasterPmChecksheetController::class, 'previewScheduleUpdate'])->name('master-checksheet.preview-schedule-update');
         Route::post('/{id}/apply-schedule-update', [MasterPmChecksheetController::class, 'applyScheduleUpdate'])->name('master-checksheet.apply-schedule-update');
-        Route::get('/{id}', [MasterPmChecksheetController::class, 'show'])->name('master-checksheet.show');
-        Route::get('/{id}/edit', [MasterPmChecksheetController::class, 'edit'])->name('master-checksheet.edit');
+        Route::middleware(HandleInertiaRequests::class)->get('/{id}', [MasterPmChecksheetController::class, 'show'])->name('master-checksheet.show');
         Route::put('/{id}', [MasterPmChecksheetController::class, 'update'])->name('master-checksheet.update');
         Route::patch('/{id}/nonaktifkan', [MasterPmChecksheetController::class, 'deactivate'])->name('master-checksheet.deactivate');
         Route::patch('/{id}/aktifkan', [MasterPmChecksheetController::class, 'activate'])->name('master-checksheet.activate');
         Route::delete('/{id}', [MasterPmChecksheetController::class, 'destroy'])->name('master-checksheet.destroy');
     });
-    Route::middleware('prime.role:admin')->prefix('/pm/review')->group(function (): void {
+    Route::middleware(['prime.role:admin', HandleInertiaRequests::class])->prefix('/pm/review')->group(function (): void {
         Route::get('/', [PmReviewController::class, 'index'])->name('pm-review.index');
         Route::get('/{executionId}', [PmReviewController::class, 'show'])->name('pm-review.show');
         Route::get('/{executionId}/edit', [PmReviewController::class, 'edit'])->name('pm-review.edit');

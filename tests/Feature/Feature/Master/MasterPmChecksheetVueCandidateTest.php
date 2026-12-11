@@ -2,9 +2,11 @@
 
 namespace Tests\Feature\Feature\Master;
 
+use App\Http\Requests\Master\UpdatePmChecksheetVueCandidateRequest;
 use App\Models\Location;
 use App\Models\Machine;
 use App\Models\PmAction;
+use App\Models\PmActionPreset;
 use App\Models\PmChecksheet;
 use App\Models\PmChecksheetMachine;
 use App\Models\PmChecksheetStandard;
@@ -16,6 +18,7 @@ use App\Services\Master\PmChecksheetService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -191,6 +194,941 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             ->orderBy('position')
             ->pluck('pm_action_id', 'position')
             ->all());
+    }
+
+    /**
+     * Slice 1: penilaian Condition milik Standard, bukan label Action. Standard
+     * pertama memakai OK untuk STABIL, Standard kedua membaliknya menjadi NG.
+     */
+    public function test_candidate_contextual_condition_membership_round_trips_and_reopens_by_standard_id(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $stabil = PmAction::query()->create(['action_label' => 'STABIL', 'category' => PmAction::CATEGORY_CONDITION]);
+        $bergetar = PmAction::query()->create(['action_label' => 'BERGETAR', 'category' => PmAction::CATEGORY_CONDITION]);
+        $preset = PmActionPreset::query()->create(['preset_name' => 'Getaran Pompa', 'is_active' => true]);
+        $preset->actions()->sync([
+            $stabil->id => ['category' => 'condition', 'position' => 1, 'semantic_code' => 'ok'],
+            $bergetar->id => ['category' => 'condition', 'position' => 2, 'semantic_code' => 'ng'],
+        ]);
+        $payload = $this->contextualPayload($machine, [
+            ['id' => $stabil->id, 'semantic_code' => 'ok'],
+            ['id' => $bergetar->id, 'semantic_code' => 'ng'],
+        ]);
+
+        $this->actingAs($admin)
+            ->post(route('master-checksheet.vue-candidate.store'), [
+                'checksheet_code' => 'CANDIDATE-CONTEXT',
+                'checksheet_name' => 'Contextual condition checksheet',
+                'description' => 'Condition slice one',
+                'is_active' => '1',
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $checksheet = PmChecksheet::query()->where('checksheet_code', 'CANDIDATE-CONTEXT')->firstOrFail();
+        $standard = PmChecksheetStandard::query()->where('standard_name', 'Kondisi Pompa')->firstOrFail();
+        $this->assertSame('contextual', $standard->selection_mode);
+        $this->assertSame([
+            1 => [$stabil->id, 'ok'],
+            2 => [$bergetar->id, 'ng'],
+        ], DB::table('pm_checksheet_standard_actions')
+            ->where('pm_checksheet_standard_id', $standard->id)
+            ->orderBy('position')
+            ->get()
+            ->mapWithKeys(fn ($row): array => [(int) $row->position => [(int) $row->pm_action_id, $row->semantic_code]])
+            ->all());
+
+        $this->actingAs($admin)
+            ->get(route('master-checksheet.vue-candidate.edit', $checksheet->id))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Checksheet/Form')
+                ->where('payload.standards.'.$standard->pm_checksheet_part_id.'.0.id', $standard->id)
+                ->where('payload.standards.'.$standard->pm_checksheet_part_id.'.0.selection_mode', 'contextual')
+                ->where('payload.standards.'.$standard->pm_checksheet_part_id.'.0.action_members.0.semantic_code', 'ok')
+                ->where('payload.standards.'.$standard->pm_checksheet_part_id.'.0.action_members.1.semantic_code', 'ng'));
+
+        // Rename + pembalikan penilaian harus mempertahankan ID Standard dan
+        // tidak mengubah pivot Preset asal.
+        $payload['standards']['candidate-part'][0]['id'] = $standard->id;
+        $payload['standards']['candidate-part'][0]['name'] = 'Kondisi Pompa Revisi';
+        $payload['standards']['candidate-part'][0]['action_members'] = [
+            ['id' => $stabil->id, 'semantic_code' => 'ng'],
+            ['id' => $bergetar->id, 'semantic_code' => 'ok'],
+        ];
+
+        $this->actingAs($admin)
+            ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
+                'checksheet_code' => $checksheet->checksheet_code,
+                'checksheet_name' => $checksheet->checksheet_name,
+                'description' => $checksheet->description,
+                'is_active' => '1',
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertRedirect();
+
+        $this->assertSame(1, PmChecksheetStandard::query()->count());
+        $this->assertSame($standard->id, PmChecksheetStandard::query()->where('standard_name', 'Kondisi Pompa Revisi')->value('id'));
+        $this->assertSame([
+            1 => [$stabil->id, 'ng'],
+            2 => [$bergetar->id, 'ok'],
+        ], DB::table('pm_checksheet_standard_actions')
+            ->where('pm_checksheet_standard_id', $standard->id)
+            ->orderBy('position')
+            ->get()
+            ->mapWithKeys(fn ($row): array => [(int) $row->position => [(int) $row->pm_action_id, $row->semantic_code]])
+            ->all());
+        $this->assertSame('ok', $preset->actions()->where('pm_actions.id', $stabil->id)->firstOrFail()->pivot->semantic_code);
+    }
+
+    public function test_candidate_contextual_membership_is_rejected_incompletely_and_atomically(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $stabil = PmAction::query()->create(['action_label' => 'STABIL', 'category' => PmAction::CATEGORY_CONDITION]);
+        $bergetar = PmAction::query()->create(['action_label' => 'BERGETAR', 'category' => PmAction::CATEGORY_CONDITION]);
+        $maintenance = PmAction::query()->create(['action_label' => 'LUBRIKASI', 'category' => PmAction::CATEGORY_MAINTENANCE]);
+
+        $cases = [
+            'missing-ng' => [['id' => $stabil->id, 'semantic_code' => 'ok'], ['id' => $bergetar->id, 'semantic_code' => 'ok']],
+            'missing-ok' => [['id' => $stabil->id, 'semantic_code' => 'ng'], ['id' => $bergetar->id, 'semantic_code' => 'ng']],
+            'duplicate' => [['id' => $stabil->id, 'semantic_code' => 'ok'], ['id' => $stabil->id, 'semantic_code' => 'ng']],
+            'maintenance' => [['id' => $stabil->id, 'semantic_code' => 'ok'], ['id' => $maintenance->id, 'semantic_code' => null]],
+            'inactive' => [['id' => $stabil->id, 'semantic_code' => 'ok'], ['id' => PmAction::query()->create(['action_label' => 'INACTIVE', 'category' => PmAction::CATEGORY_CONDITION, 'is_active' => false])->id, 'semantic_code' => 'ng']],
+            'malformed' => [['id' => $stabil->id, 'semantic_code' => 'ok'], ['id' => $bergetar->id, 'semantic_code' => 'unexpected']],
+        ];
+
+        foreach ($cases as $case => $members) {
+            $response = $this->actingAs($admin)
+                ->post(route('master-checksheet.vue-candidate.store'), [
+                    'checksheet_code' => 'CANDIDATE-REJECT-'.$case,
+                    'checksheet_name' => 'Rejected '.$case,
+                    'description' => 'Invalid membership',
+                    'is_active' => '1',
+                    'wizard_payload' => json_encode($this->contextualPayload($machine, $members), JSON_THROW_ON_ERROR),
+                ]);
+            $response->assertSessionHasErrors('wizard_payload.standards');
+        }
+
+        $this->assertDatabaseCount('pm_checksheets', 0);
+        $this->assertDatabaseCount('pm_checksheet_standards', 0);
+        $this->assertDatabaseCount('pm_checksheet_standard_actions', 0);
+    }
+
+    public function test_candidate_rejects_contextual_mode_without_members_or_with_legacy_fields(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $stabil = PmAction::query()->create(['action_label' => 'STABIL', 'category' => PmAction::CATEGORY_CONDITION]);
+        $bergetar = PmAction::query()->create(['action_label' => 'BERGETAR', 'category' => PmAction::CATEGORY_CONDITION]);
+        $validMembers = [
+            ['id' => $stabil->id, 'semantic_code' => 'ok'],
+            ['id' => $bergetar->id, 'semantic_code' => 'ng'],
+        ];
+        $craftedRows = [
+            'tanpa-anggota' => ['selection_mode' => 'contextual'],
+            'dengan-action-ids' => ['selection_mode' => 'contextual', 'action_members' => $validMembers, 'action_ids' => [(string) $stabil->id]],
+            'dengan-action-options' => ['selection_mode' => 'contextual', 'action_members' => $validMembers, 'action_options' => ['STABIL']],
+            'tanpa-anggota-dengan-action-ids' => ['selection_mode' => 'contextual', 'action_ids' => [(string) $stabil->id, (string) $bergetar->id]],
+        ];
+
+        foreach ($craftedRows as $case => $fields) {
+            $payload = $this->contextualPayload($machine, $validMembers);
+            $standard = $payload['standards']['candidate-part'][0];
+            unset($standard['action_members']);
+            $payload['standards']['candidate-part'][0] = [...$standard, ...$fields];
+
+            $this->actingAs($admin)
+                ->post(route('master-checksheet.vue-candidate.store'), [
+                    'checksheet_code' => 'CANDIDATE-CRAFTED-'.$case,
+                    'checksheet_name' => 'Crafted '.$case,
+                    'description' => 'Crafted contextual membership',
+                    'is_active' => '1',
+                    'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+                ])
+                ->assertSessionHasErrors('wizard_payload.standards');
+        }
+
+        $this->assertDatabaseCount('pm_checksheets', 0);
+        $this->assertDatabaseCount('pm_checksheet_standards', 0);
+        $this->assertDatabaseCount('pm_checksheet_standard_actions', 0);
+    }
+
+    public function test_candidate_rejects_repeated_standard_ids_including_digit_strings(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $stabil = PmAction::query()->create(['action_label' => 'STABIL', 'category' => PmAction::CATEGORY_CONDITION]);
+        $bergetar = PmAction::query()->create(['action_label' => 'BERGETAR', 'category' => PmAction::CATEGORY_CONDITION]);
+        $members = [
+            ['id' => $stabil->id, 'semantic_code' => 'ok'],
+            ['id' => $bergetar->id, 'semantic_code' => 'ng'],
+        ];
+        $payload = $this->contextualPayload($machine, $members);
+
+        $this->actingAs($admin)
+            ->post(route('master-checksheet.vue-candidate.store'), [
+                'checksheet_code' => 'CANDIDATE-DUPLICATE-ID',
+                'checksheet_name' => 'Contextual condition checksheet',
+                'description' => 'Duplicate identity',
+                'is_active' => '1',
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $checksheet = PmChecksheet::query()->where('checksheet_code', 'CANDIDATE-DUPLICATE-ID')->firstOrFail();
+        $standard = PmChecksheetStandard::query()->where('standard_name', 'Kondisi Pompa')->firstOrFail();
+        $firstRow = [...$payload['standards']['candidate-part'][0], 'id' => $standard->id];
+        $secondRow = [...$payload['standards']['candidate-part'][0], 'id' => (string) $standard->id, 'name' => 'Kondisi Pompa Duplikat'];
+
+        $this->actingAs($admin)
+            ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
+                'checksheet_code' => $checksheet->checksheet_code,
+                'checksheet_name' => 'Repeated identity attempt',
+                'is_active' => '1',
+                'wizard_payload' => json_encode([
+                    ...$payload,
+                    'standards' => ['candidate-part' => [$firstRow, $secondRow]],
+                ], JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasErrors('wizard_payload.standards');
+
+        $this->assertSame('Contextual condition checksheet', $checksheet->fresh()->checksheet_name);
+        $this->assertSame('Kondisi Pompa', $standard->fresh()->standard_name);
+        $this->assertSame(1, PmChecksheetStandard::query()->count());
+        $this->assertSame([
+            1 => [$stabil->id, 'ok'],
+            2 => [$bergetar->id, 'ng'],
+        ], $this->membershipOf($standard->id));
+    }
+
+    public function test_candidate_rejects_foreign_standard_ids_but_allows_multiple_new_standards(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $stabil = PmAction::query()->create(['action_label' => 'STABIL', 'category' => PmAction::CATEGORY_CONDITION]);
+        $bergetar = PmAction::query()->create(['action_label' => 'BERGETAR', 'category' => PmAction::CATEGORY_CONDITION]);
+        $members = [
+            ['id' => $stabil->id, 'semantic_code' => 'ok'],
+            ['id' => $bergetar->id, 'semantic_code' => 'ng'],
+        ];
+        $payload = $this->contextualPayload($machine, $members);
+
+        foreach (['CANDIDATE-OWNER', 'CANDIDATE-FOREIGN'] as $code) {
+            $this->actingAs($admin)
+                ->post(route('master-checksheet.vue-candidate.store'), [
+                    'checksheet_code' => $code,
+                    'checksheet_name' => 'Contextual '.$code,
+                    'is_active' => '1',
+                    'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+                ])
+                ->assertSessionHasNoErrors()
+                ->assertRedirect();
+        }
+
+        $ownerChecksheet = PmChecksheet::query()->where('checksheet_code', 'CANDIDATE-OWNER')->firstOrFail();
+        $ownerStandard = PmChecksheetStandard::query()->where('standard_name', 'Kondisi Pompa')->firstOrFail();
+        $foreignStandard = PmChecksheetStandard::query()
+            ->whereKeyNot($ownerStandard->id)
+            ->where('standard_name', 'Kondisi Pompa')
+            ->firstOrFail();
+        $foreignRow = [...$payload['standards']['candidate-part'][0], 'id' => $foreignStandard->id, 'name' => 'Kondisi Pompa'];
+
+        $this->actingAs($admin)
+            ->put(route('master-checksheet.vue-candidate.update', $ownerChecksheet->id), [
+                'checksheet_code' => $ownerChecksheet->checksheet_code,
+                'checksheet_name' => 'Foreign identity attempt',
+                'is_active' => '1',
+                'wizard_payload' => json_encode([
+                    ...$payload,
+                    'standards' => ['candidate-part' => [$foreignRow]],
+                ], JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasErrors('wizard_payload.standards');
+
+        $this->assertSame('Contextual CANDIDATE-OWNER', $ownerChecksheet->fresh()->checksheet_name);
+        $this->assertSame([
+            1 => [$stabil->id, 'ok'],
+            2 => [$bergetar->id, 'ng'],
+        ], $this->membershipOf($ownerStandard->id));
+
+        $existingRow = [...$payload['standards']['candidate-part'][0], 'id' => $ownerStandard->id];
+        $newRow = [
+            'name' => 'Kondisi Pompa Tambahan',
+            'input_type' => 'action',
+            'selection_mode' => 'contextual',
+            'action_members' => $members,
+            'is_required' => true,
+            'is_active' => true,
+        ];
+
+        $this->actingAs($admin)
+            ->put(route('master-checksheet.vue-candidate.update', $ownerChecksheet->id), [
+                'checksheet_code' => $ownerChecksheet->checksheet_code,
+                'checksheet_name' => 'Multiple new standards',
+                'is_active' => '1',
+                'wizard_payload' => json_encode([
+                    ...$payload,
+                    'standards' => ['candidate-part' => [$existingRow, $newRow]],
+                ], JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $this->assertSame(3, PmChecksheetStandard::query()->count());
+        $this->assertSame(2, PmChecksheetStandard::query()->where('pm_checksheet_part_id', $ownerStandard->pm_checksheet_part_id)->count());
+    }
+
+    public function test_legacy_routes_cannot_overwrite_contextual_standard_membership(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $stabil = PmAction::query()->create(['action_label' => 'STABIL', 'category' => PmAction::CATEGORY_CONDITION]);
+        $bergetar = PmAction::query()->create(['action_label' => 'BERGETAR', 'category' => PmAction::CATEGORY_CONDITION]);
+        $members = [
+            ['id' => $stabil->id, 'semantic_code' => 'ok'],
+            ['id' => $bergetar->id, 'semantic_code' => 'ng'],
+        ];
+
+        $this->actingAs($admin)
+            ->post(route('master-checksheet.vue-candidate.store'), [
+                'checksheet_code' => 'CANDIDATE-LEGACY-GUARD',
+                'checksheet_name' => 'Contextual condition checksheet',
+                'is_active' => '1',
+                'wizard_payload' => json_encode($this->contextualPayload($machine, $members), JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $checksheet = PmChecksheet::query()->where('checksheet_code', 'CANDIDATE-LEGACY-GUARD')->firstOrFail();
+        $standard = PmChecksheetStandard::query()->where('standard_name', 'Kondisi Pompa')->firstOrFail();
+        $legacyPayload = [
+            'selected_machine_ids' => [$machine->id],
+            'parts' => [(string) $machine->id => [['id' => 'candidate-part', 'name' => 'Candidate motor', 'description' => 'Legacy part']]],
+            'standards' => ['candidate-part' => [[
+                'name' => 'Kondisi Pompa',
+                'input_type' => 'action',
+                'action_options' => [],
+                'action_ids' => [$stabil->id, $bergetar->id],
+                'is_required' => true,
+                'is_active' => true,
+            ]]],
+            'schedule' => ['frequency_type' => 'daily', 'weekly_days' => [], 'monthly_day' => null, 'operational_from' => '2026-05-21'],
+        ];
+
+        $this->actingAs($admin)
+            ->put(route('master-checksheet.update', $checksheet->id), [
+                'checksheet_code' => $checksheet->checksheet_code,
+                'checksheet_name' => 'Legacy overwrite attempt',
+                'is_active' => '1',
+                'wizard_payload' => json_encode($legacyPayload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasErrors('wizard_payload.standards');
+
+        $this->actingAs($admin)
+            ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
+                'checksheet_code' => $checksheet->checksheet_code,
+                'checksheet_name' => 'Candidate legacy attempt',
+                'is_active' => '1',
+                'wizard_payload' => json_encode($legacyPayload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasErrors('wizard_payload.standards');
+
+        $this->assertSame('Contextual condition checksheet', $checksheet->fresh()->checksheet_name);
+        $this->assertSame('contextual', $standard->fresh()->selection_mode);
+        $this->assertSame(1, PmChecksheetStandard::query()->count());
+        $this->assertSame([
+            1 => [$stabil->id, 'ok'],
+            2 => [$bergetar->id, 'ng'],
+        ], $this->membershipOf($standard->id));
+    }
+
+    public function test_legacy_update_remains_functional_without_contextual_standards(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $action = PmAction::query()->create(['action_label' => 'CHECK LEGACY', 'category' => PmAction::CATEGORY_MAINTENANCE]);
+        $payload = $this->validPayload($machine, [$action->id]);
+
+        $this->actingAs($admin)
+            ->post(route('master-checksheet.vue-candidate.store'), [
+                'checksheet_code' => 'CANDIDATE-LEGACY-WORKFLOW',
+                'checksheet_name' => 'Legacy workflow checksheet',
+                'is_active' => '1',
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $checksheet = PmChecksheet::query()->where('checksheet_code', 'CANDIDATE-LEGACY-WORKFLOW')->firstOrFail();
+
+        $this->actingAs($admin)
+            ->put(route('master-checksheet.update', $checksheet->id), [
+                'checksheet_code' => $checksheet->checksheet_code,
+                'checksheet_name' => 'Legacy workflow revised',
+                'description' => 'Legacy update',
+                'is_active' => '1',
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $this->assertSame('Legacy workflow revised', $checksheet->fresh()->checksheet_name);
+        $standard = PmChecksheetStandard::query()->where('standard_name', 'Check candidate state')->firstOrFail();
+        $this->assertSame('multiple', $standard->selection_mode);
+        $this->assertSame([1 => [$action->id, null]], $this->membershipOf($standard->id));
+    }
+
+    public function test_contextual_update_retains_inactive_member_with_unchanged_semantics(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        [$checksheet, $standard, $stabil, $bergetar, $rusak] = $this->checksheetWithDeactivatedConditionMember($admin, $machine);
+        $members = [
+            ['id' => $stabil->id, 'semantic_code' => 'ok'],
+            ['id' => $bergetar->id, 'semantic_code' => 'ng'],
+            ['id' => $rusak->id, 'semantic_code' => 'ng'],
+        ];
+
+        $payload = $this->contextualPayload($machine, $members);
+        $payload['standards']['candidate-part'][0]['id'] = $standard->id;
+        $payload['standards']['candidate-part'][0]['name'] = 'Kondisi Pompa Nonaktif';
+
+        $this->actingAs($admin)
+            ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
+                'checksheet_code' => $checksheet->checksheet_code,
+                'checksheet_name' => $checksheet->checksheet_name,
+                'is_active' => '1',
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $this->assertSame('Kondisi Pompa Nonaktif', $standard->fresh()->standard_name);
+        $this->assertSame([
+            1 => [$stabil->id, 'ok'],
+            2 => [$bergetar->id, 'ng'],
+            3 => [$rusak->id, 'ng'],
+        ], $this->membershipOf($standard->id));
+
+        $removalPayload = $this->contextualPayload($machine, [
+            ['id' => $stabil->id, 'semantic_code' => 'ok'],
+            ['id' => $bergetar->id, 'semantic_code' => 'ng'],
+        ]);
+        $removalPayload['standards']['candidate-part'][0]['id'] = $standard->id;
+        $removalPayload['standards']['candidate-part'][0]['name'] = 'Kondisi Pompa Nonaktif';
+
+        $this->actingAs($admin)
+            ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
+                'checksheet_code' => $checksheet->checksheet_code,
+                'checksheet_name' => $checksheet->checksheet_name,
+                'is_active' => '1',
+                'wizard_payload' => json_encode($removalPayload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $this->assertSame([
+            1 => [$stabil->id, 'ok'],
+            2 => [$bergetar->id, 'ng'],
+        ], $this->membershipOf($standard->id));
+    }
+
+    public function test_contextual_update_rejects_new_or_reassigned_inactive_membership(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        [$checksheet, $standard, $stabil, $bergetar, $rusak] = $this->checksheetWithDeactivatedConditionMember($admin, $machine);
+        $lain = PmAction::query()->create(['action_label' => 'LAIN', 'category' => PmAction::CATEGORY_CONDITION, 'is_active' => false]);
+        $expectedMembership = [
+            1 => [$stabil->id, 'ok'],
+            2 => [$bergetar->id, 'ng'],
+            3 => [$rusak->id, 'ng'],
+        ];
+        $cases = [
+            'reassign-inactive' => [
+                ['id' => $stabil->id, 'semantic_code' => 'ok'],
+                ['id' => $bergetar->id, 'semantic_code' => 'ng'],
+                ['id' => $rusak->id, 'semantic_code' => 'ok'],
+            ],
+            'add-inactive' => [
+                ['id' => $stabil->id, 'semantic_code' => 'ok'],
+                ['id' => $bergetar->id, 'semantic_code' => 'ng'],
+                ['id' => $rusak->id, 'semantic_code' => 'ng'],
+                ['id' => $lain->id, 'semantic_code' => 'ok'],
+            ],
+            'missing-active-ng' => [
+                ['id' => $stabil->id, 'semantic_code' => 'ok'],
+                ['id' => $rusak->id, 'semantic_code' => 'ng'],
+            ],
+        ];
+
+        foreach ($cases as $case => $members) {
+            $payload = $this->contextualPayload($machine, $members);
+            $payload['standards']['candidate-part'][0]['id'] = $standard->id;
+            $payload['standards']['candidate-part'][0]['name'] = 'Kondisi Pompa '.$case;
+
+            $this->actingAs($admin)
+                ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
+                    'checksheet_code' => $checksheet->checksheet_code,
+                    'checksheet_name' => 'Rejected '.$case,
+                    'is_active' => '1',
+                    'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+                ])
+                ->assertSessionHasErrors('wizard_payload.standards');
+
+            $this->assertSame('Contextual condition checksheet', $checksheet->fresh()->checksheet_name);
+            $this->assertSame('Kondisi Pompa', $standard->fresh()->standard_name);
+            $this->assertSame($expectedMembership, $this->membershipOf($standard->id));
+        }
+    }
+
+    public function test_maintenance_only_contextual_standard_saves_without_condition_semantics(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $lubrikasi = PmAction::query()->create(['action_label' => 'LUBRIKASI', 'category' => PmAction::CATEGORY_MAINTENANCE]);
+        $repair = PmAction::query()->create(['action_label' => 'REPAIR', 'category' => PmAction::CATEGORY_MAINTENANCE]);
+        $payload = $this->contextualPayload($machine, [
+            ['id' => $lubrikasi->id, 'semantic_code' => null],
+            ['id' => $repair->id, 'semantic_code' => null],
+        ]);
+        $payload['standards']['candidate-part'][0]['name'] = 'Tindakan Pompa';
+
+        $this->actingAs($admin)
+            ->post(route('master-checksheet.vue-candidate.store'), [
+                'checksheet_code' => 'CANDIDATE-MAINTENANCE-ONLY',
+                'checksheet_name' => 'Maintenance only checksheet',
+                'is_active' => '1',
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $standard = PmChecksheetStandard::query()->where('standard_name', 'Tindakan Pompa')->firstOrFail();
+        $this->assertSame('contextual', $standard->selection_mode);
+        // Maintenance selalu tanpa penilaian; tidak ada tuntutan OK/NG.
+        $this->assertSame([
+            1 => [$lubrikasi->id, null],
+            2 => [$repair->id, null],
+        ], $this->membershipOf($standard->id));
+    }
+
+    public function test_maintenance_only_contextual_standard_rejects_inactive_members_only(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $first = PmAction::query()->create(['action_label' => 'LUBRIKASI-OLD', 'category' => PmAction::CATEGORY_MAINTENANCE]);
+        $second = PmAction::query()->create(['action_label' => 'REPAIR-OLD', 'category' => PmAction::CATEGORY_MAINTENANCE]);
+        $payload = $this->contextualPayload($machine, [
+            ['id' => $first->id, 'semantic_code' => null],
+            ['id' => $second->id, 'semantic_code' => null],
+        ]);
+        $payload['standards']['candidate-part'][0]['name'] = 'Semua Action nonaktif';
+
+        $this->actingAs($admin)
+            ->post(route('master-checksheet.vue-candidate.store'), [
+                'checksheet_code' => 'EXISTING-CONTEXTUAL',
+                'checksheet_name' => 'Existing checksheet',
+                'is_active' => '1',
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasNoErrors();
+
+        $checksheet = PmChecksheet::query()->where('checksheet_code', 'EXISTING-CONTEXTUAL')->firstOrFail();
+        $standard = PmChecksheetStandard::query()->where('standard_name', 'Semua Action nonaktif')->firstOrFail();
+        // Fixture historis: kedua anggota sudah nonaktif sebelum update ini.
+        $first->forceFill(['is_active' => false])->save();
+        $second->forceFill(['is_active' => false])->save();
+        $payload['standards']['candidate-part'][0]['id'] = $standard->id;
+
+        $this->actingAs($admin)
+            ->from(route('master-checksheet.vue-candidate.edit', $checksheet->id))
+            ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
+                'checksheet_code' => $checksheet->checksheet_code,
+                'checksheet_name' => $checksheet->checksheet_name,
+                'is_active' => '1',
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasErrors([
+                'wizard_payload.standards' => 'Standard pada part Candidate motor wajib memiliki minimal satu Master Action aktif.',
+            ]);
+
+        $this->assertSame([
+            1 => [$first->id, null],
+            2 => [$second->id, null],
+        ], $this->membershipOf($standard->id));
+    }
+
+    public function test_maintenance_only_contextual_standard_retains_inactive_member_with_active_membership(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $kept = PmAction::query()->create(['action_label' => 'LUBRIKASI-OLD', 'category' => PmAction::CATEGORY_MAINTENANCE]);
+        $active = PmAction::query()->create(['action_label' => 'REPAIR', 'category' => PmAction::CATEGORY_MAINTENANCE]);
+        $payload = $this->contextualPayload($machine, [
+            ['id' => $kept->id, 'semantic_code' => null],
+            ['id' => $active->id, 'semantic_code' => null],
+        ]);
+        $payload['standards']['candidate-part'][0]['name'] = 'Maintenance campuran';
+
+        $this->actingAs($admin)
+            ->post(route('master-checksheet.vue-candidate.store'), [
+                'checksheet_code' => 'EXISTING-CONTEXTUAL-VALID',
+                'checksheet_name' => 'Existing checksheet valid',
+                'is_active' => '1',
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasNoErrors();
+
+        $checksheet = PmChecksheet::query()->where('checksheet_code', 'EXISTING-CONTEXTUAL-VALID')->firstOrFail();
+        $standard = PmChecksheetStandard::query()->where('standard_name', 'Maintenance campuran')->firstOrFail();
+        // Fixture historis: satu anggota nonaktif dipertahankan apa adanya.
+        $kept->forceFill(['is_active' => false])->save();
+        $payload['standards']['candidate-part'][0]['id'] = $standard->id;
+
+        $this->actingAs($admin)
+            ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
+                'checksheet_code' => $checksheet->checksheet_code,
+                'checksheet_name' => $checksheet->checksheet_name,
+                'is_active' => '1',
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $this->assertSame([
+            1 => [$kept->id, null],
+            2 => [$active->id, null],
+        ], $this->membershipOf($standard->id));
+    }
+
+    public function test_transaction_rejects_all_members_becoming_inactive_after_request_validation(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $lubrikasi = PmAction::query()->create(['action_label' => 'LUBRIKASI', 'category' => PmAction::CATEGORY_MAINTENANCE]);
+        $repair = PmAction::query()->create(['action_label' => 'REPAIR', 'category' => PmAction::CATEGORY_MAINTENANCE]);
+        $payload = $this->contextualPayload($machine, [
+            ['id' => $lubrikasi->id, 'semantic_code' => null],
+            ['id' => $repair->id, 'semantic_code' => null],
+        ]);
+        $payload['standards']['candidate-part'][0]['name'] = 'Maintenance race';
+
+        $this->actingAs($admin)
+            ->post(route('master-checksheet.vue-candidate.store'), [
+                'checksheet_code' => 'MAINTENANCE-RACE',
+                'checksheet_name' => 'Maintenance race checksheet',
+                'is_active' => '1',
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasNoErrors();
+
+        $checksheet = PmChecksheet::query()->where('checksheet_code', 'MAINTENANCE-RACE')->firstOrFail();
+        $standard = PmChecksheetStandard::query()->where('standard_name', 'Maintenance race')->firstOrFail();
+        $payload['standards']['candidate-part'][0]['id'] = $standard->id;
+        $activityChanged = false;
+        DB::listen(function ($query) use ($lubrikasi, $repair, &$activityChanged): void {
+            if (! $activityChanged
+                && str_contains(strtolower($query->sql), 'from "pm_actions"')
+                && in_array($lubrikasi->id, $query->bindings, true)
+                && in_array($repair->id, $query->bindings, true)
+            ) {
+                $activityChanged = true;
+                DB::table('pm_actions')->whereIn('id', [$lubrikasi->id, $repair->id])->update(['is_active' => false]);
+            }
+        });
+
+        $this->actingAs($admin)
+            ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
+                'checksheet_code' => $checksheet->checksheet_code,
+                'checksheet_name' => $checksheet->checksheet_name,
+                'is_active' => '1',
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasErrors('wizard_payload.standards');
+
+        $this->assertTrue($activityChanged);
+        $this->assertSame([
+            1 => [$lubrikasi->id, null],
+            2 => [$repair->id, null],
+        ], $this->membershipOf($standard->id));
+    }
+
+    public function test_service_transaction_guard_rejects_all_inactive_members_without_request_layer(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $lubrikasi = PmAction::query()->create(['action_label' => 'LUBRIKASI', 'category' => PmAction::CATEGORY_MAINTENANCE]);
+        $repair = PmAction::query()->create(['action_label' => 'REPAIR', 'category' => PmAction::CATEGORY_MAINTENANCE]);
+        $payload = $this->contextualPayload($machine, [
+            ['id' => $lubrikasi->id, 'semantic_code' => null],
+            ['id' => $repair->id, 'semantic_code' => null],
+        ]);
+        $payload['standards']['candidate-part'][0]['name'] = 'Maintenance service guard';
+
+        $this->actingAs($admin)
+            ->post(route('master-checksheet.vue-candidate.store'), [
+                'checksheet_code' => 'MAINTENANCE-SERVICE-GUARD',
+                'checksheet_name' => 'Service guard checksheet',
+                'is_active' => '1',
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasNoErrors();
+
+        $checksheet = PmChecksheet::query()->where('checksheet_code', 'MAINTENANCE-SERVICE-GUARD')->firstOrFail();
+        $standard = PmChecksheetStandard::query()->where('standard_name', 'Maintenance service guard')->firstOrFail();
+        $lubrikasi->forceFill(['is_active' => false])->save();
+        $repair->forceFill(['is_active' => false])->save();
+        $payload['standards']['candidate-part'][0]['id'] = $standard->id;
+        $servicePayload = $payload + [
+            'checksheet_code' => $checksheet->checksheet_code,
+            'checksheet_name' => $checksheet->checksheet_name,
+            'description' => null,
+            'is_active' => true,
+        ];
+        $request = UpdatePmChecksheetVueCandidateRequest::create('/pm/master-checksheet/'.$checksheet->id, 'PUT', $servicePayload);
+        $request->setUserResolver(fn () => $admin);
+        $thrown = null;
+
+        try {
+            app(PmChecksheetService::class)->update($request, $checksheet, $servicePayload);
+        } catch (ValidationException $exception) {
+            $thrown = $exception;
+        }
+
+        $this->assertNotNull($thrown);
+        $this->assertSame(
+            ['Standard contextual wajib memiliki minimal satu Master Action aktif.'],
+            $thrown->errors()['wizard_payload.standards'] ?? null,
+        );
+        // Transaction rollback mempertahankan pivot yang sudah ada.
+        $this->assertSame([
+            1 => [$lubrikasi->id, null],
+            2 => [$repair->id, null],
+        ], $this->membershipOf($standard->id));
+    }
+
+    public function test_mixed_contextual_standard_saves_condition_and_maintenance_members(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $stabil = PmAction::query()->create(['action_label' => 'STABIL', 'category' => PmAction::CATEGORY_CONDITION]);
+        $bergetar = PmAction::query()->create(['action_label' => 'BERGETAR', 'category' => PmAction::CATEGORY_CONDITION]);
+        $lubrikasi = PmAction::query()->create(['action_label' => 'LUBRIKASI', 'category' => PmAction::CATEGORY_MAINTENANCE]);
+        $payload = $this->contextualPayload($machine, [
+            ['id' => $stabil->id, 'semantic_code' => 'ok'],
+            ['id' => $lubrikasi->id, 'semantic_code' => null],
+            ['id' => $bergetar->id, 'semantic_code' => 'ng'],
+        ]);
+        $payload['standards']['candidate-part'][0]['name'] = 'Kondisi dan Tindakan';
+
+        $this->actingAs($admin)
+            ->post(route('master-checksheet.vue-candidate.store'), [
+                'checksheet_code' => 'CANDIDATE-MIXED',
+                'checksheet_name' => 'Mixed contextual checksheet',
+                'is_active' => '1',
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $standard = PmChecksheetStandard::query()->where('standard_name', 'Kondisi dan Tindakan')->firstOrFail();
+        // Urutan lintas kategori dipertahankan sesuai pivot yang tersimpan.
+        $this->assertSame([
+            1 => [$stabil->id, 'ok'],
+            2 => [$lubrikasi->id, null],
+            3 => [$bergetar->id, 'ng'],
+        ], $this->membershipOf($standard->id));
+    }
+
+    public function test_contextual_membership_rejects_invalid_semantics_and_legacy_actions(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $stabil = PmAction::query()->create(['action_label' => 'STABIL', 'category' => PmAction::CATEGORY_CONDITION]);
+        $bergetar = PmAction::query()->create(['action_label' => 'BERGETAR', 'category' => PmAction::CATEGORY_CONDITION]);
+        $lubrikasi = PmAction::query()->create(['action_label' => 'LUBRIKASI', 'category' => PmAction::CATEGORY_MAINTENANCE]);
+        $legacy = PmAction::query()->create(['action_label' => 'LEGACY-LAMA']);
+        $cases = [
+            'condition-without-semantic' => [
+                ['id' => $stabil->id, 'semantic_code' => null],
+                ['id' => $bergetar->id, 'semantic_code' => 'ng'],
+            ],
+            'maintenance-with-semantic' => [
+                ['id' => $stabil->id, 'semantic_code' => 'ok'],
+                ['id' => $bergetar->id, 'semantic_code' => 'ng'],
+                ['id' => $lubrikasi->id, 'semantic_code' => 'ok'],
+            ],
+            'legacy-member' => [
+                ['id' => $stabil->id, 'semantic_code' => 'ok'],
+                ['id' => $bergetar->id, 'semantic_code' => 'ng'],
+                ['id' => $legacy->id, 'semantic_code' => null],
+            ],
+        ];
+
+        foreach ($cases as $case => $members) {
+            $code = 'CANDIDATE-'.mb_strtoupper($case);
+            $payload = $this->contextualPayload($machine, $members);
+            $payload['standards']['candidate-part'][0]['name'] = 'Tolak '.$case;
+
+            $this->actingAs($admin)
+                ->from(route('master-checksheet.vue-candidate.create'))
+                ->post(route('master-checksheet.vue-candidate.store'), [
+                    'checksheet_code' => $code,
+                    'checksheet_name' => 'Rejected '.$case,
+                    'is_active' => '1',
+                    'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+                ])
+                ->assertSessionHasErrors('wizard_payload.standards');
+
+            $this->assertFalse(PmChecksheet::query()->where('checksheet_code', $code)->exists());
+            $this->assertSame(0, PmChecksheetStandard::query()->where('standard_name', 'Tolak '.$case)->count());
+        }
+    }
+
+    public function test_numeric_standard_keeps_zero_precision_and_inclusive_boundaries(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $payload = [
+            'selected_machine_ids' => [$machine->id],
+            'parts' => [(string) $machine->id => [
+                ['id' => 'numeric-part', 'name' => 'Numeric part', 'description' => 'Batas inklusif'],
+            ]],
+            'standards' => ['numeric-part' => [
+                ['name' => 'Range nol', 'input_type' => 'range', 'min_value' => 0, 'max_value' => 0, 'unit' => 'bar', 'is_required' => true, 'is_active' => true],
+                ['name' => 'Range desimal', 'input_type' => 'range', 'min_value' => '2.50', 'max_value' => '5.00', 'unit' => 'bar', 'is_required' => true, 'is_active' => true],
+                ['name' => 'Target nol', 'input_type' => 'number', 'target_value' => 0, 'unit' => 'bar', 'is_required' => true, 'is_active' => true],
+            ]],
+            'schedule' => ['frequency_type' => 'daily', 'weekly_days' => [], 'monthly_day' => null, 'operational_from' => '2026-05-21'],
+        ];
+
+        $this->actingAs($admin)
+            ->post(route('master-checksheet.vue-candidate.store'), [
+                'checksheet_code' => 'CANDIDATE-NUMERIC',
+                'checksheet_name' => 'Numeric boundaries checksheet',
+                'is_active' => '1',
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $standards = PmChecksheetStandard::query()
+            ->whereIn('standard_name', ['Range nol', 'Range desimal', 'Target nol'])
+            ->get()
+            ->keyBy('standard_name');
+        $this->assertEquals(0.0, (float) $standards['Range nol']->min_value);
+        $this->assertEquals(0.0, (float) $standards['Range nol']->max_value);
+        $this->assertEquals(2.5, (float) $standards['Range desimal']->min_value);
+        $this->assertEquals(5.0, (float) $standards['Range desimal']->max_value);
+        $this->assertEquals(0.0, (float) $standards['Target nol']->target_value);
+        $this->assertSame('bar', $standards['Range desimal']->unit);
+
+        // Batas minimum di atas maksimum tetap ditolak dan tidak menyimpan data.
+        $payload['standards']['numeric-part'][0]['min_value'] = '5.01';
+        $payload['standards']['numeric-part'][0]['max_value'] = '5.00';
+        $payload['standards']['numeric-part'][0]['name'] = 'Range tidak valid';
+        $payload['standards']['numeric-part'] = [$payload['standards']['numeric-part'][0]];
+
+        $this->actingAs($admin)
+            ->from(route('master-checksheet.vue-candidate.create'))
+            ->post(route('master-checksheet.vue-candidate.store'), [
+                'checksheet_code' => 'CANDIDATE-NUMERIC-INVALID',
+                'checksheet_name' => 'Invalid boundary checksheet',
+                'is_active' => '1',
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasErrors('wizard_payload.standards');
+
+        $this->assertFalse(PmChecksheet::query()->where('checksheet_code', 'CANDIDATE-NUMERIC-INVALID')->exists());
+    }
+
+    /** @param  array<int, array{id:int, semantic_code:?string}>  $members */
+    private function contextualPayload(Machine $machine, array $members): array
+    {
+        return [
+            'selected_machine_ids' => [$machine->id],
+            'parts' => [(string) $machine->id => [['id' => 'candidate-part', 'name' => 'Candidate motor', 'description' => 'Condition part']]],
+            'standards' => ['candidate-part' => [[
+                'name' => 'Kondisi Pompa',
+                'input_type' => 'action',
+                'selection_mode' => 'contextual',
+                'action_members' => $members,
+                'is_required' => true,
+                'is_active' => true,
+            ]]],
+            'schedule' => ['frequency_type' => 'daily', 'weekly_days' => [], 'monthly_day' => null, 'operational_from' => '2026-05-21'],
+        ];
+    }
+
+    /**
+     * Siapkan Checksheet contextual dengan tiga anggota; satu Action Condition
+     * dinonaktifkan melalui service sehingga state-nya sah menurut guard lifecycle.
+     *
+     * @return array{0: PmChecksheet, 1: PmChecksheetStandard, 2: PmAction, 3: PmAction, 4: PmAction}
+     */
+    private function checksheetWithDeactivatedConditionMember(User $admin, Machine $machine): array
+    {
+        $stabil = PmAction::query()->create(['action_label' => 'STABIL', 'category' => PmAction::CATEGORY_CONDITION]);
+        $bergetar = PmAction::query()->create(['action_label' => 'BERGETAR', 'category' => PmAction::CATEGORY_CONDITION]);
+        $rusak = PmAction::query()->create(['action_label' => 'RUSAK', 'category' => PmAction::CATEGORY_CONDITION]);
+        $members = [
+            ['id' => $stabil->id, 'semantic_code' => 'ok'],
+            ['id' => $bergetar->id, 'semantic_code' => 'ng'],
+            ['id' => $rusak->id, 'semantic_code' => 'ng'],
+        ];
+
+        $this->actingAs($admin)
+            ->post(route('master-checksheet.vue-candidate.store'), [
+                'checksheet_code' => 'CANDIDATE-INACTIVE-MEMBER',
+                'checksheet_name' => 'Contextual condition checksheet',
+                'is_active' => '1',
+                'wizard_payload' => json_encode($this->contextualPayload($machine, $members), JSON_THROW_ON_ERROR),
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $checksheet = PmChecksheet::query()->where('checksheet_code', 'CANDIDATE-INACTIVE-MEMBER')->firstOrFail();
+        $standard = PmChecksheetStandard::query()->where('standard_name', 'Kondisi Pompa')->firstOrFail();
+
+        $this->actingAs($admin)
+            ->patch(route('master-checksheet.actions.deactivate', $rusak->id))
+            ->assertRedirect();
+        $this->assertFalse($rusak->fresh()->is_active);
+
+        return [$checksheet, $standard, $stabil, $bergetar, $rusak->fresh()];
+    }
+
+    /** @return array<int, array{0:int, 1:?string}> */
+    private function membershipOf(int $standardId): array
+    {
+        return DB::table('pm_checksheet_standard_actions')
+            ->where('pm_checksheet_standard_id', $standardId)
+            ->orderBy('position')
+            ->get()
+            ->mapWithKeys(fn ($row): array => [(int) $row->position => [(int) $row->pm_action_id, $row->semantic_code]])
+            ->all();
     }
 
     public function test_candidate_update_rejects_omitting_an_existing_machine_assignment(): void
@@ -630,14 +1568,26 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'is_required' => true,
             'is_active' => true,
         ]];
-        $activityChanged = false;
-        DB::listen(function ($query) use ($newMachine, &$activityChanged): void {
-            if (! $activityChanged
-                && str_contains(strtolower($query->sql), 'from "machines"')
-                && str_contains(strtolower($query->sql), 'count(*)')
-                && in_array($newMachine->id, $query->bindings, true)
-            ) {
-                $activityChanged = true;
+        $activityChangedAtValidationIndex = null;
+        $validationQueryIndex = 0;
+        DB::listen(function ($query) use ($newMachine, &$activityChangedAtValidationIndex, &$validationQueryIndex): void {
+            // Simulasi race: mesin baru dinonaktifkan sesudah query exists untuk
+            // mesin tersebut lulus, sehingga validasi awal tetap sukses.
+            // Laravel 13.46 merepresentasikan ID binding sebagai numeric string,
+            // sedangkan versi sebelumnya integer; normalisasi dibatasi pada
+            // binding posisi pertama (kolom id) dan hanya menerima int/string.
+            if (! str_contains(strtolower($query->sql), 'from "machines"')
+                || ! str_contains(strtolower($query->sql), 'count(*)')) {
+                return;
+            }
+            $validationQueryIndex++;
+            if ($activityChangedAtValidationIndex !== null) {
+                return;
+            }
+            $machineIdBinding = $query->bindings[0] ?? null;
+            if ((is_int($machineIdBinding) || is_string($machineIdBinding))
+                && (string) $machineIdBinding === (string) $newMachine->id) {
+                $activityChangedAtValidationIndex = $validationQueryIndex;
                 DB::table('machines')->where('id', $newMachine->id)->update(['is_active' => false]);
             }
         });
@@ -652,7 +1602,12 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
                 'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
             ]);
         $errors = app('session.store')->get('errors')?->getBag('default')->messages() ?? [];
-        $this->assertTrue($activityChanged, 'The existence validation query listener must deactivate the newly selected machine.');
+        // Deaktivasi wajib terjadi tepat sesudah query exists mesin baru (indeks
+        // ke-2); bila lebih awal, penolakan berasal dari validasi awal.
+        $this->assertSame(2, $activityChangedAtValidationIndex, 'The race listener must deactivate the newly selected machine after its existence query passes.');
+        $this->assertFalse((bool) $newMachine->fresh()->is_active, 'The newly selected machine must be inactive after the simulated race.');
+        // Penolakan berasal dari recheck lockCandidateScheduleRows() yang
+        // memakai key selected_machine_ids, bukan dari validasi awal (key *.1).
         $this->assertSame(
             ['selected_machine_ids' => ['Mesin tidak valid atau sudah nonaktif.']],
             $errors,
@@ -778,7 +1733,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
                 'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
             ]);
 
-        $response->assertRedirect(route('master-checksheet.vue-candidate.edit', $checksheet->id))
+        $response->assertRedirect(route('master-checksheet.edit', $checksheet->id))
             ->assertSessionHasErrors([
                 'selected_machine_ids.1' => 'Mesin tidak valid atau sudah nonaktif.',
             ]);
@@ -978,7 +1933,8 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
                 'New machine through preview and apply',
             ))
             ->assertOk()
-            ->assertJsonPath('status', 'applied');
+            ->assertJsonPath('status', 'applied')
+            ->assertJsonPath('counts.created', $preview['counts']['created']);
         $this->assertSame(1, PmChecksheetMachine::query()
             ->where('pm_checksheet_id', $checksheet->id)
             ->where('machine_id', $newMachine->id)
@@ -1237,6 +2193,405 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         ]);
     }
 
+    public function test_candidate_apply_rolls_back_all_assignments_if_the_last_machine_cannot_materialize(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-06-15 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $first = $this->createMachine('FIRST');
+        $last = $this->createMachine('LAST');
+        [$checksheet, $schedule] = $this->createChecksheetWithSchedule($machine);
+        $stale = $schedule->scheduleDates()->create([
+            'machine_id' => $machine->id,
+            'scheduled_date' => '2026-06-20',
+            'status' => 'scheduled',
+        ])->fresh();
+        $before = $stale->getAttributes();
+        $payload = $this->validSchedulePayload($machine, [
+            'frequency_type' => 'daily',
+            'weekly_days' => [],
+            'monthly_day' => null,
+            'operational_from' => '2026-07-01',
+        ]);
+        foreach ([$first, $last] as $additional) {
+            $partKey = 'addition-'.$additional->id;
+            $payload['selected_machine_ids'][] = $additional->id;
+            $payload['parts'][$additional->id] = [['id' => $partKey, 'name' => 'Additional pump']];
+            $payload['standards'][$partKey] = $payload['standards']['candidate-schedule-part'];
+        }
+
+        $preview = $this->actingAs($admin)->postJson(
+            route('master-checksheet.vue-candidate.preview-schedule-update', $checksheet->id),
+            ['wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR)],
+        )->assertOk()->json();
+        $this->assertSame(['2026-06-20'], $preview['impact']['removed']);
+        $this->assertSame(3, array_count_values($preview['impact']['created'])['2026-07-01']);
+        $requestBody = $this->candidateApplyRequestBody($checksheet, $payload, $preview['token'], 'Applied across machines', 'Atomic schedule apply');
+        $route = route('master-checksheet.vue-candidate.apply-schedule-update', $checksheet->id);
+
+        $event = 'eloquent.creating: '.PmScheduleDate::class;
+        Event::listen($event, function (PmScheduleDate $date) use ($first, $last, $stale): void {
+            if ((int) $date->machine_id === $last->id) {
+                $this->assertTrue(PmScheduleDate::withTrashed()->findOrFail($stale->id)->trashed());
+                $this->assertTrue(PmScheduleDate::query()->where('machine_id', $first->id)->exists());
+                throw ValidationException::withMessages(['schedule' => 'Simulasi materialisasi mesin terakhir gagal.']);
+            }
+        });
+        try {
+            $this->postJson($route, $requestBody)
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors('schedule');
+        } finally {
+            Event::forget($event);
+        }
+
+        $this->assertSame($before, $stale->fresh()->getAttributes());
+        $this->assertSame('weekly', $schedule->fresh()->frequency_type);
+        $this->assertSame('Preview Checksheet', $checksheet->fresh()->checksheet_name);
+        $this->assertSame([$machine->id], $checksheet->machineAssignments()->pluck('machine_id')->all());
+        $this->assertSame(1, PmSchedule::query()->count());
+        $this->assertSame(1, PmScheduleDate::withTrashed()->count());
+
+        $this->postJson($route, $requestBody)
+            ->assertOk()
+            ->assertJsonPath('counts.created', $preview['counts']['created']);
+        foreach ([$machine, $first, $last] as $expected) {
+            $this->assertSame(1, PmScheduleDate::withTrashed()
+                ->where('machine_id', $expected->id)
+                ->whereDate('scheduled_date', '2026-07-01')
+                ->count());
+        }
+    }
+
+    public function test_candidate_inactive_target_is_bound_to_preview_and_does_not_materialize_new_machine(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-06-15 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $additional = $this->createMachine('INACTIVE-TARGET');
+        [$checksheet, $schedule] = $this->createChecksheetWithSchedule($machine);
+        $schedule->update(['frequency_type' => 'daily', 'weekly_days' => null]);
+        $history = $schedule->scheduleDates()->create([
+            'machine_id' => $machine->id,
+            'scheduled_date' => '2026-06-13',
+            'status' => 'in_progress',
+        ]);
+        $execution = PmExecution::query()->create([
+            'pm_schedule_date_id' => $history->id,
+            'machine_id' => $machine->id,
+            'status' => 'in_progress',
+        ]);
+        $payload = $this->validSchedulePayload($machine, [
+            'frequency_type' => 'weekly',
+            'weekly_days' => [1, 4],
+            'monthly_day' => null,
+            'operational_from' => '2026-07-01',
+        ]);
+        $payload['selected_machine_ids'][] = $additional->id;
+        $payload['parts'][(string) $additional->id] = [['id' => 'inactive-target-part', 'name' => 'Additional pump']];
+        $payload['standards']['inactive-target-part'] = $payload['standards']['candidate-schedule-part'];
+        $wizardPayload = json_encode($payload, JSON_THROW_ON_ERROR);
+        $previewRoute = route('master-checksheet.vue-candidate.preview-schedule-update', $checksheet->id);
+        $applyRoute = route('master-checksheet.vue-candidate.apply-schedule-update', $checksheet->id);
+        $this->actingAs($admin);
+        $activePreview = $this->postJson($previewRoute, [
+            'wizard_payload' => $wizardPayload,
+            'is_active' => true,
+        ])->assertOk()->json();
+        $this->assertGreaterThan(0, $activePreview['counts']['created']);
+        $inactiveRequest = $this->candidateApplyRequestBody($checksheet, $payload, $activePreview['token'], 'Inactive target', 'No new occurrences');
+        $inactiveRequest['is_active'] = false;
+
+        $this->postJson($applyRoute, $inactiveRequest)
+            ->assertConflict()
+            ->assertJsonPath('status', 'stale')
+            ->assertJsonPath('preview.counts.created', 0);
+        $this->assertTrue($checksheet->fresh()->is_active);
+        $this->assertSame('daily', $schedule->fresh()->frequency_type);
+        $this->assertSame([$machine->id], $checksheet->machineAssignments()->pluck('machine_id')->all());
+        $this->assertSame([$history->id], PmScheduleDate::withTrashed()->pluck('id')->all());
+
+        $inactivePreview = $this->postJson($previewRoute, [
+            'wizard_payload' => $wizardPayload,
+            'is_active' => false,
+        ])->assertOk()->assertJsonPath('counts.created', 0)->json();
+        $inactiveRequest['token'] = $inactivePreview['token'];
+        $this->postJson($applyRoute, $inactiveRequest)
+            ->assertOk()
+            ->assertJsonPath('status', 'applied')
+            ->assertJsonPath('counts.created', 0);
+        $this->assertFalse($checksheet->fresh()->is_active);
+        $this->assertSame(2, PmSchedule::query()->count());
+        $updatedSchedule = $schedule->fresh();
+        $this->assertSame('weekly', $updatedSchedule->frequency_type);
+        $this->assertSame([1, 4], $updatedSchedule->weekly_days);
+        $this->assertSame('2026-07-01', $updatedSchedule->operational_from->toDateString());
+        $this->assertSame([$history->id], PmScheduleDate::withTrashed()->pluck('id')->all());
+        $this->assertSame('in_progress', $history->fresh()->status);
+        $this->assertNull($history->fresh()->deleted_at);
+        $this->assertSame('in_progress', $execution->fresh()->status);
+        $this->assertSame($history->id, $execution->fresh()->pm_schedule_date_id);
+    }
+
+    public function test_candidate_preview_apply_daily_to_weekly_preserves_protected_history_and_execution(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-06-15 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        [$checksheet, $schedule] = $this->createChecksheetWithSchedule($machine);
+        $schedule->forceFill([
+            'frequency_type' => 'daily',
+            'weekly_days' => null,
+            'monthly_day' => null,
+            'operational_from' => '2026-06-01',
+            'start_date' => '2026-06-01',
+            'generate_until' => '2026-09-01',
+        ])->save();
+        $approvedDate = PmScheduleDate::query()->create([
+            'pm_schedule_id' => $schedule->id,
+            'machine_id' => $machine->id,
+            'scheduled_date' => '2026-06-10',
+            'status' => 'approved',
+        ]);
+        $approvedExecution = PmExecution::query()->create([
+            'pm_schedule_date_id' => $approvedDate->id,
+            'machine_id' => $machine->id,
+            'status' => 'approved',
+        ]);
+        $inProgressDate = PmScheduleDate::query()->create([
+            'pm_schedule_id' => $schedule->id,
+            'machine_id' => $machine->id,
+            'scheduled_date' => '2026-06-17',
+            'status' => 'in_progress',
+        ]);
+        $inProgressExecution = PmExecution::query()->create([
+            'pm_schedule_date_id' => $inProgressDate->id,
+            'machine_id' => $machine->id,
+            'status' => 'in_progress',
+        ]);
+        $cancellableDate = PmScheduleDate::query()->create([
+            'pm_schedule_id' => $schedule->id,
+            'machine_id' => $machine->id,
+            'scheduled_date' => '2026-06-16',
+            'status' => 'scheduled',
+        ]);
+        $payload = $this->validSchedulePayload($machine, [
+            'frequency_type' => 'weekly',
+            'weekly_days' => [1, 4],
+            'monthly_day' => null,
+            'operational_from' => '2026-06-01',
+        ]);
+
+        $preview = $this->actingAs($admin)
+            ->postJson(route('master-checksheet.vue-candidate.preview-schedule-update', $checksheet->id), [
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+                'is_active' => true,
+            ])
+            ->assertOk()
+            ->assertJsonPath('status', 'normal')
+            ->json();
+        $this->assertContains('2026-06-16', $preview['impact']['removed']);
+        $this->assertContains('2026-06-17', $preview['impact']['protected']);
+        $this->assertNotContains('2026-06-10', $preview['impact']['removed']);
+        $this->assertSame(1, $preview['counts']['removed']);
+        $this->assertSame(1, $preview['counts']['protected']);
+        $this->assertGreaterThan(0, $preview['counts']['created']);
+
+        $apply = $this->actingAs($admin)
+            ->postJson(route('master-checksheet.vue-candidate.apply-schedule-update', $checksheet->id), $this->candidateApplyRequestBody(
+                $checksheet,
+                $payload,
+                $preview['token'],
+                'Applied daily to weekly',
+                'Protected history and execution',
+            ))
+            ->assertOk()
+            ->assertJsonPath('status', 'applied')
+            ->json();
+        $this->assertSame(1, $apply['counts']['removed']);
+        $this->assertSame(1, $apply['counts']['protected']);
+        $this->assertSame($preview['counts']['created'], $apply['counts']['created']);
+
+        $freshSchedule = $schedule->fresh();
+        $this->assertSame('weekly', $freshSchedule->frequency_type);
+        $this->assertSame([1, 4], array_map('intval', $freshSchedule->weekly_days));
+        $this->assertSame('approved', $approvedDate->fresh()->status);
+        $this->assertNull($approvedDate->fresh()->deleted_at);
+        $this->assertSame('approved', $approvedExecution->fresh()->status);
+        $this->assertNull($approvedExecution->fresh()->deleted_at);
+        $this->assertSame('in_progress', $inProgressDate->fresh()->status);
+        $this->assertNull($inProgressDate->fresh()->deleted_at);
+        $this->assertSame('in_progress', $inProgressExecution->fresh()->status);
+        $this->assertNull($inProgressExecution->fresh()->deleted_at);
+        $this->assertSoftDeleted('pm_schedule_dates', ['id' => $cancellableDate->id]);
+        $this->assertSame(
+            0,
+            DB::table('pm_schedule_dates')
+                ->where('pm_schedule_id', $schedule->id)
+                ->whereNull('deleted_at')
+                ->selectRaw('scheduled_date, COUNT(*) AS aggregate')
+                ->groupBy('scheduled_date')
+                ->havingRaw('COUNT(*) > 1')
+                ->get()
+                ->count(),
+        );
+    }
+
+    public function test_candidate_weekly_to_daily_reactivation_uses_lifecycle_floor_without_inactive_gap_or_duplicates(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-06-15 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        [$checksheet, $schedule] = $this->createChecksheetWithSchedule($machine);
+        $approvedDate = PmScheduleDate::query()->create([
+            'pm_schedule_id' => $schedule->id,
+            'machine_id' => $machine->id,
+            'scheduled_date' => '2026-06-08',
+            'status' => 'approved',
+        ]);
+        $approvedExecution = PmExecution::query()->create([
+            'pm_schedule_date_id' => $approvedDate->id,
+            'machine_id' => $machine->id,
+            'status' => 'approved',
+        ]);
+        $retainedDate = PmScheduleDate::query()->create([
+            'pm_schedule_id' => $schedule->id,
+            'machine_id' => $machine->id,
+            'scheduled_date' => '2026-06-18',
+            'status' => 'scheduled',
+        ]);
+        $weeklyPayload = $this->validSchedulePayload($machine, [
+            'frequency_type' => 'weekly',
+            'weekly_days' => [1, 4],
+            'monthly_day' => null,
+            'operational_from' => '2026-06-01',
+        ]);
+
+        $this->actingAs($admin)
+            ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
+                'checksheet_code' => $checksheet->checksheet_code,
+                'checksheet_name' => 'Deactivated before reactivation',
+                'description' => 'Status-only deactivation through ordinary update',
+                'is_active' => false,
+                'wizard_payload' => json_encode($weeklyPayload, JSON_THROW_ON_ERROR),
+            ])
+            ->assertRedirect(route('master-checksheet.show', $checksheet->id));
+        $this->assertFalse($checksheet->fresh()->is_active);
+        $this->assertSame('weekly', $schedule->fresh()->frequency_type);
+        $this->assertSame(1, PmSchedule::query()->count());
+        $this->assertSame(2, PmScheduleDate::query()->where('pm_schedule_id', $schedule->id)->count());
+
+        Carbon::setTestNow(Carbon::parse('2026-06-18 00:00:00', 'Asia/Jakarta'));
+        $dailyPayload = $this->validSchedulePayload($machine, [
+            'frequency_type' => 'daily',
+            'weekly_days' => [],
+            'monthly_day' => null,
+            'operational_from' => '2026-06-01',
+        ]);
+        $preview = $this->actingAs($admin)
+            ->postJson(route('master-checksheet.vue-candidate.preview-schedule-update', $checksheet->id), [
+                'wizard_payload' => json_encode($dailyPayload, JSON_THROW_ON_ERROR),
+                'is_active' => true,
+            ])
+            ->assertOk()
+            ->assertJsonPath('status', 'normal')
+            ->json();
+        $this->assertGreaterThan(0, $preview['counts']['created']);
+        $this->assertSame([], $preview['impact']['removed']);
+        $this->assertContains('2026-06-18', $preview['impact']['retained']);
+        $this->assertNotContains('2026-06-16', $preview['impact']['created']);
+        $this->assertNotContains('2026-06-17', $preview['impact']['created']);
+
+        $apply = $this->actingAs($admin)
+            ->postJson(route('master-checksheet.vue-candidate.apply-schedule-update', $checksheet->id), $this->candidateApplyRequestBody(
+                $checksheet,
+                $dailyPayload,
+                $preview['token'],
+                'Reactivated weekly to daily',
+                'Reactivation respects the lifecycle floor',
+            ))
+            ->assertOk()
+            ->json();
+        $this->assertSame('applied', $apply['status']);
+        $this->assertSame($preview['counts']['created'], $apply['counts']['created']);
+        $this->assertTrue($checksheet->fresh()->is_active);
+        $freshSchedule = $schedule->fresh();
+        $this->assertSame('daily', $freshSchedule->frequency_type);
+        $this->assertNull($freshSchedule->weekly_days);
+        $this->assertSame(1, PmSchedule::query()->count());
+        $this->assertFalse(PmScheduleDate::withTrashed()
+            ->where('pm_schedule_id', $schedule->id)
+            ->whereDate('scheduled_date', '2026-06-16')
+            ->exists());
+        $this->assertFalse(PmScheduleDate::withTrashed()
+            ->where('pm_schedule_id', $schedule->id)
+            ->whereDate('scheduled_date', '2026-06-17')
+            ->exists());
+        $this->assertSame(1, PmScheduleDate::query()
+            ->where('pm_schedule_id', $schedule->id)
+            ->whereDate('scheduled_date', '2026-06-18')
+            ->count());
+        $this->assertSame($retainedDate->id, PmScheduleDate::query()
+            ->where('pm_schedule_id', $schedule->id)
+            ->whereDate('scheduled_date', '2026-06-18')
+            ->value('id'));
+        $this->assertTrue(PmScheduleDate::query()
+            ->where('pm_schedule_id', $schedule->id)
+            ->whereDate('scheduled_date', '2026-06-19')
+            ->exists());
+        $this->assertSame('approved', $approvedDate->fresh()->status);
+        $this->assertNull($approvedDate->fresh()->deleted_at);
+        $this->assertSame('approved', $approvedExecution->fresh()->status);
+        $this->assertNull($approvedExecution->fresh()->deleted_at);
+        $this->assertSame(
+            0,
+            DB::table('pm_schedule_dates')
+                ->where('pm_schedule_id', $schedule->id)
+                ->whereNull('deleted_at')
+                ->selectRaw('scheduled_date, COUNT(*) AS aggregate')
+                ->groupBy('scheduled_date')
+                ->havingRaw('COUNT(*) > 1')
+                ->get()
+                ->count(),
+        );
+    }
+
+    public function test_candidate_status_only_roundtrip_does_not_reopen_an_ended_schedule(): void
+    {
+        $this->travelTo(Carbon::parse('2026-06-15 00:00:00', 'Asia/Jakarta'));
+        $machine = $this->createMachine();
+        [$checksheet, $schedule] = $this->createChecksheetWithSchedule($machine);
+        $schedule->update(['lifecycle_status' => 'ended', 'is_active' => false]);
+        $historicalDate = $schedule->scheduleDates()->create([
+            'machine_id' => $machine->id,
+            'scheduled_date' => '2026-06-11',
+            'status' => 'missed',
+        ]);
+        $payload = $this->validSchedulePayload($machine, [
+            'frequency_type' => 'weekly',
+            'weekly_days' => [1, 4],
+            'monthly_day' => null,
+            'operational_from' => '2026-06-01',
+        ]);
+        $this->actingAs($this->createUser('admin'));
+
+        foreach ([false, true] as $status) {
+            $this->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
+                'checksheet_code' => $checksheet->checksheet_code,
+                'checksheet_name' => $checksheet->checksheet_name,
+                'is_active' => $status,
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ])->assertSessionHasNoErrors()->assertRedirect(route('master-checksheet.show', $checksheet->id));
+
+            $this->assertSame($status, $checksheet->fresh()->is_active);
+            $this->assertSame('ended', $schedule->fresh()->lifecycle_status);
+            $this->assertSame([$schedule->id], PmSchedule::withTrashed()->pluck('id')->all());
+            $this->assertSame([$historicalDate->id], PmScheduleDate::withTrashed()->pluck('id')->all());
+            $this->assertSame('missed', $historicalDate->fresh()->status);
+            $this->assertNull($historicalDate->fresh()->deleted_at);
+        }
+    }
+
     /**
      * @param  array<string, mixed>  $wizardPayload
      * @return array<string, mixed>
@@ -1252,7 +2607,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'checksheet_code' => $checksheet->checksheet_code,
             'checksheet_name' => $checksheetName,
             'description' => $description,
-            'is_active' => '1',
+            'is_active' => true,
             'wizard_payload' => json_encode($wizardPayload, JSON_THROW_ON_ERROR),
             'token' => $token,
             'confirmed' => 1,

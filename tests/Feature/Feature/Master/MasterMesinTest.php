@@ -407,8 +407,14 @@ class MasterMesinTest extends TestCase
 
         $response = $this->actingAs($this->operator)->get("/machines/{$machine->machine_code}");
 
-        $response->assertOk();
-        $response->assertSee('Mesin nonaktif tetap bisa dilihat, tetapi transaksi baru harus disabled.');
+        // Profil Operator Inertia: pesan legacy Blade pindah ke props, dan
+        // transaksi baru tetap nonaktif lewat alasan + input breakdown disabled.
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Machine/Show')
+            ->where('machine.isActive', false)
+            ->where('pmAction.type', 'unavailable')
+            ->where('pmAction.reason', 'Mesin nonaktif. PM baru tidak dapat dimulai.')
+            ->where('breakdown.enabled', false));
     }
 
     public function test_master_machine_lifecycle_dialog_has_confirmation_copy_without_reason_field(): void

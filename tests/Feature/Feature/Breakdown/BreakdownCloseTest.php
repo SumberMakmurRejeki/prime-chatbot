@@ -9,6 +9,7 @@ use App\Models\Machine;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 class BreakdownCloseTest extends TestCase
@@ -205,10 +206,14 @@ class BreakdownCloseTest extends TestCase
             'downtime_minutes' => 45,
         ])->save();
 
+        // Kartu breakdown Operator kini Inertia: daftar kosong dan kode
+        // breakdown tertutup tidak boleh muncul di props.
         $this->actingAs($this->operator)
             ->get("/machines/{$this->machine->machine_code}")
             ->assertOk()
-            ->assertDontSee($this->openBreakdown->breakdown_code)
-            ->assertSee('Tidak ada laporan breakdown');
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Machine/Show')
+                ->where('breakdown.openCount', 0)
+                ->where('breakdown.items', []));
     }
 }

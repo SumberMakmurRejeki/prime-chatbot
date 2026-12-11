@@ -27,6 +27,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Inertia\Testing\AssertableInertia as Assert;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -57,6 +58,8 @@ class PmReviewTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // Suite legacy ini menguji renderer Blade; kunci gate agar .env runtime tidak mengubah target render.
+        config(['pm.review_v2_enabled' => false]);
         Storage::fake('public');
 
         $location = Location::query()->create([
@@ -247,6 +250,32 @@ class PmReviewTest extends TestCase
         $response->assertOk();
         $response->assertSee('Kondisi Gearbox', false);
         $response->assertSee('Suhu Bearing', false);
+    }
+
+    public function test_review_detail_shows_item_bound_media_with_part_metadata(): void
+    {
+        Storage::disk('public')->put('pm-execution-media/item-bound.jpg', 'file-content');
+        PmExecutionMedia::query()->create([
+            'pm_execution_id' => $this->execution->id,
+            'pm_execution_item_id' => $this->actionItem->id,
+            'pm_checksheet_part_id' => $this->part->id,
+            'part_name_snapshot' => $this->actionItem->part_name_snapshot,
+            'file_type' => 'photo',
+            'file_path' => 'pm-execution-media/item-bound.jpg',
+            'original_file_path' => 'pm-execution-media/item-bound.jpg',
+            'file_name' => 'item-bound.jpg',
+            'mime_type' => 'image/jpeg',
+            'file_size' => 1000,
+            'original_file_size' => 1000,
+            'compressed_file_size' => 1000,
+            'uploaded_by' => $this->operator->id,
+            'uploaded_by_name_snapshot' => $this->operator->name,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->get("/pm/review/{$this->execution->id}")
+            ->assertOk()
+            ->assertSee('item-bound.jpg', false);
     }
 
     public function test_only_admin_can_access_pm_review_pages(): void
@@ -993,6 +1022,38 @@ class PmReviewTest extends TestCase
         $this->assertSame(1, (int) $this->execution->fresh()->revision);
     }
 
+    public function test_review_accepts_decimal_comma_and_rejects_ambiguous_number_input(): void
+    {
+        $submittedAt = $this->execution->submitted_at->copy()->startOfMinute();
+
+        $this->actingAs($this->admin)->put("/pm/review/{$this->execution->id}", [
+            'expected_revision' => 0,
+            'items' => [$this->numberItem->id => ['number_value' => '55,25']],
+            'submitted_at' => $submittedAt->format('Y-m-d\TH:i'),
+            'change_note' => 'Koreksi koma desimal',
+        ])->assertRedirect("/pm/review/{$this->execution->id}")->assertSessionHasNoErrors();
+
+        $this->assertSame('55.25', $this->numberItem->fresh()->number_value);
+
+        $this->actingAs($this->admin)->put("/pm/review/{$this->execution->id}", [
+            'expected_revision' => $this->execution->fresh()->revision,
+            'items' => [$this->numberItem->id => ['number_value' => '1.234,56']],
+            'submitted_at' => $submittedAt->format('Y-m-d\TH:i'),
+            'change_note' => 'Input ambigu',
+        ])->assertSessionHasErrors("items.{$this->numberItem->id}.number_value");
+
+        $this->assertSame('55.25', $this->numberItem->fresh()->number_value);
+
+        $this->actingAs($this->admin)->put("/pm/review/{$this->execution->id}", [
+            'expected_revision' => $this->execution->fresh()->revision,
+            'items' => [$this->numberItem->id => ['number_value' => 45.5]],
+            'submitted_at' => $submittedAt->format('Y-m-d\TH:i'),
+            'change_note' => 'Koreksi float',
+        ])->assertRedirect("/pm/review/{$this->execution->id}")->assertSessionHasNoErrors();
+
+        $this->assertSame('45.50', $this->numberItem->fresh()->number_value);
+    }
+
     public function test_admin_can_correct_part_note_without_item_payload_for_legacy_multiple_scalar(): void
     {
         $this->actionItem->forceFill([
@@ -1148,7 +1209,7 @@ class PmReviewTest extends TestCase
             'submitted_at' => now()->format('Y-m-d\TH:i'),
             'change_note' => 'Koreksi hasil',
         ])->assertSessionHasErrors([
-            "items.{$this->actionItem->id}.action_value" => 'Koreksi hasil Action multiple belum tersedia.',
+            "items.{$this->actionItem->id}.action_value" => 'Koreksi hasil Action multiple harus berupa daftar pilihan.',
         ]);
 
         $this->assertNull($this->actionItem->fresh()->action_value);
@@ -1385,6 +1446,37 @@ class PmReviewTest extends TestCase
             $submittedAt->format('Y-m-d H:i:s.u'),
             PmExecution::query()->findOrFail($this->execution->id)->submitted_at->format('Y-m-d H:i:s.u'),
         );
+    }
+
+    public function test_legacy_review_editor_rejects_frozen_contextual_item(): void
+    {
+        $this->actionItem->forceFill([
+            'selection_mode_snapshot' => 'contextual',
+            'definition_context_snapshot' => [
+                'version' => 'v2',
+                'actions' => [
+                    [
+                        'action_id' => 501,
+                        'label' => 'SEHAT',
+                        'category' => 'condition',
+                        'semantic_code' => 'ok',
+                        'position' => 1,
+                    ],
+                ],
+            ],
+        ])->save();
+
+        $this->actingAs($this->admin)
+            ->put("/pm/review/{$this->execution->id}", [
+                'expected_revision' => 0,
+                'items' => [$this->actionItem->id => ['action_value' => 'LUBRIKASI']],
+                'submitted_at' => $this->execution->submitted_at->format('Y-m-d\\TH:i'),
+                'change_note' => 'Koreksi hasil.',
+            ])
+            ->assertSessionHasErrors("items.{$this->actionItem->id}");
+
+        $this->assertSame('OK', $this->actionItem->fresh()->action_value);
+        $this->assertSame(0, $this->execution->history()->count());
     }
 
     public function test_admin_stale_multiple_correction_is_rejected_without_side_effects(): void
@@ -1829,10 +1921,14 @@ class PmReviewTest extends TestCase
             'review_note' => 'Tetap menunggu review',
         ])->assertRedirect("/pm/review/{$this->execution->id}");
 
+        // Profil Operator Inertia membawa tanggal ISO; format tampilan dihitung
+        // komponen, jadi kontrak yang diuji adalah nilai submittedDate.
         $this->actingAs($this->operator)
             ->get("/machines/{$this->machine->machine_code}")
             ->assertOk()
-            ->assertSee($updatedSubmittedAt->translatedFormat('d M Y'));
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Machine/Show')
+                ->where('lastPm.submittedDate', $updatedSubmittedAt->toDateString()));
     }
 
     public function test_admin_can_approve_pm_review(): void

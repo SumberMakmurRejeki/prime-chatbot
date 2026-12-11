@@ -14,6 +14,7 @@ use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -132,7 +133,9 @@ class PmScheduleDateReconcilerTest extends TestCase
             'restored' => 0,
             'removed' => 0,
             'unchanged' => 0,
+            'protected' => 0,
             'conflicts' => 0,
+            'impact' => $this->impact(['created' => $this->expectedDates()]),
         ], $result);
         $this->assertNotNull(PmScheduleDate::withTrashed()->find($stale->id));
         $this->assertNotNull(PmScheduleDate::withTrashed()->find($activeExecutionDate->id));
@@ -153,14 +156,17 @@ class PmScheduleDateReconcilerTest extends TestCase
             'restored' => 0,
             'removed' => 0,
             'unchanged' => 4,
+            'protected' => 0,
             'conflicts' => 0,
+            'impact' => $this->impact(['retained' => $this->expectedDates()]),
         ], $secondResult);
+        $this->assertSame($beforeSecondRun, $this->dateTimestamps());
     }
 
     public function test_preview_is_non_mutating_and_matches_reconcile_counts(): void
     {
         $this->createScheduleDate('2026-05-01', 'overdue');
-        $desired = $this->createScheduleDate('2026-08-07', 'missed');
+        $desired = $this->createScheduleDate('2026-08-07', 'scheduled');
         $desired->delete();
         $beforePreview = $this->dateTimestamps();
 
@@ -173,7 +179,12 @@ class PmScheduleDateReconcilerTest extends TestCase
             // Baris stale sebelum batas materialisasi dipertahankan, bukan dihapus.
             'removed' => 0,
             'unchanged' => 0,
+            'protected' => 0,
             'conflicts' => 0,
+            'impact' => $this->impact([
+                'created' => ['2026-08-14', '2026-08-21', '2026-08-28'],
+                'restored' => ['2026-08-07'],
+            ]),
         ], $preview);
         $this->assertSame($beforePreview, $this->dateTimestamps());
         $this->assertSame($preview, $this->reconciler()->reconcile($this->schedule));
@@ -181,9 +192,9 @@ class PmScheduleDateReconcilerTest extends TestCase
 
     public function test_it_restores_a_mutable_soft_deleted_desired_row_without_duplication(): void
     {
-        $desired = $this->createScheduleDate('2026-08-07', 'missed', [
-            'status_changed_at' => '2026-08-08 09:00:00',
+        $desired = $this->createScheduleDate('2026-08-07', 'scheduled', [
             'generated_at' => '2026-06-11 09:00:00',
+            'status_changed_at' => '2026-06-11 09:30:00',
         ]);
         $desired->delete();
 
@@ -195,7 +206,12 @@ class PmScheduleDateReconcilerTest extends TestCase
             'restored' => 1,
             'removed' => 0,
             'unchanged' => 0,
+            'protected' => 0,
             'conflicts' => 0,
+            'impact' => $this->impact([
+                'created' => ['2026-08-14', '2026-08-21', '2026-08-28'],
+                'restored' => ['2026-08-07'],
+            ]),
         ], $result);
         $this->assertSame(1, PmScheduleDate::withTrashed()
             ->where('pm_schedule_id', $this->schedule->id)
@@ -204,9 +220,160 @@ class PmScheduleDateReconcilerTest extends TestCase
 
         $restored = PmScheduleDate::query()->findOrFail($desired->id);
         $this->assertSame('scheduled', $restored->status);
-        $this->assertNull($restored->status_changed_at);
+        $this->assertSame('2026-06-11 09:00:00', $restored->getRawOriginal('generated_at'));
+        $this->assertSame('2026-06-11 09:30:00', $restored->getRawOriginal('status_changed_at'));
         $this->assertNull($restored->deleted_at);
         $this->assertSame($this->expectedDates(), $this->visibleAugustDates());
+    }
+
+    public function test_undesired_overdue_and_missed_rows_are_protected_from_cancellation(): void
+    {
+        $overdue = $this->createScheduleDate('2026-08-10', 'overdue');
+        $missed = $this->createScheduleDate('2026-08-11', 'missed');
+
+        $preview = $this->reconciler()->preview($this->schedule);
+
+        $this->assertSame([
+            'examined' => 2,
+            'created' => 4,
+            'restored' => 0,
+            'removed' => 0,
+            'unchanged' => 0,
+            'protected' => 2,
+            'conflicts' => 0,
+            'impact' => $this->impact([
+                'created' => $this->expectedDates(),
+                'protected' => ['2026-08-10', '2026-08-11'],
+            ]),
+        ], $preview);
+
+        $result = $this->reconciler()->reconcile($this->schedule);
+        $this->assertSame($preview, $result);
+        $this->assertSame('overdue', PmScheduleDate::query()->findOrFail($overdue->id)->status);
+        $this->assertSame('missed', PmScheduleDate::query()->findOrFail($missed->id)->status);
+        $this->assertSame(
+            ['2026-08-07', '2026-08-10', '2026-08-11', '2026-08-14', '2026-08-21', '2026-08-28'],
+            $this->visibleAugustDates(),
+        );
+    }
+
+    public function test_scheduled_today_is_preserved_and_future_unneeded_scheduled_is_soft_deleted(): void
+    {
+        $this->schedule->update([
+            'frequency_type' => 'weekly',
+            'weekly_days' => [5],
+            'operational_from' => '2026-07-17',
+            'start_date' => '2026-07-17',
+            'generate_until' => '2026-07-31',
+        ]);
+        $today = $this->createScheduleDate('2026-07-15', 'scheduled');
+        $future = $this->createScheduleDate('2026-07-20', 'scheduled');
+
+        $result = $this->reconciler()->reconcile($this->schedule->fresh());
+
+        $this->assertSame([
+            'examined' => 2,
+            'created' => 3,
+            'restored' => 0,
+            'removed' => 1,
+            'unchanged' => 0,
+            'protected' => 1,
+            'conflicts' => 0,
+            'impact' => $this->impact([
+                'created' => ['2026-07-17', '2026-07-24', '2026-07-31'],
+                'removed' => ['2026-07-20'],
+                'protected' => ['2026-07-15'],
+            ]),
+        ], $result);
+        $this->assertSame('scheduled', PmScheduleDate::query()->findOrFail($today->id)->status);
+        $this->assertSoftDeleted('pm_schedule_dates', ['id' => $future->id]);
+        $this->assertSame(
+            ['2026-07-15', '2026-07-17', '2026-07-24', '2026-07-31'],
+            PmScheduleDate::query()
+                ->where('pm_schedule_id', $this->schedule->id)
+                ->orderBy('scheduled_date')
+                ->pluck('scheduled_date')
+                ->map(fn ($date): string => $date->toDateString())
+                ->all(),
+        );
+    }
+
+    public function test_repeated_cancellation_does_not_rewrite_the_deleted_row(): void
+    {
+        $future = $this->createScheduleDate('2026-08-10', 'scheduled');
+        $this->reconciler()->reconcile($this->schedule);
+        $this->assertNotNull(PmScheduleDate::withTrashed()->findOrFail($future->id)->deleted_at);
+        $before = $this->dateTimestamps();
+
+        $second = $this->reconciler()->reconcile($this->schedule->fresh());
+
+        $this->assertSame([
+            'examined' => 5,
+            'created' => 0,
+            'restored' => 0,
+            'removed' => 0,
+            'unchanged' => 4,
+            'protected' => 0,
+            'conflicts' => 0,
+            'impact' => $this->impact(['retained' => $this->expectedDates()]),
+        ], $second);
+        $this->assertSame($before, $this->dateTimestamps());
+    }
+
+    public function test_reconcile_rejects_soft_deleted_in_progress_canonical_occurrence_without_mutating_anything(): void
+    {
+        $protected = $this->createScheduleDate('2026-08-07', 'in_progress');
+        $execution = $this->createExecution($protected);
+        $protected->delete();
+        $scheduleBefore = $this->schedule->fresh()->getAttributes();
+        $datesBefore = $this->dateTimestamps();
+
+        try {
+            $this->reconciler()->reconcile($this->schedule->fresh());
+            $this->fail('Reconcile harus menolak occurrence yang membutuhkan recovery.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('pemulihan', strtolower(collect($exception->errors())->flatten()->first()));
+        }
+
+        $this->assertSame($scheduleBefore, $this->schedule->fresh()->getAttributes());
+        $this->assertSame($datesBefore, $this->dateTimestamps());
+        $this->assertSame(1, PmExecution::withTrashed()->where('pm_schedule_date_id', $protected->id)->count());
+        $this->assertSame('in_progress', PmExecution::withTrashed()->findOrFail($execution->id)->status);
+    }
+
+    public function test_inactive_checksheet_blocks_materialization(): void
+    {
+        $checksheet = $this->schedule->checksheetMachine()->firstOrFail()->checksheet()->firstOrFail();
+        $this->schedule->load('checksheetMachine.checksheet');
+        $checksheet->update(['is_active' => false]);
+
+        $preview = $this->reconciler()->preview($this->schedule->fresh());
+
+        $this->assertSame([
+            'examined' => 0,
+            'created' => 0,
+            'restored' => 0,
+            'removed' => 0,
+            'unchanged' => 0,
+            'protected' => 0,
+            'conflicts' => 0,
+            'impact' => $this->impact(),
+        ], $preview);
+        $this->assertSame($preview, $this->reconciler()->reconcile($this->schedule));
+        $this->assertSame(0, PmScheduleDate::query()->count());
+    }
+
+    public function test_reconcile_restores_only_eligible_scheduled_rows_and_blocks_historical_ones(): void
+    {
+        $scheduled = $this->createScheduleDate('2026-08-07', 'scheduled');
+        $scheduled->delete();
+
+        $result = $this->reconciler()->reconcile($this->schedule);
+
+        $this->assertSame(1, $result['restored']);
+        $this->assertSame(0, $result['conflicts']);
+        $this->assertSame('scheduled', PmScheduleDate::query()->findOrFail($scheduled->id)->status);
+        $this->assertNull(PmScheduleDate::query()->findOrFail($scheduled->id)->deleted_at);
     }
 
     public function test_it_preserves_active_protected_desired_dates_as_unchanged(): void
@@ -229,7 +396,12 @@ class PmScheduleDateReconcilerTest extends TestCase
             'restored' => 0,
             'removed' => 0,
             'unchanged' => 2,
+            'protected' => 0,
             'conflicts' => 0,
+            'impact' => $this->impact([
+                'created' => ['2026-08-21', '2026-08-28'],
+                'retained' => ['2026-08-07', '2026-08-14'],
+            ]),
         ], $result);
         $this->assertSame($statusConflictBefore, $this->protectedSnapshot($statusConflict->fresh()));
         $this->assertSame($executionConflictBefore, $this->protectedSnapshot($executionConflict->fresh()));
@@ -242,7 +414,7 @@ class PmScheduleDateReconcilerTest extends TestCase
         $protected = $this->createScheduleDate('2026-08-07', 'waiting_review');
         $protected->delete();
 
-        $result = $this->reconciler()->reconcile($this->schedule);
+        $preview = $this->reconciler()->preview($this->schedule);
 
         $this->assertSame([
             'examined' => 1,
@@ -250,19 +422,62 @@ class PmScheduleDateReconcilerTest extends TestCase
             'restored' => 0,
             'removed' => 0,
             'unchanged' => 0,
+            'protected' => 0,
             'conflicts' => 1,
-        ], $result);
+            'impact' => $this->impact([
+                'created' => ['2026-08-14', '2026-08-21', '2026-08-28'],
+                'conflict' => ['2026-08-07'],
+            ]),
+        ], $preview);
         $this->assertSame('waiting_review', PmScheduleDate::withTrashed()->findOrFail($protected->id)->status);
         $this->assertTrue(PmScheduleDate::withTrashed()->findOrFail($protected->id)->trashed());
-        $this->assertSame(['2026-08-14', '2026-08-21', '2026-08-28'], $this->visibleAugustDates());
+        $this->assertSame([], $this->visibleAugustDates());
+
+        // Reconcile memblokir seluruh perubahan ketika kewajiban PM belum dapat dipulihkan.
+        try {
+            $this->reconciler()->reconcile($this->schedule);
+            $this->fail('Reconcile harus menolak occurrence yang membutuhkan recovery.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('pemulihan', strtolower(collect($exception->errors())->flatten()->first()));
+        }
+
+        $this->assertTrue(PmScheduleDate::withTrashed()->findOrFail($protected->id)->trashed());
+        $this->assertSame([], $this->visibleAugustDates());
+    }
+
+    public function test_soft_deleted_missed_occurrence_blocks_reconcile_without_restoring_history(): void
+    {
+        $missed = $this->createScheduleDate('2026-08-07', 'missed', [
+            'status_changed_at' => '2026-07-14 06:00:00',
+        ]);
+        $missed->delete();
+        $before = PmScheduleDate::withTrashed()->findOrFail($missed->id)->getAttributes();
+        $preview = $this->reconciler()->preview($this->schedule);
+        $this->assertSame(0, $preview['restored']);
+        $this->assertSame(['2026-08-07'], $preview['impact']['conflict']);
+
+        try {
+            $this->reconciler()->reconcile($this->schedule);
+            $this->fail('Histori missed tidak boleh dipulihkan melalui rekonsiliasi.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('pemulihan', $exception->errors()['schedule'][0]);
+        }
+
+        $this->assertSame($before, PmScheduleDate::withTrashed()->findOrFail($missed->id)->getAttributes());
+        $this->assertSame([], $this->visibleAugustDates());
     }
 
     public function test_it_rolls_back_stale_removal_when_date_creation_fails(): void
     {
-        $stale = $this->createScheduleDate('2026-05-01');
+        $stale = $this->createScheduleDate('2026-08-10');
+        $before = $stale->fresh()->getAttributes();
+        $preview = $this->reconciler()->preview($this->schedule);
+        $this->assertSame(['2026-08-10'], $preview['impact']['removed']);
+        $removedDuringTransaction = false;
         $event = 'eloquent.creating: '.PmScheduleDate::class;
 
-        Event::listen($event, function (): void {
+        Event::listen($event, function () use ($stale, &$removedDuringTransaction): void {
+            $removedDuringTransaction = PmScheduleDate::withTrashed()->findOrFail($stale->id)->trashed();
             throw new RuntimeException('Injected schedule-date creation failure.');
         });
 
@@ -275,8 +490,9 @@ class PmScheduleDateReconcilerTest extends TestCase
             Event::forget($event);
         }
 
-        $this->assertNotNull(PmScheduleDate::query()->find($stale->id));
-        $this->assertSame([], $this->visibleAugustDates());
+        $this->assertTrue($removedDuringTransaction);
+        $this->assertSame($before, PmScheduleDate::query()->findOrFail($stale->id)->getAttributes());
+        $this->assertSame(['2026-08-10'], $this->visibleAugustDates());
     }
 
     public function test_unresolved_schedule_preview_and_reconcile_skip_without_mutation(): void
@@ -291,7 +507,9 @@ class PmScheduleDateReconcilerTest extends TestCase
             'restored' => 0,
             'removed' => 0,
             'unchanged' => 0,
+            'protected' => 0,
             'conflicts' => 0,
+            'impact' => $this->impact(),
             'unresolved' => true,
         ], $preview);
 
@@ -315,7 +533,9 @@ class PmScheduleDateReconcilerTest extends TestCase
             'restored' => 0,
             'removed' => 0,
             'unchanged' => 0,
+            'protected' => 0,
             'conflicts' => 0,
+            'impact' => $this->impact(),
         ], $this->reconciler()->reconcile($this->schedule));
         $this->assertSame([
             'examined' => 0,
@@ -323,7 +543,9 @@ class PmScheduleDateReconcilerTest extends TestCase
             'restored' => 0,
             'removed' => 0,
             'unchanged' => 0,
+            'protected' => 0,
             'conflicts' => 0,
+            'impact' => $this->impact(),
         ], $this->reconciler()->preview($this->schedule));
 
         $this->assertSame('overdue', PmScheduleDate::query()->findOrFail($retained->id)->status);
@@ -343,7 +565,9 @@ class PmScheduleDateReconcilerTest extends TestCase
             'restored' => 0,
             'removed' => 0,
             'unchanged' => 0,
+            'protected' => 0,
             'conflicts' => 0,
+            'impact' => $this->impact(),
         ], $this->reconciler()->reconcile($this->schedule->fresh()));
         $this->assertSame([
             'examined' => 0,
@@ -351,7 +575,9 @@ class PmScheduleDateReconcilerTest extends TestCase
             'restored' => 0,
             'removed' => 0,
             'unchanged' => 0,
+            'protected' => 0,
             'conflicts' => 0,
+            'impact' => $this->impact(),
         ], $this->reconciler()->preview($this->schedule->fresh()));
 
         $this->assertSame('overdue', PmScheduleDate::query()->findOrFail($retained->id)->status);
@@ -362,7 +588,7 @@ class PmScheduleDateReconcilerTest extends TestCase
     {
         // Boundary reactivation: 2026-08-14 (Jumat) juga merupakan hari weekly [5].
         $this->machine->update(['effective_live_from' => '2026-08-14']);
-        $earlierActive = $this->createScheduleDate('2026-08-07', 'overdue');
+        $earlierActive = $this->createScheduleDate('2026-08-07', 'scheduled');
         $earlierDeleted = $this->createScheduleDate('2026-08-05');
         $earlierDeleted->delete();
 
@@ -376,9 +602,14 @@ class PmScheduleDateReconcilerTest extends TestCase
             'restored' => 0,
             'removed' => 0,
             'unchanged' => 0,
+            'protected' => 1,
             'conflicts' => 0,
+            'impact' => $this->impact([
+                'created' => ['2026-08-14', '2026-08-21', '2026-08-28'],
+                'protected' => ['2026-08-07'],
+            ]),
         ], $result);
-        $this->assertSame('overdue', PmScheduleDate::query()->findOrFail($earlierActive->id)->status);
+        $this->assertSame('scheduled', PmScheduleDate::query()->findOrFail($earlierActive->id)->status);
         $this->assertTrue(PmScheduleDate::withTrashed()->findOrFail($earlierDeleted->id)->trashed());
         $this->assertSame(
             ['2026-08-05', '2026-08-07', '2026-08-14', '2026-08-21', '2026-08-28'],
@@ -471,6 +702,11 @@ class PmScheduleDateReconcilerTest extends TestCase
     private function expectedDates(): array
     {
         return ['2026-08-07', '2026-08-14', '2026-08-21', '2026-08-28'];
+    }
+
+    private function impact(array $expected = []): array
+    {
+        return [...array_fill_keys(['created', 'restored', 'removed', 'retained', 'protected', 'conflict'], []), ...$expected];
     }
 
     private function visibleAugustDates(): array
