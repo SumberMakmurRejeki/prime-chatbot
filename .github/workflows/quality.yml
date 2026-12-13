@@ -29,7 +29,7 @@ jobs:
       QDRANT_COLLECTION: prime_google_ci_test
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -44,9 +44,9 @@ jobs:
         run: composer install --no-interaction --prefer-dist --no-progress
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version-file: '.nvmrc'
           cache: npm
 
       - name: Install locked npm dependencies
