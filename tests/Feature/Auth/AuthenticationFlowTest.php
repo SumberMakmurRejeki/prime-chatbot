@@ -81,11 +81,15 @@ class AuthenticationFlowTest extends TestCase
     {
         $response = $this->get('/login');
 
-        $response->assertOk();
-        $response->assertSee('Selamat Datang Kembali');
-        $response->assertSee('Login dengan akun');
-        $response->assertSee('Login sebagai Tamu');
-        $response->assertSee('Masuk Sebagai Tamu');
+        // Halaman login kini Inertia/Vue; props bersama tidak boleh membawa
+        // material credential apa pun sebelum pengguna mengetik.
+        $response->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->component('Auth/Login')
+            ->where('old.username', null)
+            ->where('old.guest_name', null)
+            ->missing('errors.password')
+            ->missing('errors.admin_password')
+            ->missing('auth.password'));
     }
 
     public function test_operator_login_redirects_to_machine_access(): void
@@ -124,9 +128,11 @@ class AuthenticationFlowTest extends TestCase
 
         $loginPage = $this->get('/login');
 
-        $loginPage->assertOk();
-        $loginPage->assertSee('Nama lengkap wajib diisi.');
-        $loginPage->assertSee('data-login-tab="guest"', false);
+        // Error tamu diteruskan sebagai props Inertia agar tab tamu dan
+        // pesan field dapat dirender ulang oleh komponen Vue.
+        $loginPage->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->component('Auth/Login')
+            ->where('errors.guest_name', 'Nama lengkap wajib diisi.'));
     }
 
     public function test_account_login_required_fields_use_indonesian_messages(): void
@@ -142,10 +148,13 @@ class AuthenticationFlowTest extends TestCase
 
         $loginPage = $this->get('/login');
 
-        $loginPage->assertOk();
-        $loginPage->assertSee('Username wajib diisi.');
-        $loginPage->assertDontSee('The username field is required.');
-        $loginPage->assertSee('data-login-tab="staff"', false);
+        // Pesan Indonesia yang sama diteruskan lewat props errors; password
+        // yang gagal tidak pernah dimasukkan kembali ke old input bersama.
+        $loginPage->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->component('Auth/Login')
+            ->where('errors.username', 'Username wajib diisi.')
+            ->where('old.username', null)
+            ->missing('old.password'));
     }
 
     public function test_account_login_empty_password_uses_indonesian_message(): void
@@ -161,9 +170,10 @@ class AuthenticationFlowTest extends TestCase
 
         $loginPage = $this->get('/login');
 
-        $loginPage->assertOk();
-        $loginPage->assertSee('Kata sandi wajib diisi.');
-        $loginPage->assertDontSee('The password field is required.');
+        $loginPage->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->component('Auth/Login')
+            ->where('errors.password', 'Kata sandi wajib diisi.')
+            ->missing('old.password'));
     }
 
     public function test_invalid_credentials_message_remains_unchanged(): void
@@ -179,8 +189,13 @@ class AuthenticationFlowTest extends TestCase
 
         $loginPage = $this->get('/login');
 
-        $loginPage->assertOk();
-        $loginPage->assertSee('Username atau password tidak valid.');
+        // Username boleh diisi ulang dari old input non-rahasia, sedangkan
+        // password yang salah tidak pernah kembali ke props halaman.
+        $loginPage->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->component('Auth/Login')
+            ->where('errors.username', 'Username atau password tidak valid.')
+            ->where('old.username', 'admin.prime')
+            ->missing('old.password'));
     }
 
     public function test_inactive_user_cannot_login(): void
@@ -219,7 +234,7 @@ class AuthenticationFlowTest extends TestCase
 
     public function test_qr_after_login_redirects_operator_directly_to_machine_page(): void
     {
-        $this->actingAs($this->operator);
+        $this->beAs($this->operator);
 
         $response = $this->get('/qr/qr-mch-001');
 
@@ -246,7 +261,7 @@ class AuthenticationFlowTest extends TestCase
 
     public function test_operator_can_access_machine_by_manual_code(): void
     {
-        $this->actingAs($this->operator);
+        $this->beAs($this->operator);
 
         $response = $this->post('/machine-access', [
             'machine_code' => 'mch-001',
@@ -257,7 +272,7 @@ class AuthenticationFlowTest extends TestCase
 
     public function test_invalid_machine_code_returns_validation_feedback(): void
     {
-        $this->actingAs($this->operator);
+        $this->beAs($this->operator);
 
         $response = $this->from('/machine-access')->post('/machine-access', [
             'machine_code' => 'unknown',
@@ -269,7 +284,7 @@ class AuthenticationFlowTest extends TestCase
 
     public function test_operator_is_blocked_from_dashboard(): void
     {
-        $this->actingAs($this->operator);
+        $this->beAs($this->operator);
 
         $response = $this->get('/dashboard');
 
@@ -278,7 +293,7 @@ class AuthenticationFlowTest extends TestCase
 
     public function test_admin_is_blocked_from_machine_access(): void
     {
-        $this->actingAs($this->admin);
+        $this->beAs($this->admin);
 
         $response = $this->get('/machine-access');
 
@@ -305,7 +320,7 @@ class AuthenticationFlowTest extends TestCase
 
     public function test_operator_machine_access_page_renders_inertia_form_and_scanner(): void
     {
-        $response = $this->actingAs($this->operator)->get('/machine-access');
+        $response = $this->beAs($this->operator)->get('/machine-access');
 
         // Akses Mesin sekarang Vue/Inertia; POST + CSRF tetap kontrak server.
         $response->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
@@ -316,7 +331,7 @@ class AuthenticationFlowTest extends TestCase
 
     public function test_operator_session_expires_after_eight_hours(): void
     {
-        $this->actingAs($this->operator)
+        $this->beAs($this->operator)
             ->withSession([
                 'operator_session_started_at' => now()->subHours(9)->toIso8601String(),
             ]);
@@ -326,5 +341,15 @@ class AuthenticationFlowTest extends TestCase
         $response->assertRedirect('/login');
         $response->assertSessionHasErrors('username');
         $this->assertGuest();
+    }
+
+    /**
+     * Autentikasi test dengan snapshot session versi akun saat ini.
+     * Tanpa snapshot ini middleware lifecycle B2 menolak session actingAs polos.
+     */
+    private function beAs(User $user): static
+    {
+        return $this->actingAs($user)
+            ->withSession(['auth_session_version' => (int) $user->fresh()->auth_session_version]);
     }
 }

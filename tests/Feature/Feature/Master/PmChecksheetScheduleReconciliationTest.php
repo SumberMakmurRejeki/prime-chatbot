@@ -89,7 +89,7 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
         $checksheet = $this->createChecksheet();
         $this->createSchedule($checksheet, 'MC-READY');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get(route('master-checksheet.show', $checksheet->id))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -112,7 +112,7 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
         $first = $this->createSchedule($checksheet, 'MC-FIRST');
         $second = $this->createSchedule($checksheet, 'MC-SECOND');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->post(route('master-checksheet.reconcile-schedule-dates', $checksheet->id), ['confirmed' => 1])
             ->assertRedirect(route('master-checksheet.show', $checksheet->id))
             ->assertSessionHas('flash_success');
@@ -133,7 +133,7 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
         $conflict = $this->createScheduleDate($schedule, '2026-08-07', 'waiting_review');
         $conflict->delete();
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get(route('master-checksheet.show', $checksheet->id))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -147,7 +147,7 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
                 )
                 ->etc()
             );
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->post(route('master-checksheet.reconcile-schedule-dates', $checksheet->id), ['confirmed' => 1])
             ->assertRedirect(route('master-checksheet.show', $checksheet->id))
             ->assertSessionHas('flash_error');
@@ -162,7 +162,7 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
         $this->createSchedule($inactive, 'MC-INACTIVE');
         $empty = $this->createChecksheet('PM-EMPTY');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get(route('master-checksheet.show', $inactive->id))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -175,11 +175,11 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
                 )
                 ->etc()
             );
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->post(route('master-checksheet.reconcile-schedule-dates', $inactive->id), ['confirmed' => 1])
             ->assertRedirect(route('master-checksheet.show', $inactive->id))
             ->assertSessionHas('flash_error');
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get(route('master-checksheet.show', $empty->id))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -192,7 +192,7 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
                 )
                 ->etc()
             );
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->post(route('master-checksheet.reconcile-schedule-dates', $empty->id), ['confirmed' => 1])
             ->assertRedirect(route('master-checksheet.show', $empty->id))
             ->assertSessionHas('flash_error');
@@ -204,7 +204,7 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
         $schedule = $this->createSchedule($checksheet, 'MC-NOOP');
         app(PmScheduleDateReconciler::class)->reconcile($schedule);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get(route('master-checksheet.show', $checksheet->id))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -217,7 +217,7 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
                 )
                 ->etc()
             );
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->post(route('master-checksheet.reconcile-schedule-dates', $checksheet->id), ['confirmed' => 1])
             ->assertRedirect(route('master-checksheet.show', $checksheet->id))
             ->assertSessionHas('flash_error');
@@ -233,7 +233,7 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
         $selected = $this->createSchedule($checksheet, 'MC-SELECTED');
         $other = $this->createSchedule($this->createChecksheet('PM-OTHER'), 'MC-UNSELECTED');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->post(route('master-checksheet.reconcile-schedule-dates', $checksheet->id), ['confirmed' => 1])
             ->assertRedirect();
 
@@ -254,7 +254,7 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
         });
 
         try {
-            $this->actingAs($this->admin)
+            $this->actingAsPrime($this->admin)
                 ->post(route('master-checksheet.reconcile-schedule-dates', $checksheet->id), ['confirmed' => 1])
                 ->assertRedirect(route('master-checksheet.show', $checksheet->id))
                 ->assertSessionHas('flash_error', 'Terjadi kesalahan saat menerapkan sinkronisasi jadwal PM. Silakan coba lagi.');
@@ -271,7 +271,7 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
         $checksheet = $this->createChecksheet();
         $schedule = $this->createSchedule($checksheet, 'MC-CONFIRM');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->from(route('master-checksheet.show', $checksheet->id))
             ->post(route('master-checksheet.reconcile-schedule-dates', $checksheet->id))
             ->assertRedirect(route('master-checksheet.show', $checksheet->id))
@@ -285,7 +285,7 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
         $checksheet = $this->createChecksheet();
         $schedule = $this->createSchedule($checksheet, 'MC-AUTH');
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post(route('master-checksheet.reconcile-schedule-dates', $checksheet->id))
             ->assertRedirect('/403');
 
@@ -577,7 +577,7 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
 
     private function authenticatedRequest(string $uri, string $method): Request
     {
-        $this->actingAs($this->admin);
+        $this->actingAsPrime($this->admin);
 
         $request = Request::create($uri, $method);
         $request->setLaravelSession(app('session.store'));

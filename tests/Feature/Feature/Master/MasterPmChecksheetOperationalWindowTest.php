@@ -85,7 +85,7 @@ class MasterPmChecksheetOperationalWindowTest extends TestCase
 
     private function postCreate(array $payload): TestResponse
     {
-        return $this->actingAs($this->admin)->post('/pm/master-checksheet', [
+        return $this->actingAsPrime($this->admin)->post('/pm/master-checksheet', [
             'checksheet_code' => 'PM-OP-001',
             'checksheet_name' => 'Operational Checksheet',
             'description' => 'Test',
@@ -153,7 +153,7 @@ class MasterPmChecksheetOperationalWindowTest extends TestCase
             'monthly_day' => null,
         ]);
 
-        $this->actingAs($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
+        $this->actingAsPrime($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
             'checksheet_code' => 'PM-CLAMP',
             'checksheet_name' => 'Clamp Updated',
             'description' => 'Updated',
@@ -204,7 +204,7 @@ class MasterPmChecksheetOperationalWindowTest extends TestCase
             'monthly_day' => null,
         ]);
 
-        $response = $this->actingAs($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
+        $response = $this->actingAsPrime($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
             'checksheet_code' => 'PM-CLAMP-NULL',
             'checksheet_name' => 'Clamp Null Updated',
             'description' => 'Updated',
@@ -253,7 +253,7 @@ class MasterPmChecksheetOperationalWindowTest extends TestCase
             'monthly_day' => null,
         ]);
 
-        $response = $this->actingAs($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
+        $response = $this->actingAsPrime($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
             'checksheet_code' => 'PM-CLAMP-PAST',
             'checksheet_name' => 'Clamp Past Updated',
             'description' => 'Updated',
@@ -300,7 +300,7 @@ class MasterPmChecksheetOperationalWindowTest extends TestCase
             'monthly_day' => null,
         ]);
 
-        $this->actingAs($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
+        $this->actingAsPrime($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
             'checksheet_code' => 'PM-CLAMP-FUTURE',
             'checksheet_name' => 'Clamp Future Updated',
             'description' => 'Updated',
@@ -360,7 +360,7 @@ class MasterPmChecksheetOperationalWindowTest extends TestCase
             'monthly_day' => null,
         ]);
 
-        $this->actingAs($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
+        $this->actingAsPrime($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
             'checksheet_code' => 'PM-LEGACY',
             'checksheet_name' => 'Legacy Updated',
             'description' => 'Updated',
@@ -405,7 +405,7 @@ class MasterPmChecksheetOperationalWindowTest extends TestCase
             'monthly_day' => null,
         ]);
 
-        $this->actingAs($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
+        $this->actingAsPrime($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
             'checksheet_code' => 'PM-NULL',
             'checksheet_name' => 'Nullable Updated',
             'description' => 'Updated',
@@ -450,7 +450,7 @@ class MasterPmChecksheetOperationalWindowTest extends TestCase
             'monthly_day' => null,
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->postJson("/pm/master-checksheet/{$checksheet->id}/apply-schedule-update", [
                 'checksheet_code' => 'PM-APPLY-NULL',
                 'checksheet_name' => 'Apply Null Checksheet',
@@ -564,7 +564,7 @@ class MasterPmChecksheetOperationalWindowTest extends TestCase
             'monthly_day' => null,
         ]);
 
-        $this->actingAs($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
+        $this->actingAsPrime($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
             'checksheet_code' => 'PM-ERA-CMP',
             'checksheet_name' => 'Era Compare Updated',
             'description' => 'Updated',
@@ -618,7 +618,7 @@ class MasterPmChecksheetOperationalWindowTest extends TestCase
             'monthly_day' => null,
         ]);
 
-        $this->actingAs($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
+        $this->actingAsPrime($this->admin)->put("/pm/master-checksheet/{$checksheet->id}", [
             'checksheet_code' => 'PM-ERA-NEG',
             'checksheet_name' => 'Era Negative Updated',
             'description' => 'Updated',

@@ -29,7 +29,7 @@ class AiConversationPersistenceTest extends TestCase
 
     public function test_new_chat_creates_exactly_one_owned_conversation_with_server_supplied_identity(): void
     {
-        $this->actingAs($this->admin)->post('/assistant/conversations', [])->assertRedirect();
+        $this->actingAsPrime($this->admin)->post('/assistant/conversations', [])->assertRedirect();
 
         $this->assertDatabaseCount('agent_conversations', 1);
         $conversation = DB::table('agent_conversations')->first();
@@ -41,7 +41,7 @@ class AiConversationPersistenceTest extends TestCase
     public function test_append_stores_user_and_assistant_messages_and_derives_local_title(): void
     {
         $requestId = (string) Str::uuid();
-        $this->actingAs($this->admin)->post('/assistant/conversations', [])->assertRedirect();
+        $this->actingAsPrime($this->admin)->post('/assistant/conversations', [])->assertRedirect();
         $id = (string) DB::table('agent_conversations')->value('id');
 
         $this->post("/assistant/conversations/{$id}/messages", ['message' => 'Cek bearing motor utama', 'request_id' => $requestId])->assertRedirect();
@@ -61,7 +61,7 @@ class AiConversationPersistenceTest extends TestCase
 
     public function test_client_cannot_spoof_ownership_agent_role_or_metadata_fields(): void
     {
-        $this->actingAs($this->admin)->post('/assistant/conversations', [])->assertRedirect();
+        $this->actingAsPrime($this->admin)->post('/assistant/conversations', [])->assertRedirect();
         $id = (string) DB::table('agent_conversations')->value('id');
         $requestId = (string) Str::uuid();
 
@@ -88,7 +88,7 @@ class AiConversationPersistenceTest extends TestCase
 
     public function test_request_uuid_replays_are_idempotent_and_cannot_be_reused_for_other_content(): void
     {
-        $this->actingAs($this->admin)->post('/assistant/conversations', [])->assertRedirect();
+        $this->actingAsPrime($this->admin)->post('/assistant/conversations', [])->assertRedirect();
         $id = (string) DB::table('agent_conversations')->value('id');
         $requestId = (string) Str::uuid();
         $payload = ['message' => 'Pertanyaan sama yang memang boleh dikirim', 'request_id' => $requestId];
@@ -105,7 +105,7 @@ class AiConversationPersistenceTest extends TestCase
 
     public function test_message_request_id_is_required_and_must_be_a_uuid(): void
     {
-        $this->actingAs($this->admin)->post('/assistant/conversations', [])->assertRedirect();
+        $this->actingAsPrime($this->admin)->post('/assistant/conversations', [])->assertRedirect();
         $id = (string) DB::table('agent_conversations')->value('id');
 
         $this->post("/assistant/conversations/{$id}/messages", ['message' => 'No key'])->assertSessionHasErrors('request_id');
@@ -115,7 +115,7 @@ class AiConversationPersistenceTest extends TestCase
 
     public function test_message_byte_limit_rejects_multibyte_payload_before_answering(): void
     {
-        $this->actingAs($this->admin)->post('/assistant/conversations', [])->assertRedirect();
+        $this->actingAsPrime($this->admin)->post('/assistant/conversations', [])->assertRedirect();
         $id = (string) DB::table('agent_conversations')->value('id');
 
         $this->post("/assistant/conversations/{$id}/messages", [
@@ -128,7 +128,7 @@ class AiConversationPersistenceTest extends TestCase
 
     public function test_pending_conversation_send_returns_safe_json_conflict(): void
     {
-        $this->actingAs($this->admin)->post('/assistant/conversations', [])->assertRedirect();
+        $this->actingAsPrime($this->admin)->post('/assistant/conversations', [])->assertRedirect();
         $id = (string) DB::table('agent_conversations')->value('id');
         $directory = storage_path('framework/cache/data');
         File::ensureDirectoryExists($directory);
@@ -153,14 +153,14 @@ class AiConversationPersistenceTest extends TestCase
         $other = User::factory()->create(['role' => 'admin', 'is_active' => true]);
         $ids = [];
         foreach (range(1, 11) as $index) {
-            $this->actingAs($this->admin)->post('/assistant/conversations', [])->assertRedirect();
+            $this->actingAsPrime($this->admin)->post('/assistant/conversations', [])->assertRedirect();
             $ids[] = (string) DB::table('agent_conversations')->orderByDesc('updated_at')->value('id');
             // Pesan menaikkan updated_at agar urutan aktivitas terlihat di daftar.
             $this->post('/assistant/conversations/'.$ids[$index - 1].'/messages', ['message' => "Pesan ke-{$index}", 'request_id' => (string) Str::uuid()])->assertRedirect();
         }
-        $this->actingAs($other)->post('/assistant/conversations', [])->assertRedirect();
+        $this->actingAsPrime($other)->post('/assistant/conversations', [])->assertRedirect();
 
-        $response = $this->actingAs($this->admin)->get('/assistant');
+        $response = $this->actingAsPrime($this->admin)->get('/assistant');
         $response->assertOk();
         $this->assertStringContainsString('total 11 data', (string) $response->getContent());
 
@@ -172,7 +172,7 @@ class AiConversationPersistenceTest extends TestCase
 
     public function test_history_is_bounded_paginated_and_displayed_oldest_first(): void
     {
-        $this->actingAs($this->admin)->post('/assistant/conversations', [])->assertRedirect();
+        $this->actingAsPrime($this->admin)->post('/assistant/conversations', [])->assertRedirect();
         $id = (string) DB::table('agent_conversations')->value('id');
 
         foreach (range(1, 30) as $index) {
@@ -199,7 +199,7 @@ class AiConversationPersistenceTest extends TestCase
         // Judul percakapan tidak boleh memicu panggilan model/provider.
         $this->assertFalse((bool) config('ai.conversations.generate_title'));
 
-        $this->actingAs($this->admin)->post('/assistant/conversations', [])->assertRedirect();
+        $this->actingAsPrime($this->admin)->post('/assistant/conversations', [])->assertRedirect();
         $id = (string) DB::table('agent_conversations')->value('id');
         $this->post("/assistant/conversations/{$id}/messages", ['message' => 'Tanpa provider', 'request_id' => (string) Str::uuid()])->assertRedirect();
         $this->get("/assistant/conversations/{$id}")->assertOk();
@@ -211,7 +211,7 @@ class AiConversationPersistenceTest extends TestCase
 
     public function test_rendered_surfaces_expose_only_narrow_projection_fields(): void
     {
-        $this->actingAs($this->admin)->post('/assistant/conversations', [])->assertRedirect();
+        $this->actingAsPrime($this->admin)->post('/assistant/conversations', [])->assertRedirect();
         $id = (string) DB::table('agent_conversations')->value('id');
         $this->post("/assistant/conversations/{$id}/messages", ['message' => 'Pesan proyeksi', 'request_id' => (string) Str::uuid()])->assertRedirect();
 

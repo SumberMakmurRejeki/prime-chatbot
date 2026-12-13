@@ -97,7 +97,7 @@ class MasterPmActionTest extends TestCase
     {
         $action = PmAction::query()->create(['action_label' => 'REPAIR']);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/master-checksheet/actions')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -109,21 +109,21 @@ class MasterPmActionTest extends TestCase
                 ->has('actions.links')
                 ->has('notificationEndpoints'));
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get('/pm/master-checksheet/actions')
             ->assertRedirect('/403');
     }
 
     public function test_master_action_page_form_creates_action_and_redirects_with_flash_message(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->post('/pm/master-checksheet/actions', ['action_label' => ' cek   oli ', 'category' => 'maintenance'])
             ->assertSessionHasNoErrors()
             ->assertSessionHas('flash_success');
 
         $this->assertDatabaseHas('pm_actions', ['action_label' => 'CEK OLI']);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/master-checksheet/actions')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -131,14 +131,14 @@ class MasterPmActionTest extends TestCase
                 ->where('actions.data.0.action_label', 'CEK OLI')
                 ->where('flash.success', 'Master Action berhasil dibuat.'));
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get('/pm/master-checksheet/actions')
             ->assertRedirect('/403');
     }
 
     public function test_master_action_page_keeps_comma_label_as_one_action(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/master-checksheet/actions')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -146,7 +146,7 @@ class MasterPmActionTest extends TestCase
                 ->where('filters.search', '')
                 ->where('storeUrl', url('/pm/master-checksheet/actions')));
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->post('/pm/master-checksheet/actions', ['action_label' => 'OK, NG, TAMBAH OLI', 'category' => 'maintenance'])
             ->assertSessionHasNoErrors();
 
@@ -156,7 +156,7 @@ class MasterPmActionTest extends TestCase
 
     public function test_inline_action_creation_returns_catalog_data_and_json_validation_errors(): void
     {
-        $created = $this->actingAs($this->admin)
+        $created = $this->actingAsPrime($this->admin)
             ->postJson('/pm/master-checksheet/actions', [
                 'action_label' => '  TAMBAH OLI  ',
                 'category' => 'maintenance',
@@ -175,7 +175,7 @@ class MasterPmActionTest extends TestCase
             'semantic_code' => null,
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->postJson('/pm/master-checksheet/actions', ['action_label' => '', 'category' => 'condition'])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('action_label');
@@ -192,7 +192,7 @@ class MasterPmActionTest extends TestCase
         PmAction::query()->create(['action_label' => 'GANTI BEARING']);
         PmAction::query()->create(['action_label' => 'TAMBAH OLI']);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/master-checksheet/actions?search=bearing')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -209,7 +209,7 @@ class MasterPmActionTest extends TestCase
 
         foreach (['', 'all', 'unexpected'] as $status) {
             $url = '/pm/master-checksheet/actions'.($status === '' ? '' : '?status='.$status);
-            $this->actingAs($this->admin)
+            $this->actingAsPrime($this->admin)
                 ->get($url)
                 ->assertOk()
                 ->assertInertia(fn (Assert $page) => $page
@@ -225,7 +225,7 @@ class MasterPmActionTest extends TestCase
 
         // Parameter status tanpa nilai (mis. tautan lama) juga harus diperlakukan
         // sebagai 'Semua', bukan men-trigger error.
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/master-checksheet/actions?status=')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -237,7 +237,7 @@ class MasterPmActionTest extends TestCase
     {
         PmAction::query()->create(['action_label' => 'NORMAL', 'category' => PmAction::CATEGORY_CONDITION]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/master-checksheet/actions?search=NO-MATCH&category=maintenance&status=active')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -253,7 +253,7 @@ class MasterPmActionTest extends TestCase
         PmAction::query()->create(['action_label' => 'OTHER ACTIVE', 'is_active' => true]);
         $inactiveMatch = PmAction::query()->create(['action_label' => 'FILTER INACTIVE', 'is_active' => false]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/master-checksheet/actions?search=bearing&status=active')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -264,7 +264,7 @@ class MasterPmActionTest extends TestCase
                 ->where('actions.data.0.action_label', 'BEARING ACTIVE')
                 ->where('actions.data.0.is_active', true));
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/master-checksheet/actions?search=filter&status=inactive')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -275,7 +275,7 @@ class MasterPmActionTest extends TestCase
                 ->where('actions.data.0.action_label', 'FILTER INACTIVE')
                 ->where('actions.data.0.is_active', false));
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/master-checksheet/actions?search=missing&status=active')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -291,7 +291,7 @@ class MasterPmActionTest extends TestCase
         }
         PmAction::query()->create(['action_label' => 'PAGE FILTER INACTIVE', 'is_active' => false]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/master-checksheet/actions?search=PAGE%20FILTER&status=active&page=2')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -306,14 +306,14 @@ class MasterPmActionTest extends TestCase
 
     public function test_non_admin_cannot_open_master_action_with_status_filter(): void
     {
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get('/pm/master-checksheet/actions?search=restricted&status=inactive')
             ->assertRedirect('/403');
     }
 
     public function test_master_action_page_form_rejects_blank_label_with_redirect(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->from('/pm/master-checksheet/actions')
             ->post('/pm/master-checksheet/actions', ['action_label' => '   ', 'category' => 'maintenance'])
             ->assertRedirect('/pm/master-checksheet/actions')
@@ -327,7 +327,7 @@ class MasterPmActionTest extends TestCase
         $action = PmAction::query()->create(['action_label' => 'REPAIR']);
         $this->standard->actions()->sync([$action->id => ['position' => 1]]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch("/pm/master-checksheet/actions/{$action->id}/nonaktifkan")
             ->assertRedirect('/pm/master-checksheet/actions')
             ->assertSessionHas('flash_error');
@@ -337,7 +337,7 @@ class MasterPmActionTest extends TestCase
 
     public function test_create_normalizes_label_and_defaults_to_active_with_audit(): void
     {
-        $response = $this->actingAs($this->admin)
+        $response = $this->actingAsPrime($this->admin)
             ->postJson('/pm/master-checksheet/actions', ['action_label' => '  ganti   bearing ', 'category' => 'maintenance']);
         $response->assertCreated()->assertJson([
             'action_label' => 'GANTI BEARING',
@@ -357,11 +357,11 @@ class MasterPmActionTest extends TestCase
 
     public function test_create_rejects_blank_and_overlength_labels(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->postJson('/pm/master-checksheet/actions', ['action_label' => '   ', 'category' => 'maintenance'])
             ->assertJsonValidationErrors('action_label');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->postJson('/pm/master-checksheet/actions', ['action_label' => str_repeat('A', 51), 'category' => 'maintenance'])
             ->assertJsonValidationErrors('action_label');
 
@@ -372,7 +372,7 @@ class MasterPmActionTest extends TestCase
     {
         PmAction::query()->create(['action_label' => 'GANTI BEARING']);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->postJson('/pm/master-checksheet/actions', ['action_label' => 'ganti  bearing', 'category' => 'maintenance'])
             ->assertStatus(422)
             ->assertJsonValidationErrors('action_label');
@@ -384,7 +384,7 @@ class MasterPmActionTest extends TestCase
     {
         $action = PmAction::query()->create(['action_label' => 'REPAIR LAMA']);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$action->id, ['action_label' => 'repair baru'])
             ->assertRedirect('/pm/master-checksheet/actions');
 
@@ -406,7 +406,7 @@ class MasterPmActionTest extends TestCase
             $maintenance->id => ['category' => 'maintenance', 'position' => 1],
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$maintenance->id.'/nonaktifkan')
             ->assertRedirect('/pm/master-checksheet/actions')
             ->assertSessionHas('flash_error', 'Master Action masih digunakan oleh Preset aktif "Preset Aktif".');
@@ -419,11 +419,11 @@ class MasterPmActionTest extends TestCase
     {
         $condition = PmAction::query()->create(['action_label' => 'NORMAL', 'category' => PmAction::CATEGORY_CONDITION]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$condition->id, ['action_label' => 'KONDISI NORMAL'])
             ->assertRedirect('/pm/master-checksheet/actions')
             ->assertSessionHasNoErrors();
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$condition->id.'/nonaktifkan')
             ->assertRedirect('/pm/master-checksheet/actions')
             ->assertSessionHas('flash_success');
@@ -445,10 +445,10 @@ class MasterPmActionTest extends TestCase
             $other->id => ['category' => 'condition', 'position' => 2, 'semantic_code' => 'ng'],
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$condition->id.'/nonaktifkan')
             ->assertSessionHasErrors('action');
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$condition->id, [
                 'action_label' => 'NORMAL',
                 'category' => PmAction::CATEGORY_MAINTENANCE,
@@ -464,7 +464,7 @@ class MasterPmActionTest extends TestCase
         $action = PmAction::query()->create(['action_label' => 'NORMAL', 'category' => PmAction::CATEGORY_CONDITION, 'semantic_code' => 'ok']);
         $beforeAuditCount = DB::table('user_activity_logs')->where('module_name', 'master_action')->count();
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$action->id, [
                 'action_label' => 'DIUBAH',
                 'category' => PmAction::CATEGORY_CONDITION,
@@ -474,7 +474,7 @@ class MasterPmActionTest extends TestCase
 
         // semantic_code: null tetap boleh dikirim oleh caller lama dan tidak
         // boleh menghapus nilai global yang sudah tersimpan.
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$action->id, [
                 'action_label' => 'NORMAL',
                 'category' => PmAction::CATEGORY_CONDITION,
@@ -491,7 +491,7 @@ class MasterPmActionTest extends TestCase
     {
         $action = PmAction::query()->create(['action_label' => 'SEBELUM', 'category' => PmAction::CATEGORY_CONDITION, 'semantic_code' => 'ok']);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$action->id, ['action_label' => 'SESUDAH'])
             ->assertSessionHasNoErrors();
 
@@ -503,7 +503,7 @@ class MasterPmActionTest extends TestCase
     {
         $action = PmAction::query()->create(['action_label' => 'OK', 'category' => PmAction::CATEGORY_CONDITION, 'semantic_code' => 'ok']);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$action->id, ['action_label' => 'OK', 'category' => PmAction::CATEGORY_MAINTENANCE])
             ->assertSessionHasErrors('category');
 
@@ -515,7 +515,7 @@ class MasterPmActionTest extends TestCase
     {
         $action = PmAction::query()->create(['action_label' => 'AUS']);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$action->id, ['action_label' => 'AUS', 'category' => PmAction::CATEGORY_CONDITION])
             ->assertSessionHasNoErrors();
 
@@ -537,7 +537,7 @@ class MasterPmActionTest extends TestCase
         $action = PmAction::query()->create(['action_label' => 'AUS']);
         $this->standard->actions()->attach($action->id, ['position' => 2]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$action->id, ['action_label' => 'AUS', 'category' => PmAction::CATEGORY_CONDITION])
             ->assertSessionHasNoErrors();
 
@@ -551,7 +551,7 @@ class MasterPmActionTest extends TestCase
         $action = PmAction::query()->create(['action_label' => 'REPAIR', 'category' => PmAction::CATEGORY_MAINTENANCE]);
         $this->standard->actions()->attach($action->id, ['position' => 1]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$action->id, ['action_label' => 'REPAIR', 'category' => PmAction::CATEGORY_CONDITION])
             ->assertSessionHasErrors('category');
 
@@ -563,7 +563,7 @@ class MasterPmActionTest extends TestCase
     {
         $action = PmAction::query()->create(['action_label' => 'BEBAS', 'category' => PmAction::CATEGORY_MAINTENANCE]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$action->id, ['action_label' => 'BEBAS', 'category' => PmAction::CATEGORY_CONDITION])
             ->assertSessionHasNoErrors();
 
@@ -576,7 +576,7 @@ class MasterPmActionTest extends TestCase
         $onlyAction = PmAction::query()->create(['action_label' => 'OK']);
         $this->standard->actions()->attach($onlyAction->id, ['position' => 1]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$onlyAction->id.'/nonaktifkan')
             ->assertRedirect('/pm/master-checksheet/actions')
             ->assertSessionHas('flash_error');
@@ -591,7 +591,7 @@ class MasterPmActionTest extends TestCase
         $this->standard->actions()->attach($first->id, ['position' => 1]);
         $this->standard->actions()->attach($second->id, ['position' => 2]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$second->id.'/nonaktifkan')
             ->assertRedirect('/pm/master-checksheet/actions')
             ->assertSessionHas('flash_success');
@@ -612,7 +612,7 @@ class MasterPmActionTest extends TestCase
 
         // Menonaktifkan satu-satunya pemegang NG akan menyisakan kelompok tanpa
         // penilaian NG, sehingga Standard tersimpan tidak lagi valid.
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$ng->id.'/nonaktifkan')
             ->assertRedirect('/pm/master-checksheet/actions')
             ->assertSessionHas('flash_error');
@@ -634,7 +634,7 @@ class MasterPmActionTest extends TestCase
 
         // Kelompok Condition tersimpan tetap ada meski hanya OK yang aktif;
         // menonaktifkan OK akan menyisakan kelompok tanpa penilaian aktif.
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$ok->id.'/nonaktifkan')
             ->assertRedirect('/pm/master-checksheet/actions')
             ->assertSessionHas('flash_error');
@@ -655,7 +655,7 @@ class MasterPmActionTest extends TestCase
         ]);
 
         // Tidak ada Condition, sehingga penonaktifan tidak boleh menuntut OK/NG.
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$repair->id.'/nonaktifkan')
             ->assertRedirect('/pm/master-checksheet/actions')
             ->assertSessionHas('flash_success');
@@ -663,7 +663,7 @@ class MasterPmActionTest extends TestCase
         $this->assertFalse($repair->fresh()->is_active);
 
         // Anggota aktif terakhir tetap dilindungi agar membership tidak kosong.
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$lubrikasi->id.'/nonaktifkan')
             ->assertRedirect('/pm/master-checksheet/actions')
             ->assertSessionHas('flash_error');
@@ -683,7 +683,7 @@ class MasterPmActionTest extends TestCase
             $maintenance->id => ['position' => 3, 'semantic_code' => null],
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$maintenance->id.'/nonaktifkan')
             ->assertSessionHas('flash_success');
 
@@ -715,7 +715,7 @@ class MasterPmActionTest extends TestCase
 
         // Semantic OK tersimpan tidak sesuai bila Action diklasifikasikan
         // sebagai Maintenance, sehingga klasifikasi harus ditolak.
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$legacy->id, [
                 'action_label' => 'LEGACY-OK',
                 'category' => PmAction::CATEGORY_MAINTENANCE,
@@ -735,7 +735,7 @@ class MasterPmActionTest extends TestCase
         $preset = PmActionPreset::query()->create(['preset_name' => 'Preset Aktif', 'is_active' => true]);
         $preset->actions()->sync([$ok->id => ['category' => 'condition', 'position' => 1, 'semantic_code' => 'ok']]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$ok->id.'/nonaktifkan')
             ->assertRedirect('/pm/master-checksheet/actions')
             ->assertSessionHas('flash_error');
@@ -747,12 +747,12 @@ class MasterPmActionTest extends TestCase
     {
         $action = PmAction::query()->create(['action_label' => 'BEBAS']);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$action->id.'/nonaktifkan')
             ->assertSessionHas('flash_success');
         $this->assertFalse($action->fresh()->is_active);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$action->id.'/aktifkan')
             ->assertSessionHas('flash_success');
         $this->assertTrue($action->fresh()->is_active);
@@ -762,7 +762,7 @@ class MasterPmActionTest extends TestCase
     {
         $action = PmAction::query()->create(['action_label' => 'AMAN']);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete('/pm/master-checksheet/actions/'.$action->id)
             ->assertStatus(405);
 
@@ -855,7 +855,7 @@ class MasterPmActionTest extends TestCase
     public function test_create_accepts_condition_and_maintenance_without_global_semantic(): void
     {
         foreach ([PmAction::CATEGORY_CONDITION, PmAction::CATEGORY_MAINTENANCE] as $index => $category) {
-            $this->actingAs($this->admin)
+            $this->actingAsPrime($this->admin)
                 ->postJson('/pm/master-checksheet/actions', ['action_label' => 'ACTION '.$index, 'category' => $category])
                 ->assertCreated()
                 ->assertJson(['category' => $category, 'semantic_code' => null, 'is_active' => true]);
@@ -874,14 +874,14 @@ class MasterPmActionTest extends TestCase
             [['action_label' => ['ARRAY'], 'category' => 'maintenance'], 'action_label'],
             [['action_label' => 123, 'category' => 'maintenance'], 'action_label'],
         ] as [$payload, $error]) {
-            $this->actingAs($this->admin)
+            $this->actingAsPrime($this->admin)
                 ->postJson('/pm/master-checksheet/actions', $payload)
                 ->assertStatus(422)
                 ->assertJsonValidationErrors($error);
         }
 
         foreach ([PmAction::CATEGORY_CONDITION, PmAction::CATEGORY_MAINTENANCE] as $category) {
-            $this->actingAs($this->admin)
+            $this->actingAsPrime($this->admin)
                 ->postJson('/pm/master-checksheet/actions', ['action_label' => 'DENGAN KODE '.$category, 'category' => $category, 'semantic_code' => 'ok'])
                 ->assertStatus(422)
                 ->assertJsonValidationErrors('semantic_code');
@@ -892,7 +892,7 @@ class MasterPmActionTest extends TestCase
 
     public function test_create_accepts_explicit_null_global_semantic_for_inline_caller(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->postJson('/pm/master-checksheet/actions', ['action_label' => 'INLINE', 'category' => 'maintenance', 'semantic_code' => null])
             ->assertCreated()
             ->assertJson(['action_label' => 'INLINE', 'category' => 'maintenance', 'semantic_code' => null]);
@@ -900,7 +900,7 @@ class MasterPmActionTest extends TestCase
 
     public function test_create_allows_labels_that_were_previously_reserved(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->postJson('/pm/master-checksheet/actions', ['action_label' => ' ok ', 'category' => PmAction::CATEGORY_MAINTENANCE])
             ->assertCreated()
             ->assertJson(['action_label' => 'OK', 'semantic_code' => null]);
@@ -927,11 +927,11 @@ class MasterPmActionTest extends TestCase
         $maintenance = PmAction::query()->create(['action_label' => 'TINDAKAN LAMA']);
         $condition = PmAction::query()->create(['action_label' => 'AUS']);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$maintenance->id, ['action_label' => $maintenance->action_label, 'category' => PmAction::CATEGORY_MAINTENANCE])
             ->assertRedirect('/pm/master-checksheet/actions')
             ->assertSessionHasNoErrors();
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$condition->id, ['action_label' => 'AUS', 'category' => PmAction::CATEGORY_CONDITION])
             ->assertRedirect('/pm/master-checksheet/actions')
             ->assertSessionHasNoErrors();
@@ -944,7 +944,7 @@ class MasterPmActionTest extends TestCase
     {
         $action = PmAction::query()->create(['action_label' => 'AUS', 'is_active' => false]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/actions/'.$action->id, ['action_label' => 'AUS', 'category' => PmAction::CATEGORY_CONDITION])
             ->assertSessionHasErrors('category');
 
@@ -961,7 +961,7 @@ class MasterPmActionTest extends TestCase
 
         try {
             $this->withoutExceptionHandling()
-                ->actingAs($this->admin)
+                ->actingAsPrime($this->admin)
                 ->postJson('/pm/master-checksheet/actions', ['action_label' => 'ROLLBACK', 'category' => 'maintenance']);
             $this->fail('Kegagalan audit seharusnya membatalkan pembuatan Action.');
         } catch (\RuntimeException $exception) {

@@ -131,7 +131,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         $diskMock->shouldReceive('putFileAs')->once()->andReturnFalse();
         Storage::shouldReceive('disk')->andReturn($diskMock);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
                 'execution_id' => $execution->id,
                 'execution_part_id' => $this->v2ExecutionPartId($execution),
@@ -209,7 +209,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         config(['pm.executor_v2_enabled' => false]);
 
         $this->from("/pm/executor/{$this->machine->machine_code}")
-            ->actingAs($this->operator)
+            ->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start", [
                 'expected_occurrence_id' => $this->scheduleDate->id,
             ])
@@ -219,7 +219,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         $this->assertDatabaseCount('pm_executions', 0);
 
         // Workflow legacy tanpa expected_occurrence_id tetap boleh dimulai.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start")
             ->assertRedirect("/pm/executor/{$this->machine->machine_code}");
 
@@ -233,7 +233,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         $execution = $this->startV2Execution();
         $uploadUrl = "/pm/executor/{$this->machine->machine_code}/media/upload";
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson($uploadUrl, [
                 'execution_part_id' => $this->v2ExecutionPartId($execution),
                 'media_file' => UploadedFile::fake()->image('tanpa-execution.jpg', 320, 240),
@@ -243,7 +243,7 @@ class PmExecutorV2MediaGateTest extends TestCase
 
         $this->assertDatabaseCount('pm_execution_media', 0);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id + 1,
                 'execution_part_id' => $this->v2ExecutionPartId($execution),
@@ -253,7 +253,7 @@ class PmExecutorV2MediaGateTest extends TestCase
 
         $this->assertDatabaseCount('pm_execution_media', 0);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id,
                 'execution_part_id' => 0,
@@ -264,7 +264,7 @@ class PmExecutorV2MediaGateTest extends TestCase
 
         $this->assertDatabaseCount('pm_execution_media', 0);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id,
                 'execution_part_id' => $this->v2ExecutionPartId($execution),
@@ -290,20 +290,20 @@ class PmExecutorV2MediaGateTest extends TestCase
         $media = PmExecutionMedia::query()->sole();
         $deleteUrl = "/pm/executor/{$this->machine->machine_code}/media/{$media->id}";
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->deleteJson($deleteUrl)
             ->assertStatus(422)
             ->assertJsonPath('errors.execution_id.0', 'Identitas execution wajib dikirim untuk media PM V2.');
 
         $this->assertDatabaseHas('pm_execution_media', ['id' => $media->id]);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->deleteJson($deleteUrl, ['execution_id' => $execution->id + 1])
             ->assertStatus(422);
 
         $this->assertDatabaseHas('pm_execution_media', ['id' => $media->id]);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->deleteJson($deleteUrl, ['execution_id' => $execution->id])
             ->assertOk();
 
@@ -318,7 +318,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         $uploadUrl = "/pm/executor/{$this->machine->machine_code}/media/upload";
 
         $legacyName = str_repeat('legacy-media-', 15).'.jpg';
-        $response = $this->actingAs($this->operator)
+        $response = $this->actingAsPrime($this->operator)
             ->postJson($uploadUrl, [
                 'part_id' => $this->part->id,
                 'part_note' => 'Foto legacy',
@@ -334,7 +334,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         $this->assertNull($media->pm_execution_item_id);
         $this->assertSame(mb_substr($legacyName, 0, 150), $media->file_name);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->deleteJson("/pm/executor/{$this->machine->machine_code}/media/{$media->id}")
             ->assertOk();
 
@@ -359,7 +359,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         $otherMachineItem = $this->createForeignV2Item($otherMachine, 3);
 
         foreach ([$sameMachineForeignItem, $otherMachineItem] as $foreignItem) {
-            $this->actingAs($this->operator)
+            $this->actingAsPrime($this->operator)
                 ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
                     'execution_id' => $execution->id,
                     'execution_item_id' => $foreignItem->id,
@@ -393,7 +393,7 @@ class PmExecutorV2MediaGateTest extends TestCase
             file_put_contents($path, $contents);
 
             try {
-                $this->actingAs($this->operator)
+                $this->actingAsPrime($this->operator)
                     ->postJson($uploadUrl, [
                         'execution_id' => $execution->id,
                         'execution_part_id' => $this->v2ExecutionPartId($execution),
@@ -422,7 +422,7 @@ class PmExecutorV2MediaGateTest extends TestCase
             UploadedFile::fake()->create('payload.jpg', 1, 'application/x-msdownload'),
             UploadedFile::fake()->create('animation.gif', 1, 'image/gif'),
         ] as $file) {
-            $this->actingAs($this->operator)
+            $this->actingAsPrime($this->operator)
                 ->postJson($uploadUrl, [
                     'execution_id' => $execution->id,
                     'execution_part_id' => $this->v2ExecutionPartId($execution),
@@ -433,7 +433,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         }
 
         $longName = str_repeat('standard-media-', 14).'.jpg';
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id,
                 'execution_part_id' => $this->v2ExecutionPartId($execution),
@@ -457,7 +457,7 @@ class PmExecutorV2MediaGateTest extends TestCase
             ['photo-limit.jpg', 5120, 'image/jpeg', 'photo'],
             ['video-limit.mp4', 51200, 'video/mp4', 'video'],
         ] as [$name, $kilobytes, $mimeType, $fileType]) {
-            $this->actingAs($this->operator)
+            $this->actingAsPrime($this->operator)
                 ->postJson($uploadUrl, [
                     'execution_id' => $execution->id,
                     'execution_part_id' => $this->v2ExecutionPartId($execution),
@@ -471,7 +471,7 @@ class PmExecutorV2MediaGateTest extends TestCase
             ['photo-over.jpg', 5121, 'image/jpeg'],
             ['video-over.mp4', 51201, 'video/mp4'],
         ] as [$name, $kilobytes, $mimeType]) {
-            $this->actingAs($this->operator)
+            $this->actingAsPrime($this->operator)
                 ->postJson($uploadUrl, [
                     'execution_id' => $execution->id,
                     'execution_part_id' => $this->v2ExecutionPartId($execution),
@@ -495,7 +495,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         $deleteUrl = "/pm/executor/{$this->machine->machine_code}/media/{$media->id}";
 
         config(['pm.executor_v2_enabled' => false]);
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id,
                 'execution_part_id' => $this->v2ExecutionPartId($execution),
@@ -503,14 +503,14 @@ class PmExecutorV2MediaGateTest extends TestCase
             ])
             ->assertStatus(422)
             ->assertJsonPath('errors.machine.0', 'PM Executor V2 belum diaktifkan.');
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->deleteJson($deleteUrl, ['execution_id' => $execution->id])
             ->assertStatus(422)
             ->assertJsonPath('errors.machine.0', 'PM Executor V2 belum diaktifkan.');
         $this->assertDatabaseCount('pm_execution_media', 1);
 
         config(['pm.executor_v2_enabled' => true]);
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/submit", [
                 'execution_id' => $execution->id,
                 'expected_revision' => (int) $execution->revision,
@@ -518,14 +518,14 @@ class PmExecutorV2MediaGateTest extends TestCase
             ])
             ->assertSessionHasNoErrors();
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id,
                 'execution_part_id' => $this->v2ExecutionPartId($execution),
                 'media_file' => UploadedFile::fake()->image('after-submit.jpg', 320, 240),
             ])
             ->assertStatus(422);
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->deleteJson($deleteUrl, ['execution_id' => $execution->id])
             ->assertStatus(422);
 
@@ -569,7 +569,7 @@ class PmExecutorV2MediaGateTest extends TestCase
 
         // Kontrak part_v1: media Part canonical dan media historis berpart beku
         // tampil pada historicalMedia yang sama; tidak ada media per-item.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -589,7 +589,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         $execution = $this->createPreviousContractExecution();
         $item = $execution->items()->orderBy('id')->firstOrFail();
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
                 'execution_id' => $execution->id,
                 'execution_item_id' => $item->id,
@@ -628,7 +628,7 @@ class PmExecutorV2MediaGateTest extends TestCase
 
         // Kontrak previous sejati: item tanpa pm_execution_part_id, media item
         // tampil di standards.0.media, historis master-Part di historicalMedia.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -647,7 +647,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         config(['pm.executor_v2_enabled' => true]);
         $execution = $this->startV2Execution();
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -666,7 +666,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         config(['pm.executor_v2_enabled' => false]);
         $this->startLegacyExecution();
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertOk()
             ->assertViewIs('pages.pm.executor');
@@ -677,7 +677,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         config(['pm.executor_v2_enabled' => true]);
         $this->configureContextualStandard();
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -688,13 +688,13 @@ class PmExecutorV2MediaGateTest extends TestCase
                 ->has('parts', 1));
 
         $this->assertDatabaseCount('pm_executions', 0);
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start", [
                 'expected_occurrence_id' => $this->scheduleDate->id,
             ])
             ->assertRedirect("/pm/executor/{$this->machine->machine_code}");
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('mode', 'execution')
@@ -707,7 +707,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         config(['pm.executor_v2_enabled' => false]);
         $this->configureContextualStandard();
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertRedirect("/machines/{$this->machine->machine_code}")
             ->assertSessionHas('flash_error', 'Standard Condition contextual belum dapat dijalankan oleh PM Executor versi ini.');
@@ -809,7 +809,7 @@ class PmExecutorV2MediaGateTest extends TestCase
 
     private function startV2Execution(): PmExecution
     {
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start", [
                 'expected_occurrence_id' => $this->scheduleDate->id,
             ])
@@ -823,7 +823,7 @@ class PmExecutorV2MediaGateTest extends TestCase
 
     private function startLegacyExecution(): PmExecution
     {
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start")
             ->assertRedirect("/pm/executor/{$this->machine->machine_code}");
 
@@ -835,7 +835,7 @@ class PmExecutorV2MediaGateTest extends TestCase
 
     private function uploadV2Media(PmExecution $execution): void
     {
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
                 'execution_id' => $execution->id,
                 'execution_part_id' => $this->v2ExecutionPartId($execution),

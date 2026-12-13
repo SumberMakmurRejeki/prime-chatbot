@@ -283,7 +283,7 @@ class PmExecutionPartDocumentationTest extends TestCase
         $motorItemId = $this->itemIdFor($execution, $this->motorStandard);
         $code = $this->machine->machine_code;
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->from("/pm/executor/{$code}")
             ->post("/pm/executor/{$code}/draft", [
                 'execution_id' => $execution->id,
@@ -307,7 +307,7 @@ class PmExecutionPartDocumentationTest extends TestCase
         $executionRevision = (int) $execution->fresh()->revision;
 
         // Sparse payload: hanya Motor yang berubah; Bearing tetap utuh.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$code}/draft", [
                 'execution_id' => $execution->id,
                 'expected_revision' => $executionRevision,
@@ -322,7 +322,7 @@ class PmExecutionPartDocumentationTest extends TestCase
         $this->assertNull($motorPart->fresh()->note);
 
         // Submit mempertahankan hasil Standard dan catatan Part yang tersimpan.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$code}/submit", [
                 'execution_id' => $execution->id,
                 'expected_revision' => (int) $execution->fresh()->revision,
@@ -346,7 +346,7 @@ class PmExecutionPartDocumentationTest extends TestCase
         $itemId = $this->itemIdFor($execution, $this->bearingActionStandard);
         $code = $this->machine->machine_code;
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->from("/pm/executor/{$code}")
             ->post("/pm/executor/{$code}/draft", [
                 'execution_id' => $execution->id,
@@ -359,7 +359,7 @@ class PmExecutionPartDocumentationTest extends TestCase
         $this->assertSame('Tersimpan', $bearingPart->fresh()->note);
         $this->assertSame(0, (int) $execution->fresh()->revision);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$code}/draft", [
                 'execution_id' => $execution->id,
                 'expected_revision' => 0,
@@ -370,7 +370,7 @@ class PmExecutionPartDocumentationTest extends TestCase
             ->assertSessionHasErrors('part_notes.999999');
         $this->assertSame('Tersimpan', $bearingPart->fresh()->note);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$code}/draft", [
                 'execution_id' => $execution->id,
                 'expected_revision' => 0,
@@ -389,7 +389,7 @@ class PmExecutionPartDocumentationTest extends TestCase
         $bearingPart = $this->executionPartFor($execution, $this->bearingPart);
         $itemId = $this->itemIdFor($execution, $this->bearingActionStandard);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
                 'execution_id' => $execution->id,
                 'execution_part_id' => $bearingPart->id,
@@ -400,7 +400,7 @@ class PmExecutionPartDocumentationTest extends TestCase
             ->assertJsonPath('media.fileName', 'bearing.jpg');
         $this->assertSame('Bearing', PmExecutionMedia::query()->where('pm_execution_part_id', $bearingPart->id)->value('part_name_snapshot'));
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
                 'execution_id' => $execution->id,
                 'execution_part_id' => $bearingPart->id,
@@ -412,7 +412,7 @@ class PmExecutionPartDocumentationTest extends TestCase
         $this->assertSame(0, PmExecutionMedia::query()->whereNotNull('pm_execution_item_id')->count());
         $this->assertSame(0, PmExecutionMedia::query()->whereNotNull('pm_checksheet_part_id')->count());
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
                 'execution_id' => $execution->id,
                 'execution_item_id' => $itemId,
@@ -422,7 +422,7 @@ class PmExecutionPartDocumentationTest extends TestCase
             ->assertJsonValidationErrors('execution_part_id');
         $this->assertSame(2, PmExecutionMedia::query()->count());
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
                 'execution_id' => $execution->id,
                 'execution_part_id' => $bearingPart->id,
@@ -561,21 +561,21 @@ class PmExecutionPartDocumentationTest extends TestCase
         $bearingPart = $this->executionPartFor($execution, $this->bearingPart);
         $motorPart = $this->executionPartFor($execution, $this->motorPart);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
                 'execution_id' => $execution->id,
                 'execution_part_id' => $bearingPart->id,
                 'media_file' => UploadedFile::fake()->image('bearing-one.jpg', 320, 240),
             ])
             ->assertOk();
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
                 'execution_id' => $execution->id,
                 'execution_part_id' => $bearingPart->id,
                 'media_file' => UploadedFile::fake()->image('bearing-two.jpg', 320, 240),
             ])
             ->assertOk();
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
                 'execution_id' => $execution->id,
                 'execution_part_id' => $motorPart->id,
@@ -602,7 +602,7 @@ class PmExecutionPartDocumentationTest extends TestCase
 
         // Route publik Edit wajib membawa media canonical yang sama dengan
         // Detail, tepat satu kali pada level Part dan tidak pada Standard.
-        $editResponse = $this->actingAs($this->admin)->get(route('pm-review.edit', $execution->id));
+        $editResponse = $this->actingAsPrime($this->admin)->get(route('pm-review.edit', $execution->id));
         $editProps = $editResponse->viewData('page')['props'];
         $bearing = collect($editProps['parts'])->firstWhere('executionPartId', $bearingPart->id);
         $motor = collect($editProps['parts'])->firstWhere('executionPartId', $motorPart->id);
@@ -629,7 +629,7 @@ class PmExecutionPartDocumentationTest extends TestCase
             )->all(),
         );
 
-        $showProps = $this->actingAs($this->admin)
+        $showProps = $this->actingAsPrime($this->admin)
             ->get(route('pm-review.show', $execution->id))
             ->viewData('page')['props'];
         $showBearing = collect($showProps['parts'])->firstWhere('executionPartId', $bearingPart->id);
@@ -675,7 +675,7 @@ class PmExecutionPartDocumentationTest extends TestCase
         $this->assertSame($bearingPart->id, $numberItem->pm_execution_part_id);
 
         // Draft Operator menyimpan satu catatan Part bersama untuk Part campuran.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->from("/pm/executor/{$code}")
             ->post("/pm/executor/{$code}/draft", [
                 'execution_id' => $execution->id,
@@ -713,7 +713,7 @@ class PmExecutionPartDocumentationTest extends TestCase
         $this->assertCount(2, $bearingContext['items'] ?? []);
 
         // Submit contextual valid mempertahankan hasil dan catatan Part.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$code}/submit", [
                 'execution_id' => $execution->id,
                 'expected_revision' => (int) $execution->fresh()->revision,
@@ -876,7 +876,7 @@ class PmExecutionPartDocumentationTest extends TestCase
 
     private function startPartExecution(): PmExecution
     {
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->from("/pm/executor/{$this->machine->machine_code}")
             ->post("/pm/executor/{$this->machine->machine_code}/start", [
                 'expected_occurrence_id' => $this->scheduleDate->id,
@@ -902,7 +902,7 @@ class PmExecutionPartDocumentationTest extends TestCase
             ],
         ];
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/submit", $payload)
             ->assertRedirect("/machines/{$this->machine->machine_code}")
             ->assertSessionHasNoErrors();

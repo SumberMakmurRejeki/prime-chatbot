@@ -133,7 +133,7 @@ class MachineLandingTest extends TestCase
             'created_by_name_snapshot' => $this->operator->name,
         ]);
 
-        $response = $this->actingAs($this->operator)->get('/machines/MCH-001');
+        $response = $this->actingAsPrime($this->operator)->get('/machines/MCH-001');
 
         // Profil Operator sekarang Inertia; kontrak props yang diuji, bukan markup Blade.
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
@@ -179,7 +179,7 @@ class MachineLandingTest extends TestCase
             'status' => 'scheduled',
         ]);
 
-        $response = $this->actingAs($this->operator)->get('/machines/MCH-001');
+        $response = $this->actingAsPrime($this->operator)->get('/machines/MCH-001');
 
         // Kontrol operator aktif menuju Executor, bukan sekadar memiliki href Blade.
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
@@ -191,7 +191,7 @@ class MachineLandingTest extends TestCase
 
     public function test_admin_sees_pm_executor_control_as_disabled_after_role_check(): void
     {
-        $response = $this->actingAs($this->admin)->get('/machines/MCH-001');
+        $response = $this->actingAsPrime($this->admin)->get('/machines/MCH-001');
 
         $response->assertOk();
         // Link tetap menuju route yang benar dan class disabled memberi affordance visual.
@@ -270,7 +270,7 @@ class MachineLandingTest extends TestCase
             'submitted_at' => '2026-06-10 10:15:00',
         ]);
 
-        $response = $this->actingAs($this->operator)->get('/machines/MCH-001');
+        $response = $this->actingAsPrime($this->operator)->get('/machines/MCH-001');
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Machine/Show')
@@ -311,7 +311,7 @@ class MachineLandingTest extends TestCase
             'status' => 'scheduled',
         ]);
 
-        $response = $this->actingAs($this->operator)->get('/machines/MCH-001');
+        $response = $this->actingAsPrime($this->operator)->get('/machines/MCH-001');
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Machine/Show')
@@ -358,7 +358,7 @@ class MachineLandingTest extends TestCase
             'status' => 'scheduled',
         ]);
 
-        $response = $this->actingAs($this->operator)->get('/machines/MCH-001');
+        $response = $this->actingAsPrime($this->operator)->get('/machines/MCH-001');
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Machine/Show')
@@ -368,7 +368,7 @@ class MachineLandingTest extends TestCase
 
     public function test_admin_sees_pm_executor_disabled_message(): void
     {
-        $response = $this->actingAs($this->admin)->get('/machines/MCH-001');
+        $response = $this->actingAsPrime($this->admin)->get('/machines/MCH-001');
 
         $response->assertOk();
         $response->assertSee('Admin tidak mengerjakan PM Executor.');
@@ -376,7 +376,7 @@ class MachineLandingTest extends TestCase
 
     public function test_inactive_machine_disables_new_transactions(): void
     {
-        $response = $this->actingAs($this->operator)->get('/machines/MCH-002');
+        $response = $this->actingAsPrime($this->operator)->get('/machines/MCH-002');
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Machine/Show')
@@ -388,7 +388,7 @@ class MachineLandingTest extends TestCase
 
     public function test_operator_without_active_schedule_sees_disabled_reason(): void
     {
-        $response = $this->actingAs($this->operator)->get('/machines/MCH-001');
+        $response = $this->actingAsPrime($this->operator)->get('/machines/MCH-001');
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Machine/Show')
@@ -399,7 +399,7 @@ class MachineLandingTest extends TestCase
 
     public function test_operator_machine_back_button_uses_machine_access_return_target(): void
     {
-        $response = $this->actingAs($this->operator)
+        $response = $this->actingAsPrime($this->operator)
             ->withSession([
                 'machine_access_return_url' => route('machine-access'),
             ])
@@ -486,7 +486,7 @@ class MachineLandingTest extends TestCase
     {
         $machine = $this->createRetiredContinuationFixture('MCH-RET-01', 'qr-mch-ret-01', true);
 
-        $response = $this->actingAs($this->operator)->get("/machines/{$machine->machine_code}");
+        $response = $this->actingAsPrime($this->operator)->get("/machines/{$machine->machine_code}");
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Machine/Show')
@@ -500,7 +500,7 @@ class MachineLandingTest extends TestCase
     {
         $machine = $this->createRetiredContinuationFixture('MCH-RET-02', 'qr-mch-ret-02', true);
 
-        $response = $this->actingAs($this->admin)->get("/machines/{$machine->machine_code}");
+        $response = $this->actingAsPrime($this->admin)->get("/machines/{$machine->machine_code}");
 
         $response->assertOk();
         $response->assertSee('href="'.route('pm-executor.show', $machine).'"', false);
@@ -516,7 +516,7 @@ class MachineLandingTest extends TestCase
     {
         $machine = $this->createRetiredContinuationFixture('MCH-RET-03', 'qr-mch-ret-03', false);
 
-        $response = $this->actingAs($this->operator)->get("/machines/{$machine->machine_code}");
+        $response = $this->actingAsPrime($this->operator)->get("/machines/{$machine->machine_code}");
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Machine/Show')

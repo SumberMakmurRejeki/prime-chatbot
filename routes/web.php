@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AI\AssistantConversationController;
 use App\Http\Controllers\AI\KnowledgeDocumentController;
+use App\Http\Controllers\Auth\ChangePasswordController;
 use App\Http\Controllers\Auth\ForbiddenController;
 use App\Http\Controllers\Auth\GuestLoginController;
 use App\Http\Controllers\Auth\LoginController;
@@ -33,14 +34,26 @@ use App\Http\Controllers\Settings\UserSettingController;
 use App\Http\Middleware\EnsureActiveAdmin;
 use App\Http\Middleware\HandleInertiaRequests;
 use Illuminate\Support\Facades\Route;
+use Laravel\Fortify\Http\Controllers\AuthenticatedSessionController;
 
 Route::redirect('/', '/login');
 
 Route::middleware('prime.guest')->group(function (): void {
-    Route::get('/login', [LoginController::class, 'create'])->name('login');
-    Route::post('/login', [LoginController::class, 'store'])->name('login.store');
+    // Middleware Inertia hanya pada GET agar errors/flash/old input
+    // terbagikan ke halaman login; POST tamu tetap redirect native.
+    Route::get('/login', [LoginController::class, 'create'])
+        ->middleware(HandleInertiaRequests::class)
+        ->name('login');
     Route::post('/guest-login', [GuestLoginController::class, 'store'])->name('guest-login.store');
 });
+
+// Pipeline login akun dimiliki Fortify. Middleware hanya `guest:web`
+// (bukan `prime.guest`) agar sesi Tamu yang masih tersimpan dapat ditutup
+// oleh LoginResponse PRIME setelah authentication berhasil, sesuai kontrak
+// existing. Route name `login.store` dan URL existing dipertahankan.
+Route::post('/login', [AuthenticatedSessionController::class, 'store'])
+    ->middleware('guest:web')
+    ->name('login.store');
 
 Route::get('/qr/{qrToken}', QrRedirectController::class)->name('qr.redirect');
 Route::view('/machine-not-found', 'pages.machine.not-found')->name('machine-not-found');
@@ -48,6 +61,13 @@ Route::get('/403', ForbiddenController::class)->name('forbidden');
 
 Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): void {
     Route::post('/logout', LogoutController::class)->name('logout');
+    // Ganti password wajib berada di dalam prime.auth agar akun temporary
+    // tetap tunduk pada pemeriksaan versi session, status aktif, expiry,
+    // dan lifetime Operator existing.
+    Route::middleware([HandleInertiaRequests::class, 'prime.role:admin,operator'])->group(function (): void {
+        Route::get('/account/change-password', [ChangePasswordController::class, 'edit'])->name('account.password.edit');
+        Route::post('/account/change-password', [ChangePasswordController::class, 'update'])->name('account.password.update');
+    });
     Route::middleware([HandleInertiaRequests::class, 'prime.role:admin,guest'])
         ->get('/dashboard', DashboardController::class)
         ->name('dashboard');
@@ -255,7 +275,11 @@ Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): 
             ->name('internal.dashboard-vue');
     });
     Route::middleware('prime.role:admin')->prefix('/settings/users')->group(function (): void {
-        Route::get('/', [UserSettingController::class, 'index'])->name('settings-users.index');
+        // Halaman daftar user dirender Inertia; mutation lain mempertahankan
+        // kontrak native/JSON existing sehingga dialog frontend tetap aman.
+        Route::get('/', [UserSettingController::class, 'index'])
+            ->middleware(HandleInertiaRequests::class)
+            ->name('settings-users.index');
         Route::post('/', [UserSettingController::class, 'store'])->name('settings-users.store');
         Route::put('/{userId}', [UserSettingController::class, 'update'])->name('settings-users.update');
         Route::patch('/{userId}/reset-password', [UserSettingController::class, 'resetPassword'])->name('settings-users.reset-password');

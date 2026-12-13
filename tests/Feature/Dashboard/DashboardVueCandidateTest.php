@@ -17,7 +17,7 @@ class DashboardVueCandidateTest extends TestCase
     {
         $admin = $this->createUser('admin', true);
 
-        $response = $this->actingAs($admin)->get('/internal/dashboard-vue');
+        $response = $this->actingAsPrime($admin)->get('/internal/dashboard-vue');
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Dashboard')
@@ -35,14 +35,14 @@ class DashboardVueCandidateTest extends TestCase
     {
         $admin = $this->createUser('admin', true);
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->get('/internal/dashboard-vue?start_date=2026-06-10&end_date=2026-06-30')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->where('dateRange.start', '2026-06-10')
                 ->where('dateRange.end', '2026-06-30'));
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->get('/internal/dashboard-vue?start_date=2026-06-30&end_date=2026-06-10')
             ->assertRedirect()
             ->assertSessionHasErrors('end_date');
@@ -57,7 +57,7 @@ class DashboardVueCandidateTest extends TestCase
     {
         $admin = $this->createUser('admin', true);
 
-        $productionResponse = $this->actingAs($admin)->get('/dashboard?start_date=2026-06-01&end_date=2026-06-30');
+        $productionResponse = $this->actingAsPrime($admin)->get('/dashboard?start_date=2026-06-01&end_date=2026-06-30');
         $productionResponse->assertOk();
 
         $candidateResponse = $this->get('/internal/dashboard-vue?start_date=2026-06-01&end_date=2026-06-30');
@@ -78,7 +78,7 @@ class DashboardVueCandidateTest extends TestCase
     {
         $admin = $this->createUser('admin', true);
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->get('/internal/dashboard-vue?start_date=2026-05-01&end_date=2026-05-31')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -113,9 +113,9 @@ class DashboardVueCandidateTest extends TestCase
         $operator = $this->createUser('operator', true);
         $admin = $this->createUser('admin', true);
 
-        $this->actingAs($operator)->get('/internal/dashboard-vue')->assertRedirect('/403');
-        $this->actingAs($operator)->get('/dashboard')->assertRedirect('/403');
-        $this->actingAs($admin)->get('/dashboard')->assertOk()->assertInertia(fn (Assert $page) => $page
+        $this->actingAsPrime($operator)->get('/internal/dashboard-vue')->assertRedirect('/403');
+        $this->actingAsPrime($operator)->get('/dashboard')->assertRedirect('/403');
+        $this->actingAsPrime($admin)->get('/dashboard')->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Dashboard')
             ->has('notificationEndpoints.index'));
     }
@@ -126,7 +126,7 @@ class DashboardVueCandidateTest extends TestCase
 
         $this->app['config']->set('app.env', 'production');
 
-        $this->actingAs($admin)->get('/internal/dashboard-vue')->assertNotFound();
+        $this->actingAsPrime($admin)->get('/internal/dashboard-vue')->assertNotFound();
     }
 
     protected function createUser(string $role, bool $active): User

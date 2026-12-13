@@ -74,7 +74,7 @@ class MasterPmActionPresetTest extends TestCase
         $beforeOptions = $this->standard->getRawOriginal('action_options');
         $beforePivot = $this->standard->actions()->pluck('pm_actions.id')->all();
 
-        $this->actingAs($this->admin)->post('/pm/master-checksheet/action-presets', ['preset_name' => 'Maintenance Umum', 'actions' => $this->payload($actions)])->assertRedirect()->assertSessionHasNoErrors();
+        $this->actingAsPrime($this->admin)->post('/pm/master-checksheet/action-presets', ['preset_name' => 'Maintenance Umum', 'actions' => $this->payload($actions)])->assertRedirect()->assertSessionHasNoErrors();
 
         $preset = PmActionPreset::query()->firstOrFail();
         $this->assertSame([$actions['ok']->id, $actions['ng']->id, $actions['maintenance']->id], $preset->actions->pluck('id')->all());
@@ -93,7 +93,7 @@ class MasterPmActionPresetTest extends TestCase
             ['id' => $actions['extra']->id, 'semantic_code' => 'ng'],
         ];
 
-        $this->actingAs($this->admin)->post('/pm/master-checksheet/action-presets', ['preset_name' => 'NORMAL AUS RUSAK', 'actions' => $members])->assertRedirect()->assertSessionHasNoErrors();
+        $this->actingAsPrime($this->admin)->post('/pm/master-checksheet/action-presets', ['preset_name' => 'NORMAL AUS RUSAK', 'actions' => $members])->assertRedirect()->assertSessionHasNoErrors();
         $first = PmActionPreset::query()->firstOrFail();
         $second = PmActionPreset::query()->create(['preset_name' => 'Konteks kedua']);
         $second->actions()->sync([$actions['ok']->id => ['category' => 'condition', 'position' => 1, 'semantic_code' => 'ng'], $actions['ng']->id => ['category' => 'condition', 'position' => 2, 'semantic_code' => 'ok']]);
@@ -106,7 +106,7 @@ class MasterPmActionPresetTest extends TestCase
     public function test_admin_can_create_condition_only_preset(): void
     {
         $actions = $this->actions();
-        $this->actingAs($this->admin)->post('/pm/master-checksheet/action-presets', [
+        $this->actingAsPrime($this->admin)->post('/pm/master-checksheet/action-presets', [
             'preset_name' => 'Pengecekan Kondisi',
             'actions' => [['id' => $actions['ok']->id, 'semantic_code' => 'ok'], ['id' => $actions['ng']->id, 'semantic_code' => 'ng']],
         ])->assertRedirect()->assertSessionHasNoErrors();
@@ -137,7 +137,7 @@ class MasterPmActionPresetTest extends TestCase
             $actions['maintenance']->id => ['category' => 'maintenance', 'position' => 1, 'semantic_code' => null],
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->getJson(route('master-checksheet.action-presets.index'))
             ->assertOk()
             ->assertJsonCount(4, 'data')
@@ -151,7 +151,7 @@ class MasterPmActionPresetTest extends TestCase
             ->assertJsonPath('data.2.actions.0.semantic_code', null)
             ->assertJsonPath('data.3.is_active', false);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->getJson(route('master-checksheet.action-presets.index', ['condition_only' => 1]))
             ->assertOk()
             ->assertJsonCount(1, 'data')
@@ -168,16 +168,16 @@ class MasterPmActionPresetTest extends TestCase
         $snapshot = ['OK', 'NG'];
         $item = PmExecutionItem::query()->create(['pm_execution_id' => $execution->id, 'pm_checksheet_part_id' => $this->standard->part_id, 'pm_checksheet_standard_id' => $this->standard->id, 'part_name_snapshot' => 'Part Snapshot', 'standard_name_snapshot' => 'Standard Snapshot', 'input_type_snapshot' => 'action', 'action_options_snapshot' => $snapshot]);
 
-        $this->actingAs($this->admin)->post('/pm/master-checksheet/action-presets', ['preset_name' => 'Snapshot Aman', 'actions' => $this->payload($actions)])->assertRedirect()->assertSessionHasNoErrors();
+        $this->actingAsPrime($this->admin)->post('/pm/master-checksheet/action-presets', ['preset_name' => 'Snapshot Aman', 'actions' => $this->payload($actions)])->assertRedirect()->assertSessionHasNoErrors();
 
         $this->assertSame($snapshot, $item->fresh()->action_options_snapshot);
     }
 
     public function test_operator_is_denied_and_admin_can_read_preset_index(): void
     {
-        $this->actingAs($this->operator)->get('/pm/master-checksheet/action-presets')->assertRedirect('/403');
-        $this->actingAs($this->operator)->post('/pm/master-checksheet/action-presets', [])->assertRedirect('/403');
-        $this->actingAs($this->admin)->get('/pm/master-checksheet/action-presets')->assertOk()->assertJsonPath('data', []);
+        $this->actingAsPrime($this->operator)->get('/pm/master-checksheet/action-presets')->assertRedirect('/403');
+        $this->actingAsPrime($this->operator)->post('/pm/master-checksheet/action-presets', [])->assertRedirect('/403');
+        $this->actingAsPrime($this->admin)->get('/pm/master-checksheet/action-presets')->assertOk()->assertJsonPath('data', []);
     }
 
     public function test_preset_rejects_legacy_inactive_unrated_and_maintenance_rating_members(): void
@@ -194,7 +194,7 @@ class MasterPmActionPresetTest extends TestCase
             [['id' => $actions['ok']->id, 'semantic_code' => 'ok'], ['id' => $actions['ng']->id, 'semantic_code' => 'ng'], ['id' => $actions['maintenance']->id, 'semantic_code' => 'ng']],
             [['id' => $actions['ok']->id, 'semantic_code' => null], ['id' => $actions['ng']->id, 'semantic_code' => 'ng']],
         ] as $index => $members) {
-            $this->actingAs($this->admin)->post('/pm/master-checksheet/action-presets', ['preset_name' => 'Tidak Valid '.$index, 'actions' => $members])->assertSessionHasErrors('actions');
+            $this->actingAsPrime($this->admin)->post('/pm/master-checksheet/action-presets', ['preset_name' => 'Tidak Valid '.$index, 'actions' => $members])->assertSessionHasErrors('actions');
         }
         $this->assertDatabaseCount('pm_action_presets', 0);
     }
@@ -203,15 +203,15 @@ class MasterPmActionPresetTest extends TestCase
     {
         $actions = $this->actions();
         $members = [...$this->payload($actions), ['id' => $actions['ok']->id, 'semantic_code' => 'ng']];
-        $this->actingAs($this->admin)->post('/pm/master-checksheet/action-presets', ['preset_name' => 'Duplikat', 'actions' => $members])->assertSessionHasErrors('actions.0.id');
+        $this->actingAsPrime($this->admin)->post('/pm/master-checksheet/action-presets', ['preset_name' => 'Duplikat', 'actions' => $members])->assertSessionHasErrors('actions.0.id');
         $this->assertDatabaseCount('pm_action_presets', 0);
     }
 
     public function test_preset_accepts_maintenance_only_and_rejects_empty_member_list(): void
     {
         $actions = $this->actions();
-        $this->actingAs($this->admin)->post('/pm/master-checksheet/action-presets', ['preset_name' => 'Tanpa Anggota', 'actions' => []])->assertSessionHasErrors('actions');
-        $this->actingAs($this->admin)->post('/pm/master-checksheet/action-presets', ['preset_name' => 'Maintenance Valid', 'actions' => [['id' => $actions['maintenance']->id, 'semantic_code' => null]]])->assertRedirect()->assertSessionHasNoErrors();
+        $this->actingAsPrime($this->admin)->post('/pm/master-checksheet/action-presets', ['preset_name' => 'Tanpa Anggota', 'actions' => []])->assertSessionHasErrors('actions');
+        $this->actingAsPrime($this->admin)->post('/pm/master-checksheet/action-presets', ['preset_name' => 'Maintenance Valid', 'actions' => [['id' => $actions['maintenance']->id, 'semantic_code' => null]]])->assertRedirect()->assertSessionHasNoErrors();
         $this->assertSame([$actions['maintenance']->id], PmActionPreset::query()->where('preset_name', 'Maintenance Valid')->firstOrFail()->actions->pluck('id')->all());
         $this->assertDatabaseCount('pm_action_presets', 1);
     }
@@ -228,7 +228,7 @@ class MasterPmActionPresetTest extends TestCase
             ]);
         }
 
-        $this->actingAs($this->admin)->get('/pm/master-checksheet/action-presets?preset_page=2')
+        $this->actingAsPrime($this->admin)->get('/pm/master-checksheet/action-presets?preset_page=2')
             ->assertOk()
             ->assertJsonPath('current_page', 2)
             ->assertJsonPath('last_page', 2)
@@ -247,7 +247,7 @@ class MasterPmActionPresetTest extends TestCase
             $other->id => ['category' => 'condition', 'position' => 2, 'semantic_code' => 'ng'],
         ]);
 
-        $this->actingAs($this->admin)->get('/pm/master-checksheet/action-presets')
+        $this->actingAsPrime($this->admin)->get('/pm/master-checksheet/action-presets')
             ->assertOk()
             ->assertJsonPath('data.0.actions.0.semantic_code', 'ok');
     }
@@ -272,7 +272,7 @@ class MasterPmActionPresetTest extends TestCase
             $actions['ng']->id => ['category' => 'condition', 'position' => 2, 'semantic_code' => 'ng'],
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->getJson('/pm/master-checksheet/action-presets?condition_only=1')
             ->assertOk()
             ->assertJsonPath('data.0.preset_name', 'A Condition')
@@ -297,7 +297,7 @@ class MasterPmActionPresetTest extends TestCase
             ]);
         }
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->getJson('/pm/master-checksheet/action-presets?condition_only=1&preset_page=2')
             ->assertOk()
             ->assertJsonPath('current_page', 2)
@@ -326,19 +326,19 @@ class MasterPmActionPresetTest extends TestCase
     {
         $this->createConditionPresets(11);
 
-        $this->actingAs($this->admin)->getJson('/pm/master-checksheet/action-presets?preset_page=2')
+        $this->actingAsPrime($this->admin)->getJson('/pm/master-checksheet/action-presets?preset_page=2')
             ->assertOk()
             ->assertJsonPath('current_page', 2)
             ->assertJsonPath('last_page', 2)
             ->assertJsonPath('data.0.preset_name', 'Preset 11');
 
         // `page` adalah milik tabel Daftar Action; daftar Preset tidak boleh ikut berpindah.
-        $this->actingAs($this->admin)->getJson('/pm/master-checksheet/action-presets?page=2')
+        $this->actingAsPrime($this->admin)->getJson('/pm/master-checksheet/action-presets?page=2')
             ->assertOk()
             ->assertJsonPath('current_page', 1)
             ->assertJsonPath('data.0.preset_name', 'Preset 01');
 
-        $this->actingAs($this->admin)->getJson('/pm/master-checksheet/action-presets?page=2&preset_page=2')
+        $this->actingAsPrime($this->admin)->getJson('/pm/master-checksheet/action-presets?page=2&preset_page=2')
             ->assertOk()
             ->assertJsonPath('current_page', 2);
     }
@@ -349,7 +349,7 @@ class MasterPmActionPresetTest extends TestCase
 
         $names = [];
         foreach ([1, 2, 3] as $presetPage) {
-            $response = $this->actingAs($this->admin)
+            $response = $this->actingAsPrime($this->admin)
                 ->getJson('/pm/master-checksheet/action-presets?preset_page='.$presetPage)
                 ->assertOk()
                 ->assertJsonPath('current_page', $presetPage);
@@ -369,7 +369,7 @@ class MasterPmActionPresetTest extends TestCase
         $this->createConditionPresets(3);
 
         // Kontrak ini yang dipakai frontend untuk kembali ke halaman terakhir yang valid.
-        $this->actingAs($this->admin)->getJson('/pm/master-checksheet/action-presets?preset_page=9')
+        $this->actingAsPrime($this->admin)->getJson('/pm/master-checksheet/action-presets?preset_page=9')
             ->assertOk()
             ->assertJsonPath('data', [])
             ->assertJsonPath('total', 3)
@@ -380,7 +380,7 @@ class MasterPmActionPresetTest extends TestCase
     {
         $this->createConditionPresets(11);
 
-        $this->actingAs($this->admin)->getJson('/pm/master-checksheet/action-presets?search=Preset 11')
+        $this->actingAsPrime($this->admin)->getJson('/pm/master-checksheet/action-presets?search=Preset 11')
             ->assertOk()
             ->assertJsonPath('current_page', 1)
             ->assertJsonPath('total', 1)
@@ -395,7 +395,7 @@ class MasterPmActionPresetTest extends TestCase
         $names = [];
         $presetPage = 1;
         do {
-            $response = $this->actingAs($this->admin)
+            $response = $this->actingAsPrime($this->admin)
                 ->getJson('/pm/master-checksheet/action-presets?condition_only=1&preset_page='.$presetPage)
                 ->assertOk();
 
@@ -423,7 +423,7 @@ class MasterPmActionPresetTest extends TestCase
             $actions['maintenance']->id => ['category' => 'maintenance', 'position' => 3, 'semantic_code' => null],
         ]);
 
-        $this->actingAs($this->admin)->put('/pm/master-checksheet/action-presets/'.$preset->id, ['preset_name' => 'Sesudah', 'actions' => [
+        $this->actingAsPrime($this->admin)->put('/pm/master-checksheet/action-presets/'.$preset->id, ['preset_name' => 'Sesudah', 'actions' => [
             ['id' => $actions['ng']->id, 'semantic_code' => 'ng'],
             ['id' => $actions['maintenance']->id, 'semantic_code' => null],
             ['id' => $actions['ok']->id, 'semantic_code' => 'ok'],
@@ -446,14 +446,14 @@ class MasterPmActionPresetTest extends TestCase
             ['id' => $actions['ok']->id, 'category' => 'condition', 'position' => 3, 'semantic_code' => 'ok'],
         ], $newValues['actions']);
 
-        $this->actingAs($this->admin)->put('/pm/master-checksheet/action-presets/'.$preset->id, ['preset_name' => 'Maintenance Saja', 'actions' => [['id' => $actions['maintenance']->id, 'semantic_code' => null]]])->assertRedirect()->assertSessionHasNoErrors();
+        $this->actingAsPrime($this->admin)->put('/pm/master-checksheet/action-presets/'.$preset->id, ['preset_name' => 'Maintenance Saja', 'actions' => [['id' => $actions['maintenance']->id, 'semantic_code' => null]]])->assertRedirect()->assertSessionHasNoErrors();
         $this->assertSame('Maintenance Saja', $preset->fresh()->preset_name);
         $this->assertSame([$actions['maintenance']->id], $preset->fresh()->actions->pluck('id')->all());
 
         // Update yang tidak menyertakan penilaian NG ditolak secara atomik.
         $beforeName = $preset->fresh()->preset_name;
         $beforeMembers = $preset->fresh()->actions()->orderByPivot('position')->get()->map(fn ($action): int => $action->id)->all();
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->put('/pm/master-checksheet/action-presets/'.$preset->id, ['preset_name' => 'Rusak', 'actions' => [['id' => $actions['ok']->id, 'semantic_code' => 'ok'], ['id' => $actions['ng']->id, 'semantic_code' => 'ok']]])
             ->assertSessionHasErrors('actions');
 
@@ -480,7 +480,7 @@ class MasterPmActionPresetTest extends TestCase
             ->get(['pm_action_id', 'category', 'position', 'semantic_code'])
             ->toArray();
 
-        $this->actingAs($this->admin)->put('/pm/master-checksheet/action-presets/'.$first->id, ['preset_name' => 'Pertama', 'actions' => [
+        $this->actingAsPrime($this->admin)->put('/pm/master-checksheet/action-presets/'.$first->id, ['preset_name' => 'Pertama', 'actions' => [
             ['id' => $actions['ok']->id, 'semantic_code' => 'ng'],
             ['id' => $actions['ng']->id, 'semantic_code' => 'ok'],
         ]])->assertRedirect()->assertSessionHasNoErrors();
@@ -499,7 +499,7 @@ class MasterPmActionPresetTest extends TestCase
     {
         $actions = $this->actions();
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->post('/pm/master-checksheet/action-presets', [
                 'preset_name' => 'Urutan Audit',
                 'actions' => [
@@ -536,7 +536,7 @@ class MasterPmActionPresetTest extends TestCase
             $actions['maintenance']->id => ['category' => 'maintenance', 'position' => 3, 'semantic_code' => null],
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->put('/pm/master-checksheet/action-presets/'.$preset->id, [
                 'preset_name' => 'Audit Urutan',
                 'actions' => [
@@ -574,7 +574,7 @@ class MasterPmActionPresetTest extends TestCase
         $preset = PmActionPreset::query()->create(['preset_name' => 'Maintenance Dinonaktifkan', 'is_active' => false]);
         $preset->actions()->sync([$actions['maintenance']->id => ['category' => 'maintenance', 'position' => 1, 'semantic_code' => null]]);
 
-        $this->actingAs($this->admin)->patch('/pm/master-checksheet/action-presets/'.$preset->id.'/toggle')->assertRedirect()->assertSessionHasNoErrors();
+        $this->actingAsPrime($this->admin)->patch('/pm/master-checksheet/action-presets/'.$preset->id.'/toggle')->assertRedirect()->assertSessionHasNoErrors();
 
         $this->assertTrue($preset->fresh()->is_active);
         $this->assertDatabaseHas('user_activity_logs', ['module_name' => 'master_action_preset', 'action' => 'activate', 'record_id' => $preset->id]);
@@ -583,7 +583,7 @@ class MasterPmActionPresetTest extends TestCase
     public function test_admin_can_toggle_preset_and_audit_status_change(): void
     {
         $preset = PmActionPreset::query()->create(['preset_name' => 'Preset Aktif']);
-        $this->actingAs($this->admin)->patch('/pm/master-checksheet/action-presets/'.$preset->id.'/toggle')->assertRedirect();
+        $this->actingAsPrime($this->admin)->patch('/pm/master-checksheet/action-presets/'.$preset->id.'/toggle')->assertRedirect();
         $this->assertFalse($preset->fresh()->is_active);
         $this->assertDatabaseHas('user_activity_logs', ['module_name' => 'master_action_preset', 'action' => 'deactivate', 'record_id' => $preset->id]);
     }
@@ -594,7 +594,7 @@ class MasterPmActionPresetTest extends TestCase
         $this->mock(ActivityLogService::class)->shouldReceive('log')->once()->andThrow(new \RuntimeException('Audit gagal'));
 
         try {
-            $this->withoutExceptionHandling()->actingAs($this->admin)->patch('/pm/master-checksheet/action-presets/'.$preset->id.'/toggle');
+            $this->withoutExceptionHandling()->actingAsPrime($this->admin)->patch('/pm/master-checksheet/action-presets/'.$preset->id.'/toggle');
             $this->fail('Kegagalan audit seharusnya membatalkan perubahan status.');
         } catch (\RuntimeException $exception) {
             $this->assertSame('Audit gagal', $exception->getMessage());
@@ -613,7 +613,7 @@ class MasterPmActionPresetTest extends TestCase
             $actions['ng']->id => ['category' => 'condition', 'position' => 2, 'semantic_code' => 'ng'],
             $actions['maintenance']->id => ['category' => 'maintenance', 'position' => 3, 'semantic_code' => null],
         ]);
-        $this->actingAs($this->admin)->patch('/pm/master-checksheet/action-presets/'.$preset->id.'/toggle')->assertRedirect();
+        $this->actingAsPrime($this->admin)->patch('/pm/master-checksheet/action-presets/'.$preset->id.'/toggle')->assertRedirect();
         $this->assertFalse($preset->fresh()->is_active);
 
         $actions['ok']->update(['is_active' => false]);
@@ -634,7 +634,7 @@ class MasterPmActionPresetTest extends TestCase
         $preset->update(['is_active' => false]);
         $actions['ok']->update(['is_active' => false]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/action-presets/'.$preset->id.'/toggle')
             ->assertSessionHasErrors('actions');
 
@@ -652,7 +652,7 @@ class MasterPmActionPresetTest extends TestCase
             $actions['ng']->id => ['category' => 'condition', 'position' => 2, 'semantic_code' => 'ng'],
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch('/pm/master-checksheet/action-presets/'.$preset->id.'/toggle')
             ->assertSessionHasErrors('actions');
 
@@ -670,7 +670,7 @@ class MasterPmActionPresetTest extends TestCase
         ]);
         $preset->update(['is_active' => false]);
 
-        $this->actingAs($this->admin)->patch('/pm/master-checksheet/action-presets/'.$preset->id.'/toggle')->assertRedirect();
+        $this->actingAsPrime($this->admin)->patch('/pm/master-checksheet/action-presets/'.$preset->id.'/toggle')->assertRedirect();
 
         $this->assertTrue($preset->fresh()->is_active);
         $this->assertDatabaseHas('user_activity_logs', ['module_name' => 'master_action_preset', 'action' => 'activate', 'record_id' => $preset->id]);
@@ -698,7 +698,7 @@ class MasterPmActionPresetTest extends TestCase
         ]);
         $before = $preset->actions()->orderByPivot('position')->get()->map(fn ($action): int => $action->id)->all();
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->put('/pm/master-checksheet/action-presets/'.$preset->id, [
                 'preset_name' => 'Sesudah',
                 'actions' => [['id' => $actions['ok']->id, 'semantic_code' => 'ok'], ['id' => $actions['maintenance']->id, 'semantic_code' => null]],

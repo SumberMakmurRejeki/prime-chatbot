@@ -111,7 +111,7 @@ class ActivityLogSecurityTest extends TestCase
     {
         // Skenario C: password, hash, token, cookie, dan API key tidak
         // tersimpan melalui jalur service.
-        $this->actingAs($this->admin);
+        $this->actingAsPrime($this->admin);
 
         app(ActivityLogService::class)->log(
             request: $this->activityRequest('/activity-security-test'),
@@ -145,7 +145,7 @@ class ActivityLogSecurityTest extends TestCase
     {
         // Skenario D: informasi sensitif pada nested metadata ikut dibuang,
         // sementara field bisnis sah pada level yang sama tetap tersedia.
-        $this->actingAs($this->admin);
+        $this->actingAsPrime($this->admin);
 
         app(ActivityLogService::class)->log(
             request: $this->activityRequest('/activity-nested-test'),
@@ -193,7 +193,7 @@ class ActivityLogSecurityTest extends TestCase
     public function test_legitimate_business_metadata_keeps_types_and_values(): void
     {
         // Skenario E: metadata bisnis sah tetap tersedia dengan tipe yang benar.
-        $this->actingAs($this->admin);
+        $this->actingAsPrime($this->admin);
 
         app(ActivityLogService::class)->log(
             request: $this->activityRequest('/activity-business-test'),
@@ -287,7 +287,7 @@ class ActivityLogSecurityTest extends TestCase
     {
         // Skenario G: karakter kontrol tidak dipertahankan dalam description
         // maupun metadata bisnis.
-        $this->actingAs($this->admin);
+        $this->actingAsPrime($this->admin);
 
         app(ActivityLogService::class)->log(
             request: $this->activityRequest('/activity-injection-test'),
@@ -321,7 +321,7 @@ class ActivityLogSecurityTest extends TestCase
     {
         // Skenario H: consumer existing tetap tercatat; metadata Machine
         // selain token QR tetap tersedia.
-        $this->actingAs($this->admin);
+        $this->actingAsPrime($this->admin);
 
         app(ActivityLogService::class)->log(
             request: $this->activityRequest('/activity-consumer-test'),
@@ -357,7 +357,7 @@ class ActivityLogSecurityTest extends TestCase
     public function test_sanitization_does_not_create_duplicate_activity_event(): void
     {
         // Skenario I: satu pemanggilan service menghasilkan tepat satu event.
-        $this->actingAs($this->admin);
+        $this->actingAsPrime($this->admin);
         $before = UserActivityLog::query()->where('module_name', 'security_test')->count();
 
         app(ActivityLogService::class)->log(
@@ -380,7 +380,7 @@ class ActivityLogSecurityTest extends TestCase
         // Skenario J: kegagalan saat menulis audit di dalam transaksi
         // membatalkan event; tidak terbentuk catatan sukses palsu dan
         // semantik transaksi pemanggil tetap dipertahankan.
-        $this->actingAs($this->admin);
+        $this->actingAsPrime($this->admin);
         $before = UserActivityLog::query()->where('module_name', 'security_test')->count();
 
         try {
@@ -451,7 +451,7 @@ class ActivityLogSecurityTest extends TestCase
     public function test_machine_access_invalid_code_does_not_persist_raw_input(): void
     {
         // Kode mesin manual yang tidak valid tidak disimpan mentah ke log.
-        $this->actingAs($this->operator);
+        $this->actingAsPrime($this->operator);
 
         $response = $this->from('/machine-access')->post('/machine-access', ['machine_code' => 'SECRET-CODE-001']);
         $response->assertRedirect('/machine-access')->assertSessionHasErrors('machine_code');
@@ -478,7 +478,7 @@ class ActivityLogSecurityTest extends TestCase
             }
         });
         $request->setUserResolver(fn (): User => $this->admin);
-        $this->actingAs($this->admin);
+        $this->actingAsPrime($this->admin);
 
         app(EnsurePrimeRole::class)->handle(
             $request,
@@ -499,7 +499,7 @@ class ActivityLogSecurityTest extends TestCase
     public function test_machine_service_snapshot_does_not_include_qr_token(): void
     {
         // Snapshot audit tidak mengirim token; metadata sah dan persistence tetap.
-        $this->actingAs($this->admin);
+        $this->actingAsPrime($this->admin);
 
         $machine = app(MachineService::class)->create(
             $this->activityRequest('/master/machines'),
@@ -594,7 +594,7 @@ class ActivityLogSecurityTest extends TestCase
     public function test_invalid_utf8_with_control_characters_is_sanitized_on_write(): void
     {
         // UTF-8 tidak valid tidak boleh melewatkan CR/LF/NUL ke penyimpanan.
-        $this->actingAs($this->admin);
+        $this->actingAsPrime($this->admin);
 
         $request = $this->activityRequest('/activity-utf8-test');
         $request->headers->set('User-Agent', "Bad\xFF\xFEAgent\r\n2026-01-01 INFO forged\x00line");
@@ -846,7 +846,7 @@ class ActivityLogSecurityTest extends TestCase
     public function test_write_sanitizer_sanitizes_string_backed_enums_and_preserves_int_enums(): void
     {
         // Enum string harus mengikuti sanitasi string; enum int tetap integer.
-        $this->actingAs($this->admin);
+        $this->actingAsPrime($this->admin);
 
         app(ActivityLogService::class)->log(
             request: $this->activityRequest('/activity-enum-test'),
@@ -905,7 +905,7 @@ class ActivityLogSecurityTest extends TestCase
 
     public function test_write_sanitizer_handles_unsupported_objects_without_error(): void
     {
-        $this->actingAs($this->admin);
+        $this->actingAsPrime($this->admin);
 
         app(ActivityLogService::class)->log(
             request: $this->activityRequest('/activity-object-test'),
@@ -929,7 +929,7 @@ class ActivityLogSecurityTest extends TestCase
 
     public function test_machine_delete_snapshot_does_not_send_qr_token(): void
     {
-        $this->actingAs($this->admin);
+        $this->actingAsPrime($this->admin);
 
         $machine = Machine::query()->create([
             'location_id' => $this->machine->location_id,

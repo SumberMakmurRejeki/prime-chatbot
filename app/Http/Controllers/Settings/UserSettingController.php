@@ -9,10 +9,12 @@ use App\Http\Requests\Settings\UpdateUserSettingRequest;
 use App\Models\User;
 use App\Services\Auth\PrimeAuthService;
 use App\Services\Settings\UserSettingService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
-use Illuminate\View\View;
+use Inertia\Inertia;
+use Inertia\Response as InertiaResponse;
 use Throwable;
 
 class UserSettingController extends Controller
@@ -22,7 +24,7 @@ class UserSettingController extends Controller
         protected PrimeAuthService $primeAuth,
     ) {}
 
-    public function index(Request $request): View
+    public function index(Request $request): InertiaResponse|JsonResponse
     {
         $search = trim($request->string('search')->toString());
         $role = $request->string('role')->toString();
@@ -31,23 +33,17 @@ class UserSettingController extends Controller
         $loadingError = null;
 
         try {
-            $users = User::query()
-                ->whereIn('role', ['admin', 'operator'])
-                ->when($search !== '', function ($query) use ($search): void {
-                    $query->where(function ($subQuery) use ($search): void {
-                        $subQuery
-                            ->where('name', 'like', "%{$search}%")
-                            ->orWhere('username', 'like', "%{$search}%");
-                    });
-                })
-                ->when(in_array($role, ['admin', 'operator'], true), fn ($query) => $query->where('role', $role))
-                ->when(in_array($status, ['active', 'inactive'], true), fn ($query) => $query->where('is_active', $status === 'active'))
-                ->orderBy('name')
-                ->paginate(10)
-                ->withQueryString();
+            $users = $this->queryUsers($search, $role, $status);
         } catch (Throwable) {
             $users = User::query()->whereRaw('1 = 0')->paginate(10);
             $loadingError = 'Data user gagal dimuat. Silakan coba lagi.';
+        }
+
+        // Pemanggil JSON menerima paginator allowlist yang sama dengan
+        // halaman Inertia; field di luar allowlist (mis. versi session
+        // atau penanda akun sementara) tidak ikut keluar lewat branch ini.
+        if ($request->expectsJson()) {
+            return response()->json($this->allowlistedPaginator($users));
         }
 
         $editingUser = null;
@@ -63,10 +59,10 @@ class UserSettingController extends Controller
             $resetPasswordUser = User::query()->find(old('user_id'));
         }
 
-        return view('pages.settings.users.index', [
+        return Inertia::render('Settings/Users/Index', [
             'actorName' => $this->primeAuth->name($request),
             'role' => $this->primeAuth->role($request),
-            'users' => $users,
+            'users' => $this->allowlistedPaginator($users),
             'filters' => [
                 'search' => $search,
                 'role' => $role,
@@ -77,18 +73,85 @@ class UserSettingController extends Controller
                 'action' => $modalAction,
                 'user_id' => old('user_id'),
             ],
-            'editingUser' => $editingUser,
-            'resetPasswordUser' => $resetPasswordUser,
+            'editingUser' => $editingUser !== null ? $this->allowlistedUser($editingUser) : null,
+            'resetPasswordUser' => $resetPasswordUser !== null ? $this->allowlistedUser($resetPasswordUser) : null,
         ]);
     }
 
-    public function store(StoreUserSettingRequest $request): RedirectResponse
+    /**
+     * Query daftar user dengan filter allowlist existing.
+     *
+     * Role dan status di luar allowlist diabaikan (bukan error) agar
+     * perilaku halaman existing tidak berubah. Pencarian tetap memakai
+     * query LIKE existing.
+     */
+    protected function queryUsers(string $search, string $role, string $status): object
     {
-        $this->userSettingService->create($request, $request->validated());
+        return User::query()
+            ->whereIn('role', ['admin', 'operator'])
+            ->when($search !== '', function ($query) use ($search): void {
+                $query->where(function ($subQuery) use ($search): void {
+                    $subQuery
+                        ->where('name', 'like', "%{$search}%")
+                        ->orWhere('username', 'like', "%{$search}%");
+                });
+            })
+            ->when(in_array($role, ['admin', 'operator'], true), fn ($query) => $query->where('role', $role))
+            ->when(in_array($status, ['active', 'inactive'], true), fn ($query) => $query->where('is_active', $status === 'active'))
+            ->orderBy('name')
+            ->paginate(10)
+            ->withQueryString();
+    }
 
-        return redirect()
-            ->route('settings-users.index')
-            ->with('flash_success', 'User berhasil ditambahkan.');
+    /**
+     * Proyeksikan satu user menjadi field allowlist halaman.
+     *
+     * Credential seperti password hash dan remember token tidak pernah
+     * masuk props, meskipun model user menyimpannya.
+     *
+     * @return array{id: int, name: string, username: string, role: string, is_active: bool, last_login_at: string|null}
+     */
+    protected function allowlistedUser(User $user): array
+    {
+        return [
+            'id' => (int) $user->id,
+            'name' => (string) $user->name,
+            'username' => (string) $user->username,
+            'role' => (string) $user->role,
+            'is_active' => (bool) $user->is_active,
+            'last_login_at' => $user->last_login_at?->toIso8601String(),
+        ];
+    }
+
+    /**
+     * Proyeksikan paginator Laravel menjadi array allowlist sesuai kontrak
+     * halaman: data, current_page, last_page, per_page, total, from, to.
+     *
+     * @return array{data: array<int, array{id: int, name: string, username: string, role: string, is_active: bool, last_login_at: string|null}>, current_page: int, last_page: int, per_page: int, total: int, from: int|null, to: int|null}
+     */
+    protected function allowlistedPaginator(object $paginator): array
+    {
+        return [
+            'data' => collect($paginator->items())->map(fn (User $user): array => $this->allowlistedUser($user))->all(),
+            'current_page' => (int) $paginator->currentPage(),
+            'last_page' => (int) $paginator->lastPage(),
+            'per_page' => (int) $paginator->perPage(),
+            'total' => (int) $paginator->total(),
+            'from' => $paginator->firstItem(),
+            'to' => $paginator->lastItem(),
+        ];
+    }
+
+    public function store(StoreUserSettingRequest $request): JsonResponse
+    {
+        if (! $request->expectsJson()) {
+            return response()->json(['message' => 'Pembuatan akun memerlukan JavaScript.'], 406)
+                ->header('Cache-Control', 'no-store');
+        }
+
+        $result = $this->userSettingService->create($request, $request->validated());
+
+        return response()->json($result, 201)->header('Cache-Control', 'no-store');
     }
 
     public function update(UpdateUserSettingRequest $request, int $userId): RedirectResponse
@@ -104,17 +167,26 @@ class UserSettingController extends Controller
             ->with('flash_success', 'Data user berhasil diperbarui.');
     }
 
-    public function resetPassword(ResetUserSettingPasswordRequest $request, int $userId): RedirectResponse
+    public function resetPassword(ResetUserSettingPasswordRequest $request, int $userId): JsonResponse
     {
+        // Password sementara hanya boleh keluar melalui response JSON
+        // no-store; request non-JSON ditolak sebelum reset diterbitkan.
+        if (! $request->expectsJson()) {
+            return response()->json(['message' => 'Reset password memerlukan JavaScript.'], 406)
+                ->header('Cache-Control', 'no-store');
+        }
+
         $result = $this->userSettingService->resetPassword($request, $userId, $request->validated());
 
         if (! $result['found']) {
-            return redirect()->route('settings-users.index')->with('flash_error', 'User tidak ditemukan.');
+            return response()->json(['message' => 'User tidak ditemukan.'], 404)
+                ->header('Cache-Control', 'no-store');
         }
 
-        return redirect()
-            ->route('settings-users.index')
-            ->with('flash_success', 'Password user berhasil diperbarui.');
+        return response()->json([
+            'temporary_password' => $result['temporary_password'],
+            'expires_at' => $result['expires_at'],
+        ], 201)->header('Cache-Control', 'no-store');
     }
 
     public function deactivate(Request $request, int $userId): RedirectResponse

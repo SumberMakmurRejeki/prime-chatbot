@@ -74,12 +74,12 @@ class BreakdownCloseTest extends TestCase
 
     public function test_admin_and_operator_can_open_close_breakdown_form(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get("/breakdown/{$this->openBreakdown->id}/close")
             ->assertOk()
             ->assertSee('Close Breakdown');
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/breakdown/{$this->openBreakdown->id}/close")
             ->assertOk()
             ->assertSee('Akar Masalah');
@@ -102,7 +102,7 @@ class BreakdownCloseTest extends TestCase
 
     public function test_close_breakdown_requires_all_fields(): void
     {
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->from("/breakdown/{$this->openBreakdown->id}/close")
             ->patch("/breakdown/{$this->openBreakdown->id}/close", [
                 'root_cause' => '',
@@ -118,7 +118,7 @@ class BreakdownCloseTest extends TestCase
     {
         $invalidClosedAt = $this->openBreakdown->breakdown_at->copy()->subMinutes(10)->format('Y-m-d H:i:s');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->from("/breakdown/{$this->openBreakdown->id}/close")
             ->patch("/breakdown/{$this->openBreakdown->id}/close", [
                 'root_cause' => 'Kerusakan belt',
@@ -134,7 +134,7 @@ class BreakdownCloseTest extends TestCase
     {
         $closedAt = $this->openBreakdown->breakdown_at->copy()->addMinutes(90);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch("/breakdown/{$this->openBreakdown->id}/close", [
                 'root_cause' => 'Bearing aus',
                 'action_taken' => 'Ganti bearing spindle',
@@ -186,7 +186,7 @@ class BreakdownCloseTest extends TestCase
             'downtime_minutes' => 30,
         ])->save();
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->patch("/breakdown/{$this->openBreakdown->id}/close", [
                 'root_cause' => 'x',
                 'action_taken' => 'x',
@@ -208,7 +208,7 @@ class BreakdownCloseTest extends TestCase
 
         // Kartu breakdown Operator kini Inertia: daftar kosong dan kode
         // breakdown tertutup tidak boleh muncul di props.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/machines/{$this->machine->machine_code}")
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page

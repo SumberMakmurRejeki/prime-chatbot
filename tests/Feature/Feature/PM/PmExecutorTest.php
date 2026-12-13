@@ -179,11 +179,11 @@ class PmExecutorTest extends TestCase
     public function test_inactive_checksheet_rejects_direct_start_without_creating_execution(): void
     {
         $checksheet = PmChecksheet::query()->firstOrFail();
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch("/pm/master-checksheet/{$checksheet->id}/nonaktifkan")
             ->assertRedirect('/pm/master-checksheet');
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->from("/pm/executor/{$this->machine->machine_code}")
             ->post("/pm/executor/{$this->machine->machine_code}/start")
             ->assertRedirect("/pm/executor/{$this->machine->machine_code}")
@@ -200,7 +200,7 @@ class PmExecutorTest extends TestCase
     public function test_start_before_checksheet_deactivation_preserves_continuation_review_and_snapshots(): void
     {
         $checksheet = PmChecksheet::query()->firstOrFail();
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start")
             ->assertSessionHasNoErrors();
         $execution = PmExecution::query()->firstOrFail();
@@ -213,7 +213,7 @@ class PmExecutorTest extends TestCase
         $snapshots = $execution->items()->orderBy('id')->get($snapshotColumns)->toArray();
         $history = DB::table('pm_execution_history')->where('pm_execution_id', $execution->id)->get()->toArray();
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch("/pm/master-checksheet/{$checksheet->id}/nonaktifkan")
             ->assertSessionHasNoErrors();
         $this->assertEquals(
@@ -221,7 +221,7 @@ class PmExecutorTest extends TestCase
             DB::table('pm_execution_history')->where('pm_execution_id', $execution->id)->get()->toArray(),
         );
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start")
             ->assertSessionHasNoErrors();
         $this->assertSame($execution->id, PmExecution::query()->sole()->id);
@@ -245,7 +245,7 @@ class PmExecutorTest extends TestCase
         ])->assertRedirect("/machines/{$this->machine->machine_code}")->assertSessionHasNoErrors();
         $this->assertSame('waiting_review', $execution->fresh()->status);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch("/pm/review/{$execution->id}/approve", [
                 'expected_revision' => (int) $execution->fresh()->revision,
                 'review_note' => 'Pekerjaan yang sudah dimulai tetap dapat diselesaikan.',
@@ -269,10 +269,10 @@ class PmExecutorTest extends TestCase
     public function test_start_guard_preserves_admin_operator_authorization(): void
     {
         $checksheet = PmChecksheet::query()->firstOrFail();
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->post("/pm/executor/{$this->machine->machine_code}/start")
             ->assertRedirect('/403');
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->patch("/pm/master-checksheet/{$checksheet->id}/nonaktifkan")
             ->assertRedirect('/403');
 
@@ -498,7 +498,7 @@ class PmExecutorTest extends TestCase
 
     public function test_operator_can_open_pm_executor_page(): void
     {
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -516,7 +516,7 @@ class PmExecutorTest extends TestCase
 
     public function test_executor_page_without_execution_renders_start_only_controls(): void
     {
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -537,7 +537,7 @@ class PmExecutorTest extends TestCase
 
     public function test_admin_and_guest_cannot_access_pm_executor_page(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertRedirect('/403');
 
@@ -560,7 +560,7 @@ class PmExecutorTest extends TestCase
             'status' => 'approved',
         ])->save();
 
-        $response = $this->actingAs($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
+        $response = $this->actingAsPrime($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
 
         $response->assertRedirect("/machines/{$this->machine->machine_code}");
     }
@@ -659,7 +659,7 @@ class PmExecutorTest extends TestCase
         $this->scheduleDate->update(['scheduled_date' => now()->subDay()->toDateString()]);
 
         $response = $this->from("/pm/executor/{$this->machine->machine_code}")
-            ->actingAs($this->operator)
+            ->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start", [
                 'expected_revision' => 0,
                 'execution_action' => [
@@ -711,7 +711,7 @@ class PmExecutorTest extends TestCase
             ]);
 
             $response = $this->from("/pm/executor/{$this->machine->machine_code}")
-                ->actingAs($this->operator)
+                ->actingAsPrime($this->operator)
                 ->post("/pm/executor/{$this->machine->machine_code}/start", [
                     'expected_revision' => 0,
                 ]);
@@ -752,7 +752,7 @@ class PmExecutorTest extends TestCase
     public function test_draft_without_execution_is_rejected_without_creating_execution(): void
     {
         $response = $this->from("/pm/executor/{$this->machine->machine_code}")
-            ->actingAs($this->operator)
+            ->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 'expected_revision' => 0,
                 'execution_action' => [$this->actionStandard->id => 'OK'],
@@ -777,7 +777,7 @@ class PmExecutorTest extends TestCase
     public function test_submit_without_execution_is_rejected_without_notification_or_next_occurrence(): void
     {
         $response = $this->from("/pm/executor/{$this->machine->machine_code}")
-            ->actingAs($this->operator)
+            ->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/submit", [
                 'expected_revision' => 0,
                 'execution_action' => [$this->actionStandard->id => 'OK'],
@@ -805,7 +805,7 @@ class PmExecutorTest extends TestCase
     {
         $filesBefore = Storage::disk('public')->files('pm-execution-media');
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
                 'part_id' => $this->part->id,
                 'part_note' => 'Foto tanpa execution',
@@ -827,7 +827,7 @@ class PmExecutorTest extends TestCase
         $this->actionStandard->forceFill(['selection_mode' => 'contextual'])->save();
 
         $this->from("/pm/executor/{$this->machine->machine_code}")
-            ->actingAs($this->operator)
+            ->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start")
             ->assertRedirect("/pm/executor/{$this->machine->machine_code}")
             ->assertSessionHasErrors([
@@ -847,7 +847,7 @@ class PmExecutorTest extends TestCase
         config(['pm.executor_v2_enabled' => false]);
 
         $this->from("/pm/executor/{$this->machine->machine_code}")
-            ->actingAs($this->operator)
+            ->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start", [
                 'expected_occurrence_id' => $this->scheduleDate->id,
             ])
@@ -871,7 +871,7 @@ class PmExecutorTest extends TestCase
             ->forceFill(['note' => 'Periksa ulang'])
             ->save();
 
-        $this->actingAs($this->operator)->post($url, [
+        $this->actingAsPrime($this->operator)->post($url, [
             'execution_id' => $execution->id,
             'expected_revision' => 0,
             'execution_contextual' => [$item->id => [
@@ -887,7 +887,7 @@ class PmExecutorTest extends TestCase
         $this->assertNull($item->standard_note);
         $this->assertSame('none', $item->maintenance_state);
 
-        $this->actingAs($this->operator)->post($url, [
+        $this->actingAsPrime($this->operator)->post($url, [
             'execution_id' => $execution->id,
             'expected_revision' => $execution->fresh()->revision,
             'execution_contextual' => [$item->id => ['maintenance' => null]],
@@ -900,7 +900,7 @@ class PmExecutorTest extends TestCase
         $this->assertNull($item->standard_note);
         $this->assertSame($ngId, $item->actionResults()->where('action_category_snapshot', 'condition')->value('action_id_snapshot'));
 
-        $this->actingAs($this->operator)->post($url, [
+        $this->actingAsPrime($this->operator)->post($url, [
             'execution_id' => $execution->id,
             'expected_revision' => $execution->fresh()->revision,
             'execution_contextual' => [$item->id => ['condition_action_id' => $context['condition']->id]],
@@ -910,14 +910,14 @@ class PmExecutorTest extends TestCase
 
     public function test_executor_accepts_indonesian_decimal_commas_for_measured_values(): void
     {
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start")
             ->assertSessionHasNoErrors();
         $execution = PmExecution::query()->firstOrFail();
         $numberItemId = $this->itemIdFor($this->numberStandard);
         $rangeItemId = $this->itemIdFor($this->rangeStandard);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 'execution_id' => $execution->id,
                 'expected_revision' => 0,
@@ -937,7 +937,7 @@ class PmExecutorTest extends TestCase
         $this->startContextualExecution();
         config(['pm.executor_v2_enabled' => false]);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertRedirect(route('machines.show', $this->machine))
             ->assertSessionHas('flash_error');
@@ -951,7 +951,7 @@ class PmExecutorTest extends TestCase
         $ngId = PmAction::query()->where('action_label', 'RUSAK')->value('id');
         $url = "/pm/executor/{$this->machine->machine_code}/submit";
 
-        $this->actingAs($this->operator)->post($url, [
+        $this->actingAsPrime($this->operator)->post($url, [
             'execution_id' => $execution->id,
             'expected_revision' => 0,
             'execution_number' => [
@@ -974,7 +974,7 @@ class PmExecutorTest extends TestCase
         $execution = $context['execution'];
         $item = $context['item'];
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'execution_id' => $execution->id,
             'expected_revision' => 0,
             'execution_number' => [
@@ -1000,7 +1000,7 @@ class PmExecutorTest extends TestCase
             $this->itemIdFor($this->rangeStandard) => 120,
         ];
 
-        $this->actingAs($this->operator)->post($draftUrl, [
+        $this->actingAsPrime($this->operator)->post($draftUrl, [
             'execution_id' => $execution->id,
             'expected_revision' => 0,
             'execution_contextual' => [$item->id => [
@@ -1009,13 +1009,13 @@ class PmExecutorTest extends TestCase
             ]],
         ])->assertSessionHasNoErrors();
 
-        $this->actingAs($this->operator)->post($draftUrl, [
+        $this->actingAsPrime($this->operator)->post($draftUrl, [
             'execution_id' => $execution->id,
             'expected_revision' => $execution->fresh()->revision,
             'execution_contextual' => [$item->id => ['maintenance' => null]],
         ])->assertSessionHasNoErrors();
 
-        $this->actingAs($this->operator)->post($submitUrl, [
+        $this->actingAsPrime($this->operator)->post($submitUrl, [
             'execution_id' => $execution->id,
             'expected_revision' => $execution->fresh()->revision,
             'execution_number' => $numberValues,
@@ -1038,7 +1038,7 @@ class PmExecutorTest extends TestCase
         ];
         $submitUrl = "/pm/executor/{$this->machine->machine_code}/submit";
 
-        $this->actingAs($this->operator)->post($submitUrl, [
+        $this->actingAsPrime($this->operator)->post($submitUrl, [
             'execution_id' => $execution->id,
             'expected_revision' => 0,
             ...$numbers,
@@ -1046,7 +1046,7 @@ class PmExecutorTest extends TestCase
         $this->assertSame('in_progress', $execution->fresh()->status);
         $this->assertSame(0, $item->actionResults()->count());
 
-        $this->actingAs($this->operator)->post($submitUrl, [
+        $this->actingAsPrime($this->operator)->post($submitUrl, [
             'execution_id' => $execution->id,
             'expected_revision' => 0,
             ...$numbers,
@@ -1065,7 +1065,7 @@ class PmExecutorTest extends TestCase
         $execution = $context['execution'];
         $item = $context['item'];
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'execution_id' => $execution->id,
             'expected_revision' => 0,
             'execution_number' => [
@@ -1090,7 +1090,7 @@ class PmExecutorTest extends TestCase
         $item = $context['item'];
 
         $this->from("/pm/executor/{$this->machine->machine_code}")
-            ->actingAs($this->operator)
+            ->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 'execution_id' => $execution->id,
                 'expected_revision' => 0,
@@ -1120,7 +1120,7 @@ class PmExecutorTest extends TestCase
         $draftUrl = "/pm/executor/{$this->machine->machine_code}/draft";
 
         $this->from("/pm/executor/{$this->machine->machine_code}")
-            ->actingAs($this->operator)
+            ->actingAsPrime($this->operator)
             ->post($draftUrl, [
                 'execution_id' => $execution->id,
                 'expected_revision' => 0,
@@ -1137,7 +1137,7 @@ class PmExecutorTest extends TestCase
         $historyAfterDraft = DB::table('pm_execution_history')->where('pm_execution_id', $execution->id)->count();
 
         $this->from("/pm/executor/{$this->machine->machine_code}")
-            ->actingAs($this->operator)
+            ->actingAsPrime($this->operator)
             ->post($draftUrl, [
                 'execution_id' => $execution->id,
                 'expected_revision' => $revisionAfterDraft,
@@ -1158,7 +1158,7 @@ class PmExecutorTest extends TestCase
     {
         $context = $this->startMaintenanceOnlyContextualExecution();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'execution_id' => $context['execution']->id,
             'expected_revision' => 0,
             'execution_number' => [
@@ -1180,7 +1180,7 @@ class PmExecutorTest extends TestCase
     {
         $context = $this->startMaintenanceOnlyContextualExecution();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'execution_id' => $context['execution']->id,
             'expected_revision' => 0,
             'execution_number' => [
@@ -1204,7 +1204,7 @@ class PmExecutorTest extends TestCase
         $secondMaintenance = $context['maintenance_second'];
         $this->assertNotNull($secondMaintenance);
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'execution_id' => $execution->id,
             'expected_revision' => 0,
             'execution_number' => [
@@ -1248,7 +1248,7 @@ class PmExecutorTest extends TestCase
         ]);
         $base = ['execution_id' => $execution->id, 'expected_revision' => 0];
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             ...$base,
             'execution_contextual' => [$item->id => ['condition_action_id' => $context['condition']->id]],
         ])->assertSessionHasNoErrors();
@@ -1257,7 +1257,7 @@ class PmExecutorTest extends TestCase
             $this->itemIdFor($this->numberStandard) => '60,00',
             $this->itemIdFor($this->rangeStandard) => '120,00',
         ];
-        $this->actingAs($nextOperator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($nextOperator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'execution_id' => $execution->id,
             'expected_revision' => $execution->fresh()->revision,
             'execution_number' => $numbers,
@@ -1301,7 +1301,7 @@ class PmExecutorTest extends TestCase
             $conditionNg->id => ['position' => 2, 'semantic_code' => 'ng'],
             $maintenance->id => ['position' => 3, 'semantic_code' => null],
         ]);
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start", [
                 'expected_occurrence_id' => $this->scheduleDate->id,
             ])
@@ -1353,7 +1353,7 @@ class PmExecutorTest extends TestCase
             $conditionNg->id => ['position' => 3, 'semantic_code' => 'ng'],
         ]);
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/start", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/start", [
             'expected_occurrence_id' => $this->scheduleDate->id,
         ])->assertSessionHasNoErrors();
 
@@ -1364,7 +1364,7 @@ class PmExecutorTest extends TestCase
             ->firstOrFail();
 
         $this->from("/pm/executor/{$this->machine->machine_code}")
-            ->actingAs($this->operator)
+            ->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 'execution_id' => $execution->id,
                 'expected_revision' => $execution->revision,
@@ -1402,7 +1402,7 @@ class PmExecutorTest extends TestCase
             ],
         ];
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/submit", [
                 'execution_id' => $execution->id,
                 'expected_revision' => 0,
@@ -1444,7 +1444,7 @@ class PmExecutorTest extends TestCase
             $conditionNg->id => ['position' => 3, 'semantic_code' => 'ng'],
         ]);
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/start", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/start", [
             'expected_occurrence_id' => $this->scheduleDate->id,
         ])->assertSessionHasNoErrors();
 
@@ -1455,7 +1455,7 @@ class PmExecutorTest extends TestCase
             ->firstOrFail();
 
         $response = $this->from("/pm/executor/{$this->machine->machine_code}")
-            ->actingAs($this->operator)
+            ->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 'execution_id' => $execution->id,
                 'expected_revision' => $execution->revision,
@@ -1479,7 +1479,7 @@ class PmExecutorTest extends TestCase
         $execution = $context['execution'];
         $item = $context['item'];
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'execution_id' => $execution->id,
             'expected_revision' => 0,
             'execution_contextual' => [$item->id => ['maintenance' => null]],
@@ -1495,7 +1495,7 @@ class PmExecutorTest extends TestCase
         $revision = (int) $execution->revision;
 
         $this->from("/pm/executor/{$this->machine->machine_code}")
-            ->actingAs($this->operator)
+            ->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 'execution_id' => $execution->id + 1,
                 'expected_revision' => $revision,
@@ -1511,7 +1511,7 @@ class PmExecutorTest extends TestCase
     public function test_v2_start_rejects_stale_occurrence_identity(): void
     {
         $this->from("/pm/executor/{$this->machine->machine_code}")
-            ->actingAs($this->operator)
+            ->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start", [
                 'expected_occurrence_id' => $this->scheduleDate->id + 1,
             ])
@@ -1538,7 +1538,7 @@ class PmExecutorTest extends TestCase
         ];
 
         $this->from("/pm/executor/{$this->machine->machine_code}")
-            ->actingAs($this->operator)
+            ->actingAsPrime($this->operator)
             ->post($endpoint, [
                 ...$base,
                 'execution_contextual' => [
@@ -1553,7 +1553,7 @@ class PmExecutorTest extends TestCase
             ->assertSessionHasErrors("execution_contextual.{$item->id}");
 
         $this->from("/pm/executor/{$this->machine->machine_code}")
-            ->actingAs($this->operator)
+            ->actingAsPrime($this->operator)
             ->post($endpoint, [
                 ...$base,
                 'execution_contextual' => [
@@ -1573,7 +1573,7 @@ class PmExecutorTest extends TestCase
 
     public function test_v2_start_is_forbidden_to_admin(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->post("/pm/executor/{$this->machine->machine_code}/start", [
                 'expected_occurrence_id' => $this->scheduleDate->id,
             ])
@@ -1591,7 +1591,7 @@ class PmExecutorTest extends TestCase
         $draftUrl = "/pm/executor/{$this->machine->machine_code}/draft";
 
         foreach (['1.234', '1e3', 'NaN'] as $invalid) {
-            $this->actingAs($this->operator)
+            $this->actingAsPrime($this->operator)
                 ->post($draftUrl, [
                     'execution_id' => $execution->id,
                     'expected_revision' => (int) $execution->fresh()->revision,
@@ -1604,7 +1604,7 @@ class PmExecutorTest extends TestCase
 
         foreach ([[114.0, false], [190.0, false], [113.99, true], [190.01, true]] as [$value, $warning]) {
             $execution->refresh();
-            $this->actingAs($this->operator)
+            $this->actingAsPrime($this->operator)
                 ->post($draftUrl, [
                     'execution_id' => $execution->id,
                     'expected_revision' => (int) $execution->revision,
@@ -1616,7 +1616,7 @@ class PmExecutorTest extends TestCase
         }
 
         $execution->refresh();
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post($draftUrl, [
                 'execution_id' => $execution->id,
                 'expected_revision' => (int) $execution->revision,
@@ -1642,7 +1642,7 @@ class PmExecutorTest extends TestCase
         $filesBefore = Storage::disk('public')->files('pm-execution-media');
 
         // Kontrak part_v1: media Start V2 baru wajib membawa execution_part_id beku.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id,
                 'part_id' => $foreignPart->id,
@@ -1652,7 +1652,7 @@ class PmExecutorTest extends TestCase
             ->assertJsonPath('errors.execution_part_id.0', 'Pilih bagian mesin yang sesuai.');
         $this->assertSame($filesBefore, Storage::disk('public')->files('pm-execution-media'));
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id,
                 'execution_part_id' => (int) PmExecutionPart::query()->max('id') + 999,
@@ -1662,7 +1662,7 @@ class PmExecutorTest extends TestCase
             ->assertJsonPath('errors.execution_part_id.0', 'Bagian mesin tidak sesuai dengan pemeriksaan ini.');
         $this->assertSame($filesBefore, Storage::disk('public')->files('pm-execution-media'));
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id,
                 'execution_part_id' => $executionPartId,
@@ -1672,7 +1672,7 @@ class PmExecutorTest extends TestCase
             ->assertStatus(422)
             ->assertJsonPath('errors.execution_part_id.0', 'Pilih bagian mesin yang sesuai.');
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id,
                 'execution_part_id' => $executionPartId,
@@ -1703,7 +1703,7 @@ class PmExecutorTest extends TestCase
         ];
 
         foreach ($uploads as [$file, $fileType]) {
-            $this->actingAs($this->operator)
+            $this->actingAsPrime($this->operator)
                 ->postJson($uploadUrl, [
                     'execution_id' => $execution->id,
                     'execution_part_id' => $executionPartId,
@@ -1722,7 +1722,7 @@ class PmExecutorTest extends TestCase
         $this->assertSame([null, null, null, null], $partMedia->pluck('pm_execution_item_id')->all());
         $this->assertEqualsCanonicalizing(['photo', 'photo', 'video', 'video'], $partMedia->pluck('file_type')->all());
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->has('parts.0.standards.0.media', 0)
@@ -1732,7 +1732,7 @@ class PmExecutorTest extends TestCase
 
         $deleted = $partMedia->firstOrFail();
         $sibling = $partMedia->last();
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->deleteJson("/pm/executor/{$this->machine->machine_code}/media/{$deleted->id}", [
                 'execution_id' => $execution->id,
             ])
@@ -1751,7 +1751,7 @@ class PmExecutorTest extends TestCase
         $numberItem = $this->itemFor($execution, $this->numberStandard);
         $rangeItem = $this->itemFor($execution, $this->rangeStandard);
         $executionPartId = $this->executionPartIdFor($execution);
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
                 'execution_id' => $execution->id,
                 'execution_part_id' => $executionPartId,
@@ -1766,7 +1766,7 @@ class PmExecutorTest extends TestCase
             'execution_action' => [$actionItem->id => 'OK'],
             'execution_number' => [$numberItem->id => 60, $rangeItem->id => 120],
         ];
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 ...$answers,
                 'expected_revision' => (int) $execution->fresh()->revision,
@@ -1777,7 +1777,7 @@ class PmExecutorTest extends TestCase
         $this->assertSame($itemIdsBefore, $execution->items()->orderBy('id')->pluck('id')->all());
         $this->assertDatabaseHas('pm_execution_media', ['id' => $media->id, 'pm_execution_part_id' => $executionPartId]);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/submit", [
                 ...$answers,
                 'expected_revision' => (int) $execution->fresh()->revision,
@@ -1796,7 +1796,7 @@ class PmExecutorTest extends TestCase
         $numberItem = $this->itemFor($execution, $this->numberStandard);
         $rangeItem = $this->itemFor($execution, $this->rangeStandard);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/submit", [
                 'execution_id' => $execution->id,
                 'expected_revision' => (int) $execution->revision,
@@ -1812,7 +1812,7 @@ class PmExecutorTest extends TestCase
     public function test_start_pm_creates_in_progress_execution_without_result_side_effects(): void
     {
         // Start membekukan definisi checksheet tanpa menulis hasil operator.
-        $response = $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/start");
+        $response = $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/start");
 
         $response->assertRedirect("/pm/executor/{$this->machine->machine_code}");
 
@@ -1841,7 +1841,7 @@ class PmExecutorTest extends TestCase
 
         // Start kedua idempoten: tetap satu execution canonical, started_at tidak berubah.
         $firstStartedAt = $execution->started_at;
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start")
             ->assertRedirect("/pm/executor/{$this->machine->machine_code}");
 
@@ -1857,7 +1857,7 @@ class PmExecutorTest extends TestCase
         $this->rangeStandard->forceFill(['is_active' => false])->save();
 
         $response = $this->from("/pm/executor/{$this->machine->machine_code}")
-            ->actingAs($this->operator)
+            ->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start");
 
         $response->assertRedirect("/pm/executor/{$this->machine->machine_code}");
@@ -1886,7 +1886,7 @@ class PmExecutorTest extends TestCase
             $addOil->id => ['position' => 3],
         ]);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start")
             ->assertRedirect("/pm/executor/{$this->machine->machine_code}");
 
@@ -1914,10 +1914,10 @@ class PmExecutorTest extends TestCase
         $itemId = $this->itemIdFor($this->actionStandard);
         $changeOil->forceFill(['is_active' => false])->save();
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertSee('data-option-value="GANTI OLI"', false);
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 'expected_revision' => (int) $execution->revision,
                 'execution_action' => [$itemId => 'GANTI OLI'],
@@ -1939,7 +1939,7 @@ class PmExecutorTest extends TestCase
         $this->actionStandard->actions()->sync([$inactiveAction->id => ['position' => 1]]);
 
         $response = $this->from("/pm/executor/{$this->machine->machine_code}")
-            ->actingAs($this->operator)
+            ->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start");
 
         $response->assertRedirect("/pm/executor/{$this->machine->machine_code}");
@@ -1962,7 +1962,7 @@ class PmExecutorTest extends TestCase
         // BR-PM-EXEC-004: submit hanya menuliskan hasil pada execution yang sudah dimulai.
         $this->startCanonicalExecution();
 
-        $response = $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $response = $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'expected_revision' => 0,
             'execution_action' => [
                 $this->itemIdFor($this->actionStandard) => 'OK',
@@ -2017,7 +2017,7 @@ class PmExecutorTest extends TestCase
             'status' => 'scheduled',
         ]);
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'expected_revision' => 0,
             'execution_action' => [
                 $this->itemIdFor($this->actionStandard) => 'OK',
@@ -2042,7 +2042,7 @@ class PmExecutorTest extends TestCase
     {
         $this->startCanonicalExecution();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'expected_revision' => 0,
             'execution_action' => [
                 $this->itemIdFor($this->actionStandard) => 'OK',
@@ -2055,7 +2055,7 @@ class PmExecutorTest extends TestCase
 
         // Profil Operator kini Inertia; jadwal berikutnya dibuktikan lewat props,
         // bukan tanggal yang dirender Blade.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/machines/{$this->machine->machine_code}")
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -2077,7 +2077,7 @@ class PmExecutorTest extends TestCase
         $actionId = $this->itemIdFor($this->actionStandard);
 
         // Catatan Part historis ditulis lewat kontrak lama (Blade/legacy tetap sah).
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => 0,
             'execution_action' => [$actionId => 'OK'],
             'execution_number' => [$numberId => 60, $rangeId => 120],
@@ -2090,7 +2090,7 @@ class PmExecutorTest extends TestCase
         $partNoteHistory = $execution->history()->where('field_name', 'like', 'Catatan Part%')->count();
 
         // Payload gaya Vue: tanpa key part_notes sama sekali.
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->fresh()->revision,
             'execution_action' => [$actionId => 'OK'],
             'execution_number' => [$numberId => 60, $rangeId => 120],
@@ -2100,7 +2100,7 @@ class PmExecutorTest extends TestCase
         $this->assertSame('Catatan Part historis', PmExecutionItem::query()->findOrFail($rangeId)->note);
         $this->assertSame($partNoteHistory, $execution->history()->where('field_name', 'like', 'Catatan Part%')->count());
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'expected_revision' => (int) $execution->fresh()->revision,
             'execution_action' => [$actionId => 'OK'],
             'execution_number' => [$numberId => 60, $rangeId => 120],
@@ -2139,7 +2139,7 @@ class PmExecutorTest extends TestCase
         }
 
         // Payload gaya Vue: tanpa key part_notes, Catatan Standard dan contextual terkirim.
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'execution_id' => $execution->id,
             'expected_revision' => (int) $execution->fresh()->revision,
             'execution_number' => [$numberId => 60, $rangeId => 120],
@@ -2157,7 +2157,7 @@ class PmExecutorTest extends TestCase
         }
         $this->assertSame(0, $execution->history()->where('field_name', 'like', 'Catatan Part%')->count());
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'execution_id' => $execution->id,
             'expected_revision' => (int) $execution->fresh()->revision,
             'execution_number' => [$numberId => 60, $rangeId => 120],
@@ -2189,7 +2189,7 @@ class PmExecutorTest extends TestCase
         // Intent test ini adalah jalur previous lama, bukan Start part_v1 baru.
         $execution->forceFill(['notes_contract' => null])->save();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'execution_id' => $execution->id,
             'expected_revision' => 0,
             'part_notes' => [$this->part->id => 'Catatan Part baru'],
@@ -2203,7 +2203,7 @@ class PmExecutorTest extends TestCase
     {
         $this->startCanonicalExecution();
 
-        $uploadResponse = $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/media/upload", [
+        $uploadResponse = $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/media/upload", [
             'part_id' => $this->part->id,
             'part_note' => 'Foto kondisi aktual',
             'media_file' => UploadedFile::fake()->image('gearbox.jpg', 800, 600),
@@ -2215,7 +2215,7 @@ class PmExecutorTest extends TestCase
         Storage::disk('public')->assertExists($media->file_path);
         $this->assertNull($media->pm_execution_item_id);
 
-        $deleteResponse = $this->actingAs($this->operator)->delete("/pm/executor/{$this->machine->machine_code}/media/{$media->id}");
+        $deleteResponse = $this->actingAsPrime($this->operator)->delete("/pm/executor/{$this->machine->machine_code}/media/{$media->id}");
         $deleteResponse->assertRedirect("/pm/executor/{$this->machine->machine_code}");
 
         $this->assertDatabaseMissing('pm_execution_media', [
@@ -2260,7 +2260,7 @@ class PmExecutorTest extends TestCase
         // Mulai PM lebih dahulu; resolver memilih occurrence historis 2026-09-05.
         $this->startCanonicalExecution();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'expected_revision' => 0,
             'execution_action' => [
                 $this->itemIdFor($this->actionStandard) => 'OK',
@@ -2324,12 +2324,12 @@ class PmExecutorTest extends TestCase
             'status' => 'scheduled',
         ]);
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/start", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/start", [
             'expected_revision' => 0,
             'execution_action' => [$this->actionStandard->id => 'OK'],
             'execution_number' => [$this->numberStandard->id => 60, $this->rangeStandard->id => 120],
         ])->assertRedirect("/pm/executor/{$this->machine->machine_code}");
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'expected_revision' => 0,
             'execution_action' => [$this->itemIdFor($this->actionStandard) => 'OK'],
             'execution_number' => [$this->itemIdFor($this->numberStandard) => 60, $this->itemIdFor($this->rangeStandard) => 120],
@@ -2388,7 +2388,7 @@ class PmExecutorTest extends TestCase
 
         $this->startCanonicalExecution();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'expected_revision' => 0,
             'execution_action' => [$this->itemIdFor($this->actionStandard) => 'OK'],
             'execution_number' => [$this->itemIdFor($this->numberStandard) => 60, $this->itemIdFor($this->rangeStandard) => 120],
@@ -2439,7 +2439,7 @@ class PmExecutorTest extends TestCase
 
         $this->startCanonicalExecution();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'expected_revision' => 0,
             'execution_action' => [$this->itemIdFor($this->actionStandard) => 'OK'],
             'execution_number' => [$this->itemIdFor($this->numberStandard) => 60, $this->itemIdFor($this->rangeStandard) => 120],
@@ -2493,7 +2493,7 @@ class PmExecutorTest extends TestCase
 
         $this->startCanonicalExecution();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'expected_revision' => 0,
             'execution_action' => [$this->itemIdFor($this->actionStandard) => 'OK'],
             'execution_number' => [
@@ -2541,7 +2541,7 @@ class PmExecutorTest extends TestCase
 
         $this->startCanonicalExecution();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'expected_revision' => 0,
             'execution_action' => [$this->itemIdFor($this->actionStandard) => 'OK'],
             'execution_number' => [
@@ -2576,13 +2576,13 @@ class PmExecutorTest extends TestCase
         $this->startCanonicalExecution();
 
         $checksheet = PmChecksheet::query()->firstOrFail();
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch("/pm/master-checksheet/{$checksheet->id}/nonaktifkan")
             ->assertRedirect('/pm/master-checksheet');
 
         // Continuation tetap boleh disubmit, tetapi checksheet nonaktif otoritatif
         // mencegah materialisasi occurrence berikutnya.
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'expected_revision' => 0,
             'execution_action' => [$this->itemIdFor($this->actionStandard) => 'OK'],
             'execution_number' => [
@@ -2729,7 +2729,7 @@ class PmExecutorTest extends TestCase
         $historyCount = $execution->history()->count();
         $before = $execution->fresh();
 
-        $response = $this->actingAs($this->operator)->deleteJson(
+        $response = $this->actingAsPrime($this->operator)->deleteJson(
             "/pm/executor/{$this->machine->machine_code}/media/{$media->id}",
         );
 
@@ -2775,7 +2775,7 @@ class PmExecutorTest extends TestCase
         $historyCount = $execution->history()->count();
         $before = $execution->fresh();
 
-        $response = $this->actingAs($this->operator)->deleteJson(
+        $response = $this->actingAsPrime($this->operator)->deleteJson(
             "/pm/executor/{$this->machine->machine_code}/media/{$media->id}",
         );
 
@@ -2816,7 +2816,7 @@ class PmExecutorTest extends TestCase
         $before = $execution->fresh();
 
         // Permintaan tanpa Accept: application/json → jalur redirect + flash_error.
-        $response = $this->actingAs($this->operator)
+        $response = $this->actingAsPrime($this->operator)
             ->delete("/pm/executor/{$this->machine->machine_code}/media/{$media->id}");
 
         $response->assertRedirect("/pm/executor/{$this->machine->machine_code}");
@@ -2862,7 +2862,7 @@ class PmExecutorTest extends TestCase
         $before = $execution->fresh();
 
         // Permintaan tanpa Accept: application/json → jalur redirect + flash_error.
-        $response = $this->actingAs($this->operator)
+        $response = $this->actingAsPrime($this->operator)
             ->delete("/pm/executor/{$this->machine->machine_code}/media/{$media->id}");
 
         $response->assertRedirect("/pm/executor/{$this->machine->machine_code}");
@@ -2899,10 +2899,10 @@ class PmExecutorTest extends TestCase
 
         $this->delete("/pm/executor/{$this->machine->machine_code}/media/{$media->id}")
             ->assertRedirect('/login');
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/executor/{$this->machine->machine_code}/media/{$media->id}")
             ->assertRedirect('/403');
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->delete("/pm/executor/{$otherMachine->machine_code}/media/{$media->id}")
             ->assertNotFound();
 
@@ -3234,13 +3234,13 @@ class PmExecutorTest extends TestCase
     public function test_s1_all_entry_points_use_same_canonical_execution(): void
     {
         // Entry point 1: Mulai PM (HTTP) membuat execution canonical.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start")
             ->assertRedirect("/pm/executor/{$this->machine->machine_code}");
         $started = PmExecution::query()->firstOrFail();
 
         // Entry point 2: Simpan Draft memutasi execution yang sama.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 'expected_revision' => (int) $started->revision,
                 'execution_action' => [$this->itemIdFor($this->actionStandard) => 'OK'],
@@ -3251,7 +3251,7 @@ class PmExecutorTest extends TestCase
         $this->assertSame(1, PmExecution::query()->count());
 
         // Entry point 3: media upload terikat pada execution yang sama.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/media/upload", [
                 'part_id' => $this->part->id,
                 'part_note' => 'Foto draft S1-04',
@@ -3529,7 +3529,7 @@ class PmExecutorTest extends TestCase
      */
     private function startCanonicalExecution(): PmExecution
     {
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start")
             ->assertRedirect("/pm/executor/{$this->machine->machine_code}");
 
@@ -3557,7 +3557,7 @@ class PmExecutorTest extends TestCase
         $this->actionStandard->forceFill(['standard_name' => 'Kondisi Gearbox (baru)', 'is_active' => false])->save();
 
         // Executor harus tetap menampilkan definisi beku (bukan master).
-        $response = $this->actingAs($this->operator)
+        $response = $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}");
         $response->assertOk();
         $response->assertSee('Kondisi Gearbox', false);
@@ -3567,7 +3567,7 @@ class PmExecutorTest extends TestCase
 
         // Draft memakai kunci item execution, bukan standard master. Semua
         // standard beku wajib tetap dikirim karena is_required berasal dari snapshot.
-        $response = $this->actingAs($this->operator)
+        $response = $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 'expected_revision' => (int) $execution->revision,
                 'execution_action' => [$itemIdAction => 'OK'],
@@ -3591,7 +3591,7 @@ class PmExecutorTest extends TestCase
         $this->actionStandard->delete();
         $this->numberStandard->delete();
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/submit", [
                 'expected_revision' => (int) $execution->fresh()->revision,
                 'execution_action' => [$itemIdAction => 'OK'],
@@ -3625,7 +3625,7 @@ class PmExecutorTest extends TestCase
         ])->save();
 
         // Value di luar pilihan beku ditolak walau ada di master baru.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 'expected_revision' => (int) $execution->revision,
                 'execution_action' => [$itemIdAction => 'DITUNDA'],
@@ -3633,14 +3633,14 @@ class PmExecutorTest extends TestCase
             ->assertSessionHasErrors();
 
         // Required beku diperiksa saat Submit, bukan saat Draft disimpan.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/submit", [
                 'expected_revision' => (int) $execution->revision,
             ])
             ->assertSessionHasErrors();
 
         // Pilihan beku diterima pada Draft meski nomor wajib belum dikirim.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 'expected_revision' => (int) $execution->revision,
                 'execution_action' => [$itemIdAction => 'OK'],
@@ -3684,7 +3684,7 @@ class PmExecutorTest extends TestCase
             'is_required_snapshot' => false,
         ]);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 'expected_revision' => (int) $execution->revision,
                 'execution_number' => [$foreignItem->id => 50],
@@ -3703,7 +3703,7 @@ class PmExecutorTest extends TestCase
         $idsBefore = PmExecutionItem::query()->where('pm_execution_id', $execution->id)->orderBy('id')->pluck('id')->all();
         $this->assertCount(3, $idsBefore);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 'expected_revision' => (int) $execution->revision,
                 'execution_action' => [$idsBefore[0] => 'GANTI'],
@@ -3711,7 +3711,7 @@ class PmExecutorTest extends TestCase
             ])
             ->assertRedirect("/pm/executor/{$this->machine->machine_code}");
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/submit", [
                 'expected_revision' => (int) $execution->fresh()->revision,
                 'execution_action' => [$idsBefore[0] => 'OK'],
@@ -3737,20 +3737,20 @@ class PmExecutorTest extends TestCase
         $this->actionStandard->actions()->sync([$newAction->id => ['position' => 1]]);
         $this->actionStandard->forceFill(['action_options' => ['DITUNDA']])->save();
 
-        $response = $this->actingAs($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
+        $response = $this->actingAsPrime($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
         $response->assertOk();
         $response->assertSee('data-option-value="OK"', false);
         $response->assertDontSee('data-option-value="DITUNDA"', false);
 
         // Pilihan beku tetap satu-satunya yang valid.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 'expected_revision' => (int) $execution->revision,
                 'execution_action' => [$itemIdAction => 'DITUNDA'],
             ])
             ->assertSessionHasErrors();
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 'expected_revision' => (int) $execution->revision,
                 'execution_action' => [$itemIdAction => 'REPAIR'],
@@ -3774,12 +3774,12 @@ class PmExecutorTest extends TestCase
             'is_active' => true,
         ]);
 
-        $response = $this->actingAs($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
+        $response = $this->actingAsPrime($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
         $response->assertOk();
         $response->assertDontSee('Standard Baru Setelah Start', false);
 
         // Submit hanya menuntut tiga definisi beku.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/submit", [
                 'expected_revision' => (int) $execution->revision,
                 'execution_action' => [$this->itemIdFor($this->actionStandard) => 'OK'],
@@ -3794,7 +3794,7 @@ class PmExecutorTest extends TestCase
     {
         $execution = $this->startCanonicalExecution();
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/media/upload", [
                 'part_id' => $this->part->id,
                 'part_note' => 'Foto snapshot',
@@ -3841,7 +3841,7 @@ class PmExecutorTest extends TestCase
     public function test_s1_authorization_unchanged(): void
     {
         // Admin cannot start
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->post("/pm/executor/{$this->machine->machine_code}/start", [
                 'execution_action' => [$this->actionStandard->id => 'OK'],
                 'execution_number' => [
@@ -3862,7 +3862,7 @@ class PmExecutorTest extends TestCase
         // BR-PM-EXEC-004: Start membuat execution canonical; submit menuliskan hasilnya.
         $this->startCanonicalExecution();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'expected_revision' => 0,
             'execution_action' => [$this->itemIdFor($this->actionStandard) => 'OK'],
             'execution_number' => [
@@ -3964,7 +3964,7 @@ class PmExecutorTest extends TestCase
         $actionItem = PmExecutionItem::query()->findOrFail($this->itemIdFor($this->actionStandard));
         $actionItem->forceFill(['action_value' => ' ok '])->save();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->revision,
             'execution_number' => [$this->itemIdFor($this->numberStandard) => 60],
         ])->assertSessionHasNoErrors();
@@ -3984,7 +3984,7 @@ class PmExecutorTest extends TestCase
         $actionItem = PmExecutionItem::query()->findOrFail($this->itemIdFor($this->actionStandard));
         $actionItem->forceFill(['action_value' => 'OK'])->save();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'expected_revision' => (int) $execution->revision,
             'execution_number' => [
                 $this->itemIdFor($this->numberStandard) => 60,
@@ -4007,7 +4007,7 @@ class PmExecutorTest extends TestCase
         $actionItem->forceFill(['action_value' => 'OK'])->save();
         $this->actionStandard->update(['action_options' => ['STALE']]);
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->revision,
             'execution_action' => [$actionItem->id => ['LUBRICATION', 'TAMBAH, OLI']],
         ])->assertSessionHasNoErrors();
@@ -4034,7 +4034,7 @@ class PmExecutorTest extends TestCase
         $actionItem = PmExecutionItem::query()->findOrFail($this->itemIdFor($this->actionStandard));
         $actionItem->forceFill(['action_value' => 'OK'])->save();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->revision,
             'execution_clear' => [$actionItem->id => 1],
         ])->assertSessionHasNoErrors();
@@ -4056,7 +4056,7 @@ class PmExecutorTest extends TestCase
             'action_value' => 'OK',
         ])->save();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->revision,
             'execution_number' => [$this->itemIdFor($this->numberStandard) => 60],
         ])->assertSessionHasNoErrors();
@@ -4066,7 +4066,7 @@ class PmExecutorTest extends TestCase
         $this->assertSame([], $context['parts'][0]['items'][0]['selected_action_values']);
 
         $revision = (int) $execution->fresh()->revision;
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => $revision,
             'execution_action' => [$actionItem->id => ['OK']],
         ])->assertSessionHasErrors();
@@ -4086,7 +4086,7 @@ class PmExecutorTest extends TestCase
             'action_value' => 'OK',
         ])->save();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->revision,
             'execution_action' => [$actionItem->id => ['NG']],
         ])->assertSessionHasNoErrors();
@@ -4108,7 +4108,7 @@ class PmExecutorTest extends TestCase
         $execution = $this->startCanonicalExecution();
         $itemId = $this->itemIdFor($this->actionStandard);
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->revision,
             'execution_action' => [$itemId => ['LUBRIKASI', 'TAMBAH OLI']],
             'execution_number' => [$this->itemIdFor($this->numberStandard) => 10],
@@ -4116,7 +4116,7 @@ class PmExecutorTest extends TestCase
 
         PmExecutionItem::query()->findOrFail($itemId)->forceFill(['action_value' => 'STALE'])->save();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->fresh()->revision,
             'execution_number' => [$this->itemIdFor($this->numberStandard) => 12],
         ])->assertSessionHasNoErrors();
@@ -4135,12 +4135,12 @@ class PmExecutorTest extends TestCase
         $this->actionStandard->update(['selection_mode' => 'multiple']);
         $execution = $this->startCanonicalExecution();
         $itemId = $this->itemIdFor($this->actionStandard);
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->revision,
             'execution_action' => [$itemId => ['OK']],
         ])->assertSessionHasNoErrors();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->fresh()->revision,
             'part_notes' => [$this->part->id => 'Diperiksa ulang'],
         ])->assertSessionHasNoErrors();
@@ -4159,7 +4159,7 @@ class PmExecutorTest extends TestCase
         $itemId = $this->itemIdFor($this->actionStandard);
 
         foreach ([[], ['UNKNOWN'], ['OK', ' ok ']] as $invalid) {
-            $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+            $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 'expected_revision' => (int) $execution->revision,
                 'execution_action' => [$itemId => $invalid],
             ])->assertSessionHasErrors();
@@ -4173,7 +4173,7 @@ class PmExecutorTest extends TestCase
         $this->actionStandard->update(['selection_mode' => 'multiple']);
         $execution = $this->startCanonicalExecution();
         $itemId = $this->itemIdFor($this->actionStandard);
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->revision,
             'execution_action' => [$itemId => ['OK', 'GANTI']],
             'execution_number' => [
@@ -4184,7 +4184,7 @@ class PmExecutorTest extends TestCase
 
         $revision = (int) $execution->fresh()->revision;
         $historyCount = $execution->history()->count();
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'expected_revision' => $revision,
             'execution_clear' => [$itemId => 1],
             'execution_number' => [$this->itemIdFor($this->numberStandard) => 70],
@@ -4199,7 +4199,7 @@ class PmExecutorTest extends TestCase
         $this->assertSame($historyCount, $execution->history()->count());
         $this->assertDatabaseMissing('notifications', ['notification_type' => 'pm_waiting_review', 'related_id' => $execution->id]);
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/submit", [
             'expected_revision' => $revision,
         ])->assertSessionHasNoErrors();
         $this->assertSame('waiting_review', $execution->fresh()->status);
@@ -4211,13 +4211,13 @@ class PmExecutorTest extends TestCase
         $actionId = $this->itemIdFor($this->actionStandard);
         $numberId = $this->itemIdFor($this->numberStandard);
         $rangeId = $this->itemIdFor($this->rangeStandard);
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->revision,
             'execution_action' => [$actionId => 'OK'],
             'execution_number' => [$numberId => 60, $rangeId => 120],
         ])->assertSessionHasNoErrors();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->fresh()->revision,
             'execution_number' => [$rangeId => ''],
         ])->assertSessionHasNoErrors();
@@ -4225,7 +4225,7 @@ class PmExecutorTest extends TestCase
         $this->assertSame('60.00', PmExecutionItem::query()->findOrFail($numberId)->number_value);
         $this->assertNull(PmExecutionItem::query()->findOrFail($rangeId)->number_value);
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->fresh()->revision,
             'execution_action' => [$actionId => ''],
             'execution_number' => [$numberId => '', $rangeId => 125],
@@ -4234,7 +4234,7 @@ class PmExecutorTest extends TestCase
         $this->assertNull(PmExecutionItem::query()->findOrFail($numberId)->number_value);
         $this->assertSame('125.00', PmExecutionItem::query()->findOrFail($rangeId)->number_value);
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->fresh()->revision,
             'execution_action' => [$actionId => 'GANTI'],
         ])->assertSessionHasNoErrors();
@@ -4247,11 +4247,11 @@ class PmExecutorTest extends TestCase
         $execution = $this->startCanonicalExecution();
         $itemId = $this->itemIdFor($this->actionStandard);
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->revision,
             'execution_action' => [$itemId => ['OK', 'GANTI']],
         ])->assertSessionHasNoErrors();
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->fresh()->revision,
             'execution_clear' => [$itemId => 1],
         ])->assertSessionHasNoErrors();
@@ -4262,7 +4262,7 @@ class PmExecutorTest extends TestCase
         $this->assertSame('["OK","GANTI"]', $change->old_value);
         $this->assertNull($change->new_value);
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->fresh()->revision,
             'execution_action' => [$itemId => ['REPAIR']],
         ])->assertSessionHasNoErrors();
@@ -4276,7 +4276,7 @@ class PmExecutorTest extends TestCase
         $execution = $this->startCanonicalExecution();
         $itemId = $this->itemIdFor($this->actionStandard);
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->revision,
             'execution_action' => [$itemId => 'OK'],
         ])->assertSessionHasErrors();
@@ -4296,12 +4296,12 @@ class PmExecutorTest extends TestCase
         $item = PmExecutionItem::query()->findOrFail($itemId);
         $item->forceFill(['action_options_snapshot' => ['Ok', 'TAMBAH OLI', 'LUBRIKASI']])->save();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->revision,
             'execution_action' => [$itemId => ['OK']],
         ])->assertSessionHasNoErrors();
 
-        $response = $this->actingAs($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
+        $response = $this->actingAsPrime($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
 
         $response->assertOk();
         $body = (string) $response->getContent();
@@ -4330,7 +4330,7 @@ class PmExecutorTest extends TestCase
             'updated_at' => now(),
         ]);
 
-        $response = $this->actingAs($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
+        $response = $this->actingAsPrime($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
 
         $response->assertOk();
         $body = (string) $response->getContent();
@@ -4347,12 +4347,12 @@ class PmExecutorTest extends TestCase
         $execution = $this->startCanonicalExecution();
         $itemId = $this->itemIdFor($this->actionStandard);
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->revision,
             'execution_action' => [$itemId => ['OK', 'LUBRIKASI']],
         ])->assertSessionHasNoErrors();
 
-        $response = $this->actingAs($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
+        $response = $this->actingAsPrime($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
 
         $response->assertOk();
         $body = (string) $response->getContent();
@@ -4375,7 +4375,7 @@ class PmExecutorTest extends TestCase
         $this->startCanonicalExecution();
         $itemId = $this->itemIdFor($this->actionStandard);
 
-        $response = $this->actingAs($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
+        $response = $this->actingAsPrime($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
 
         $response->assertOk();
         $body = (string) $response->getContent();
@@ -4396,7 +4396,7 @@ class PmExecutorTest extends TestCase
         $itemId = $this->itemIdFor($this->actionStandard);
         PmExecutionItem::query()->findOrFail($itemId)->forceFill(['action_value' => 'OK'])->save();
 
-        $response = $this->actingAs($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
+        $response = $this->actingAsPrime($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
 
         $response->assertOk();
         $response->assertSeeHtml('Hasil tersimpan (mode lama): OK');
@@ -4412,12 +4412,12 @@ class PmExecutorTest extends TestCase
         $execution = $this->startCanonicalExecution();
         $itemId = $this->itemIdFor($this->actionStandard);
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->revision,
             'execution_action' => [$itemId => 'OK'],
         ])->assertSessionHasNoErrors();
 
-        $response = $this->actingAs($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
+        $response = $this->actingAsPrime($this->operator)->get("/pm/executor/{$this->machine->machine_code}");
 
         $response->assertOk();
         $body = (string) $response->getContent();
@@ -4434,7 +4434,7 @@ class PmExecutorTest extends TestCase
         $execution = $this->startCanonicalExecution();
         $itemId = $this->itemIdFor($this->actionStandard);
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->revision,
             'execution_action' => [$itemId => ['OK']],
         ])->assertSessionHasErrors();
@@ -4450,7 +4450,7 @@ class PmExecutorTest extends TestCase
             'action_options' => ['OK', ' ok ', 'NG'],
         ]);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start")
             ->assertSessionHasErrors('machine');
 
@@ -4468,7 +4468,7 @@ class PmExecutorTest extends TestCase
         $this->actionStandard->actions()->attach($ok->id, ['position' => 1]);
         $this->actionStandard->actions()->attach($duplicate->id, ['position' => 2]);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start")
             ->assertSessionHasErrors(['machine' => 'Mode Pilih Banyak memerlukan pilihan Action dengan label unik.']);
 
@@ -4591,7 +4591,7 @@ class PmExecutorTest extends TestCase
         $context = app(PmExecutionService::class)->getExecutorContext($this->machine);
         $this->assertSame('single', $context['parts'][0]['items'][0]['selection_mode']);
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->revision,
             'execution_action' => [$this->actionStandard->id => 'OK'],
         ])->assertSessionHasNoErrors();
@@ -4616,7 +4616,7 @@ class PmExecutorTest extends TestCase
             'started_at' => now(),
         ]);
         $this->scheduleDate->update(['status' => 'in_progress']);
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->revision,
             'execution_action' => [$this->actionStandard->id => 'OK'],
             'execution_number' => [
@@ -4625,7 +4625,7 @@ class PmExecutorTest extends TestCase
             ],
         ])->assertSessionHasNoErrors();
 
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/draft", [
             'expected_revision' => (int) $execution->fresh()->revision,
             'execution_number' => [$this->numberStandard->id => 61],
         ])->assertSessionHasNoErrors();
@@ -5044,7 +5044,7 @@ class PmExecutorTest extends TestCase
     public function test_s1_media_upload_route_uses_same_canonical_execution_and_owned_part(): void
     {
         $started = app(PmExecutionService::class)->startExecutionOnly($this->s1Request(), $this->machine, $this->operator);
-        $this->actingAs($this->operator)->post("/pm/executor/{$this->machine->machine_code}/media/upload", [
+        $this->actingAsPrime($this->operator)->post("/pm/executor/{$this->machine->machine_code}/media/upload", [
             'part_id' => $this->part->id,
             'part_note' => 'Foto via route produksi',
             'media_file' => UploadedFile::fake()->image('canonical.jpg', 640, 480),
@@ -5085,7 +5085,7 @@ class PmExecutorTest extends TestCase
         ]);
         $filesBefore = Storage::disk('public')->files('pm-execution-media');
 
-        $this->actingAs($this->operator)->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
+        $this->actingAsPrime($this->operator)->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
             'part_id' => $otherPart->id,
             'part_note' => 'Part salah occurrence',
             'media_file' => UploadedFile::fake()->image('cross.jpg', 640, 480),
@@ -5105,7 +5105,7 @@ class PmExecutorTest extends TestCase
         $missingPartId = (int) PmChecksheetPart::query()->max('id') + 999;
         $filesBefore = Storage::disk('public')->files('pm-execution-media');
 
-        $this->actingAs($this->operator)->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
+        $this->actingAsPrime($this->operator)->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
             'part_id' => $missingPartId,
             'part_note' => 'Part tidak ada',
             'media_file' => UploadedFile::fake()->image('missing.jpg', 640, 480),
@@ -5241,11 +5241,11 @@ class PmExecutorTest extends TestCase
         // Retirement mengakhiri era schedule pada transaksi yang sama.
         $this->assertSame('ended', PmSchedule::query()->findOrFail($this->scheduleDate->pm_schedule_id)->lifecycle_status);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertOk();
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/submit", [
                 'expected_revision' => 0,
                 'execution_action' => [$this->itemIdFor($this->actionStandard) => 'OK'],
@@ -5276,12 +5276,12 @@ class PmExecutorTest extends TestCase
         $this->bindSessionRequest();
         app(MachineLifecycleService::class)->transition($this->machine, 'retired');
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertRedirect("/machines/{$this->machine->machine_code}")
             ->assertSessionHas('flash_error', 'Mesin nonaktif. PM Executor tidak dapat dibuka.');
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start", [
                 'expected_revision' => 0,
                 'execution_action' => [$this->actionStandard->id => 'OK'],
@@ -5314,7 +5314,7 @@ class PmExecutorTest extends TestCase
         $this->bindSessionRequest();
         app(MachineLifecycleService::class)->transition($this->machine, 'retired');
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertRedirect("/machines/{$this->machine->machine_code}");
     }
@@ -5338,7 +5338,7 @@ class PmExecutorTest extends TestCase
         $this->bindSessionRequest();
         app(MachineLifecycleService::class)->transition($this->machine, 'retired');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertRedirect('/403');
     }

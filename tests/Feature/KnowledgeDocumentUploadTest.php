@@ -22,7 +22,7 @@ class KnowledgeDocumentUploadTest extends TestCase
         $admin = User::factory()->create(['role' => 'admin', 'is_active' => true, 'manage_ai' => true]);
         $content = "%PDF-1.4\nSynthetic FNC-01 content\n";
 
-        $this->actingAs($admin)->post(route('knowledge-documents.store'), [
+        $this->actingAsPrime($admin)->post(route('knowledge-documents.store'), [
             'title' => 'FNC-01 SOP',
             'version' => '1.0',
             'document' => UploadedFile::fake()->createWithContent('fnc-01-manual.pdf', $content),
@@ -51,10 +51,10 @@ class KnowledgeDocumentUploadTest extends TestCase
     public function test_ordinary_admin_operator_and_guest_are_denied(): void
     {
         $ordinaryAdmin = User::factory()->create(['role' => 'admin', 'is_active' => true, 'manage_ai' => false]);
-        $this->actingAs($ordinaryAdmin)->get(route('knowledge-documents.index'))->assertForbidden();
+        $this->actingAsPrime($ordinaryAdmin)->get(route('knowledge-documents.index'))->assertForbidden();
 
         $operator = User::factory()->create(['role' => 'operator', 'is_active' => true, 'manage_ai' => true]);
-        $this->actingAs($operator)->get(route('knowledge-documents.index'))->assertRedirect(route('forbidden'));
+        $this->actingAsPrime($operator)->get(route('knowledge-documents.index'))->assertRedirect(route('forbidden'));
 
         auth()->logout();
         $this->get(route('knowledge-documents.index'))->assertRedirect(route('login'));
@@ -66,7 +66,7 @@ class KnowledgeDocumentUploadTest extends TestCase
         Queue::fake();
         $ordinaryAdmin = User::factory()->create(['role' => 'admin', 'is_active' => true, 'manage_ai' => false]);
 
-        $this->actingAs($ordinaryAdmin)->post(route('knowledge-documents.store'), [
+        $this->actingAsPrime($ordinaryAdmin)->post(route('knowledge-documents.store'), [
             'title' => 'Tidak boleh',
             'version' => '1.0',
             'document' => UploadedFile::fake()->createWithContent('blocked.pdf', "%PDF-1.4\nx\n"),
@@ -82,7 +82,7 @@ class KnowledgeDocumentUploadTest extends TestCase
         Storage::fake('local');
         Queue::fake();
         $admin = User::factory()->create(['role' => 'admin', 'is_active' => true, 'manage_ai' => true]);
-        $this->actingAs($admin);
+        $this->actingAsPrime($admin);
 
         $this->post(route('knowledge-documents.store'), [
             'title' => 'Bukan PDF',
@@ -106,7 +106,7 @@ class KnowledgeDocumentUploadTest extends TestCase
         Storage::fake('local');
         Queue::fake();
         $admin = User::factory()->create(['role' => 'admin', 'is_active' => true, 'manage_ai' => true]);
-        $this->actingAs($admin);
+        $this->actingAsPrime($admin);
         $upload = fn (string $title, string $version, string $filename, string $content) => $this->post(route('knowledge-documents.store'), [
             'title' => $title,
             'version' => $version,

@@ -42,7 +42,7 @@ class MasterLokasiTest extends TestCase
 
     public function test_admin_can_view_master_lokasi_page(): void
     {
-        $response = $this->actingAs($this->admin)->get('/pm/master-lokasi');
+        $response = $this->actingAsPrime($this->admin)->get('/pm/master-lokasi');
 
         $response->assertOk();
         $response->assertSee('Master Lokasi');
@@ -58,7 +58,7 @@ class MasterLokasiTest extends TestCase
             'login_at' => now(),
         ]);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get('/pm/master-lokasi')
             ->assertRedirect('/403');
 
@@ -70,7 +70,7 @@ class MasterLokasiTest extends TestCase
 
     public function test_admin_can_create_location_and_activity_is_logged(): void
     {
-        $response = $this->actingAs($this->admin)->post('/pm/master-lokasi', [
+        $response = $this->actingAsPrime($this->admin)->post('/pm/master-lokasi', [
             'location_code' => 'loc-new',
             'location_name' => 'Gedung Baru',
             'description' => 'Gudang ekspedisi baru',
@@ -102,7 +102,7 @@ class MasterLokasiTest extends TestCase
             'is_active' => true,
         ]);
 
-        $response = $this->actingAs($this->admin)->put("/pm/master-lokasi/{$location->id}", [
+        $response = $this->actingAsPrime($this->admin)->put("/pm/master-lokasi/{$location->id}", [
             'location_code' => 'LOC-01A',
             'location_name' => 'Gedung A Utara',
             'description' => 'Deskripsi baru',
@@ -141,7 +141,7 @@ class MasterLokasiTest extends TestCase
             'is_active' => false,
         ]);
 
-        $response = $this->actingAs($this->admin)->get('/pm/master-lokasi?search=OFF&status=inactive');
+        $response = $this->actingAsPrime($this->admin)->get('/pm/master-lokasi?search=OFF&status=inactive');
 
         $response->assertOk();
         $response->assertSee('LOC-OFF');
@@ -159,7 +159,7 @@ class MasterLokasiTest extends TestCase
             ]);
         }
 
-        $response = $this->actingAs($this->admin)->get('/pm/master-lokasi');
+        $response = $this->actingAsPrime($this->admin)->get('/pm/master-lokasi');
 
         $response->assertOk();
         $response->assertSee('Menampilkan 1-10 dari total 11 data');
@@ -174,7 +174,7 @@ class MasterLokasiTest extends TestCase
             'is_active' => true,
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch("/pm/master-lokasi/{$location->id}/nonaktifkan")
             ->assertRedirect('/pm/master-lokasi');
 
@@ -183,7 +183,7 @@ class MasterLokasiTest extends TestCase
             'is_active' => false,
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch("/pm/master-lokasi/{$location->id}/aktifkan")
             ->assertRedirect('/pm/master-lokasi');
 
@@ -209,7 +209,7 @@ class MasterLokasiTest extends TestCase
             'is_active' => false,
         ]);
 
-        $response = $this->actingAs($this->admin)->delete("/pm/master-lokasi/{$location->id}");
+        $response = $this->actingAsPrime($this->admin)->delete("/pm/master-lokasi/{$location->id}");
 
         $response->assertRedirect('/pm/master-lokasi');
         $response->assertSessionHas('flash_success', 'Lokasi berhasil dihapus permanen.');
@@ -239,7 +239,7 @@ class MasterLokasiTest extends TestCase
             'is_active' => true,
         ]);
 
-        $response = $this->actingAs($this->admin)->delete("/pm/master-lokasi/{$location->id}");
+        $response = $this->actingAsPrime($this->admin)->delete("/pm/master-lokasi/{$location->id}");
 
         $response->assertRedirect('/pm/master-lokasi');
         $response->assertSessionHas('flash_error');

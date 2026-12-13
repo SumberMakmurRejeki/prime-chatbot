@@ -131,9 +131,9 @@ class BreakdownReviewTest extends TestCase
 
     public function test_only_admin_can_access_breakdown_review_routes(): void
     {
-        $this->actingAs($this->admin)->get('/breakdown/review')->assertOk();
+        $this->actingAsPrime($this->admin)->get('/breakdown/review')->assertOk();
 
-        $this->actingAs($this->operator)->get('/breakdown/review')->assertRedirect('/403');
+        $this->actingAsPrime($this->operator)->get('/breakdown/review')->assertRedirect('/403');
 
         $guestSession = GuestSession::query()->create([
             'guest_name' => 'Guest Prime',
@@ -149,7 +149,7 @@ class BreakdownReviewTest extends TestCase
 
     public function test_list_displays_open_and_closed_breakdown(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/breakdown/review')
             ->assertOk()
             ->assertSee('BRK-20260522-01')
@@ -158,13 +158,13 @@ class BreakdownReviewTest extends TestCase
 
     public function test_search_and_filter_status_work(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/breakdown/review?search=Sealing')
             ->assertOk()
             ->assertSee('BRK-20260521-04')
             ->assertDontSee('BRK-20260522-01');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/breakdown/review?status=open')
             ->assertOk()
             ->assertSee('BRK-20260522-01')
@@ -173,13 +173,13 @@ class BreakdownReviewTest extends TestCase
 
     public function test_detail_open_and_closed_views_show_expected_data(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get("/breakdown/review/{$this->openBreakdown->id}")
             ->assertOk()
             ->assertSee('Vibration high and abnormal noise.')
             ->assertSee('Breakdown belum ditutup');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get("/breakdown/review/{$this->closedBreakdown->id}")
             ->assertOk()
             ->assertSee('Heater element burnt out.')
@@ -188,7 +188,7 @@ class BreakdownReviewTest extends TestCase
 
     public function test_admin_can_edit_breakdown_and_history_is_recorded(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->put("/breakdown/review/{$this->openBreakdown->id}", [
                 'status' => 'closed',
                 'problem' => 'Vibration critical at high RPM.',
@@ -218,7 +218,7 @@ class BreakdownReviewTest extends TestCase
 
     public function test_change_note_is_required_for_edit(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->from("/breakdown/review/{$this->openBreakdown->id}/edit")
             ->put("/breakdown/review/{$this->openBreakdown->id}", [
                 'status' => 'open',
@@ -292,7 +292,7 @@ class BreakdownReviewTest extends TestCase
         $this->assertTrue(Storage::disk('public')->exists($openMediaPath));
 
         // Attempt DELETE
-        $response = $this->actingAs($this->admin)
+        $response = $this->actingAsPrime($this->admin)
             ->delete("/breakdown/review/{$this->openBreakdown->id}");
 
         // Assert rejection with redirect
@@ -388,7 +388,7 @@ class BreakdownReviewTest extends TestCase
         $this->assertTrue(Storage::disk('public')->exists($closedMediaPath));
 
         // Attempt DELETE
-        $response = $this->actingAs($this->admin)
+        $response = $this->actingAsPrime($this->admin)
             ->delete("/breakdown/review/{$this->closedBreakdown->id}");
 
         // Assert rejection with redirect
@@ -446,7 +446,7 @@ class BreakdownReviewTest extends TestCase
      */
     public function test_operator_cannot_delete_breakdown(): void
     {
-        $response = $this->actingAs($this->operator)
+        $response = $this->actingAsPrime($this->operator)
             ->delete("/breakdown/review/{$this->openBreakdown->id}");
 
         // Assert redirect (operator not authorized, middleware redirects)
@@ -473,7 +473,7 @@ class BreakdownReviewTest extends TestCase
             'change_note' => 'Test edit after protection',
         ];
 
-        $response = $this->actingAs($this->admin)
+        $response = $this->actingAsPrime($this->admin)
             ->put("/breakdown/review/{$this->openBreakdown->id}", $updatePayload);
 
         $response->assertRedirect("/breakdown/review/{$this->openBreakdown->id}");
@@ -500,7 +500,7 @@ class BreakdownReviewTest extends TestCase
      */
     public function test_admin_can_view_closed_breakdown(): void
     {
-        $response = $this->actingAs($this->admin)
+        $response = $this->actingAsPrime($this->admin)
             ->get("/breakdown/review/{$this->closedBreakdown->id}");
 
         $response->assertOk();
@@ -508,4 +508,3 @@ class BreakdownReviewTest extends TestCase
         $response->assertViewHas('breakdown.id', $this->closedBreakdown->id);
     }
 }
-

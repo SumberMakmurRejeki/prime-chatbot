@@ -38,7 +38,7 @@ class AiProviderLifecycleTest extends TestCase
 
     public function test_provider_purpose_cannot_change_after_a_test_attempt_has_started(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $revision = $configuration->revisions()->firstOrFail();
         $revision->forceFill([
@@ -58,7 +58,7 @@ class AiProviderLifecycleTest extends TestCase
     public function test_test_connection_records_only_safe_exact_revision_result_then_allows_activation_and_restore(): void
     {
         $secret = 'test-secret-value';
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload(['credential' => $secret]))->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload(['credential' => $secret]))->assertRedirect();
 
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $revision = $configuration->revisions()->firstOrFail();
@@ -82,7 +82,7 @@ class AiProviderLifecycleTest extends TestCase
 
     public function test_restore_consumes_previous_pointer_and_rejects_stale_expected_pointers(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $first = $configuration->revisions()->firstOrFail();
         $first->forceFill(['test_state' => 'passed', 'test_attempt_id' => 'attempt-first', 'test_started_at' => now(), 'tested_at' => now()])->save();
@@ -111,7 +111,7 @@ class AiProviderLifecycleTest extends TestCase
 
     public function test_activation_rejects_wrong_provider_and_untested_revisions(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload(['display_name' => 'One']))->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload(['display_name' => 'One']))->assertRedirect();
         $first = AiProviderConfiguration::query()->firstOrFail();
         $revision = $first->revisions()->firstOrFail();
 
@@ -124,12 +124,12 @@ class AiProviderLifecycleTest extends TestCase
 
     public function test_lifecycle_actions_retain_existing_admin_ai_authorization_boundary(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $revision = $configuration->revisions()->firstOrFail();
 
         $admin = User::factory()->create(['role' => 'admin', 'is_active' => true, 'manage_ai' => false]);
-        $this->actingAs($admin)->post('/settings/ai/providers/'.$configuration->id.'/revisions/'.$revision->id.'/test')->assertForbidden();
+        $this->actingAsPrime($admin)->post('/settings/ai/providers/'.$configuration->id.'/revisions/'.$revision->id.'/test')->assertForbidden();
         $this->assertSame('untested', $revision->fresh()->test_state);
     }
 
@@ -142,7 +142,7 @@ class AiProviderLifecycleTest extends TestCase
                 ->push(['choices' => [['index' => 0, 'message' => ['role' => 'assistant', 'content' => null], 'finish_reason' => 'content_filter']]]),
         ]);
         $this->app->instance(AiEndpointPinner::class, new AiEndpointPinner(static fn (string $host): array => ['93.184.216.34']));
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $revision = $configuration->revisions()->firstOrFail();
 
@@ -165,7 +165,7 @@ class AiProviderLifecycleTest extends TestCase
             ]),
         ]);
         $this->app->instance(AiEndpointPinner::class, new AiEndpointPinner(static fn (string $host): array => ['93.184.216.34']));
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload([
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload([
             'purpose' => 'embedding',
             'model_id' => 'vendor/embed-model',
         ]))->assertRedirect();
@@ -198,7 +198,7 @@ class AiProviderLifecycleTest extends TestCase
         Http::preventStrayRequests();
         Http::fake(['provider.example.test/v1/chat/completions' => Http::response($body, $status)]);
         $this->app->instance(AiEndpointPinner::class, new AiEndpointPinner(static fn (string $host): array => ['93.184.216.34']));
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $revision = $configuration->revisions()->firstOrFail();
 
@@ -228,7 +228,7 @@ class AiProviderLifecycleTest extends TestCase
         Http::preventStrayRequests();
         Http::fake(['provider.example.test/v1/chat/completions' => Http::response('<html>not json</html>', 200)]);
         $this->app->instance(AiEndpointPinner::class, new AiEndpointPinner(static fn (string $host): array => ['93.184.216.34']));
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $revision = $configuration->revisions()->firstOrFail();
 
@@ -251,7 +251,7 @@ class AiProviderLifecycleTest extends TestCase
         Http::preventStrayRequests();
         Http::fake(fn () => throw new ConnectionException('cURL error 7: Failed to connect with test-secret-value'));
         $this->app->instance(AiEndpointPinner::class, new AiEndpointPinner(static fn (string $host): array => ['93.184.216.34']));
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $revision = $configuration->revisions()->firstOrFail();
 
@@ -277,7 +277,7 @@ class AiProviderLifecycleTest extends TestCase
         ]);
         $this->app->instance(AiEndpointPinner::class, new AiEndpointPinner(static fn (string $host): array => ['93.184.216.34']));
 
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $revision = $configuration->revisions()->firstOrFail();
 
@@ -341,7 +341,7 @@ class AiProviderLifecycleTest extends TestCase
 
     public function test_stale_probe_completion_cannot_overwrite_newer_attempt(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $revision = $configuration->revisions()->firstOrFail();
         $revision->forceFill(['test_state' => 'testing', 'test_attempt_id' => 'new-attempt', 'test_started_at' => now()])->save();
@@ -357,7 +357,7 @@ class AiProviderLifecycleTest extends TestCase
 
     public function test_superseded_test_completion_flashes_dedicated_message_and_changes_nothing(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $revision = $configuration->revisions()->firstOrFail();
 
@@ -389,7 +389,7 @@ class AiProviderLifecycleTest extends TestCase
         ]);
         $this->app->instance(AiEndpointPinner::class, new AiEndpointPinner(static fn (string $host): array => ['93.184.216.34']));
 
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $first = $configuration->revisions()->firstOrFail();
         $this->post('/settings/ai/providers/'.$configuration->id.'/revisions/'.$first->id.'/test')->assertRedirect();
@@ -432,7 +432,7 @@ class AiProviderLifecycleTest extends TestCase
 
     public function test_index_renders_safe_failure_label_for_failed_revision(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $revision = $configuration->revisions()->firstOrFail();
         $revision->forceFill([
@@ -459,7 +459,7 @@ class AiProviderLifecycleTest extends TestCase
         ]);
         $this->app->instance(AiEndpointPinner::class, new AiEndpointPinner(static fn (string $host): array => ['93.184.216.34']));
 
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload([
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload([
             'purpose' => 'embedding',
             'model_id' => 'vendor/embed-model',
         ]))->assertRedirect();
@@ -494,7 +494,7 @@ class AiProviderLifecycleTest extends TestCase
 
     public function test_activation_is_idempotent_for_older_passed_evidence_and_rejects_disabled_or_interrupted_attempts(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $revision = $configuration->revisions()->firstOrFail();
         $revision->forceFill([
@@ -529,7 +529,7 @@ class AiProviderLifecycleTest extends TestCase
 
     public function test_activation_preserves_older_previous_known_good_when_outgoing_active_is_failed(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $first = $configuration->revisions()->firstOrFail();
         $first->forceFill(['test_state' => 'passed', 'test_attempt_id' => 'attempt-first', 'test_started_at' => now()->subMinutes(5), 'tested_at' => now()->subMinutes(5)])->save();
@@ -552,7 +552,7 @@ class AiProviderLifecycleTest extends TestCase
 
     public function test_restore_rejects_retested_failed_previous_without_changing_pointers(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $first = $configuration->revisions()->firstOrFail();
         $first->forceFill(['test_state' => 'passed', 'test_attempt_id' => 'attempt-first', 'test_started_at' => now(), 'tested_at' => now()])->save();
@@ -582,7 +582,7 @@ class AiProviderLifecycleTest extends TestCase
 
     public function test_guest_and_operator_cannot_drive_lifecycle_actions(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $revision = $configuration->revisions()->firstOrFail();
         $testUrl = '/settings/ai/providers/'.$configuration->id.'/revisions/'.$revision->id.'/test';
@@ -591,9 +591,9 @@ class AiProviderLifecycleTest extends TestCase
         $this->post($testUrl)->assertRedirect('/login');
 
         $operator = User::factory()->create(['role' => 'operator', 'is_active' => true, 'manage_ai' => false]);
-        $this->actingAs($operator)->post($testUrl)->assertRedirect('/403');
-        $this->actingAs($operator)->post('/settings/ai/providers/'.$configuration->id.'/revisions/'.$revision->id.'/activate')->assertRedirect('/403');
-        $this->actingAs($operator)->post('/settings/ai/providers/'.$configuration->id.'/restore', [
+        $this->actingAsPrime($operator)->post($testUrl)->assertRedirect('/403');
+        $this->actingAsPrime($operator)->post('/settings/ai/providers/'.$configuration->id.'/revisions/'.$revision->id.'/activate')->assertRedirect('/403');
+        $this->actingAsPrime($operator)->post('/settings/ai/providers/'.$configuration->id.'/restore', [
             'expected_active_revision_id' => $revision->id,
             'expected_previous_revision_id' => $revision->id,
         ])->assertRedirect('/403');

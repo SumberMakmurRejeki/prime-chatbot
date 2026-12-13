@@ -24,7 +24,7 @@ class DashboardMonitoringTest extends TestCase
     {
         $admin = $this->createAdmin();
 
-        $this->actingAs($admin)->get('/dashboard')->assertOk()->assertInertia(fn (Assert $page) => $page
+        $this->actingAsPrime($admin)->get('/dashboard')->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Dashboard')
             ->where('dateRange.start', now()->startOfMonth()->toDateString())
             ->where('dateRange.end', now()->toDateString()));
@@ -34,7 +34,7 @@ class DashboardMonitoringTest extends TestCase
     {
         $admin = $this->createAdmin();
 
-        $response = $this->actingAs($admin)->get('/dashboard?start_date=2026-06-10&end_date=2026-06-01');
+        $response = $this->actingAsPrime($admin)->get('/dashboard?start_date=2026-06-10&end_date=2026-06-01');
 
         $response->assertRedirect();
         $response->assertSessionHasErrors('end_date');
@@ -204,7 +204,7 @@ class DashboardMonitoringTest extends TestCase
             'downtime_minutes' => null,
         ]);
 
-        $response = $this->actingAs($admin)->get('/dashboard?start_date=2026-06-01&end_date=2026-06-30');
+        $response = $this->actingAsPrime($admin)->get('/dashboard?start_date=2026-06-01&end_date=2026-06-30');
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Dashboard')
@@ -265,7 +265,7 @@ class DashboardMonitoringTest extends TestCase
             ]);
         }
 
-        $response = $this->actingAs($admin)->get('/dashboard?start_date='.now()->startOfMonth()->toDateString().'&end_date='.now()->endOfMonth()->toDateString());
+        $response = $this->actingAsPrime($admin)->get('/dashboard?start_date='.now()->startOfMonth()->toDateString().'&end_date='.now()->endOfMonth()->toDateString());
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Dashboard')

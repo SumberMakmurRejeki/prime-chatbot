@@ -33,7 +33,7 @@ class KnowledgeDocumentStatusTest extends TestCase
             ], $state));
         }
 
-        $response = $this->actingAs($manager)->getJson(route('knowledge-documents.status', ['page' => 1]))
+        $response = $this->actingAsPrime($manager)->getJson(route('knowledge-documents.status', ['page' => 1]))
             ->assertOk()
             ->assertJsonPath('has_active_processing', true)
             ->assertJsonCount(5, 'documents');
@@ -69,20 +69,20 @@ class KnowledgeDocumentStatusTest extends TestCase
         ]);
         KnowledgeDocument::factory()->create(['status' => 'processing', 'is_published' => false, 'created_at' => now()->subDays(2), 'updated_at' => now()->subDays(2)]);
 
-        $this->actingAs($manager)->getJson(route('knowledge-documents.status', ['page' => 2]))
+        $this->actingAsPrime($manager)->getJson(route('knowledge-documents.status', ['page' => 2]))
             ->assertOk()
             ->assertJsonCount(1, 'documents')
             ->assertJsonPath('documents.0.status', 'processing')
             ->assertJsonPath('has_active_processing', true);
 
         // Halaman 1 tidak memuat baris processing, jadi flag tidak boleh aktif hanya karena halaman lain masih memproses.
-        $this->actingAs($manager)->getJson(route('knowledge-documents.status', ['page' => 1]))
+        $this->actingAsPrime($manager)->getJson(route('knowledge-documents.status', ['page' => 1]))
             ->assertOk()
             ->assertJsonPath('has_active_processing', false);
 
         KnowledgeDocument::query()->where('status', 'processing')->delete();
 
-        $this->actingAs($manager)->getJson(route('knowledge-documents.status', ['page' => 2]))
+        $this->actingAsPrime($manager)->getJson(route('knowledge-documents.status', ['page' => 2]))
             ->assertOk()
             ->assertJsonCount(0, 'documents')
             ->assertJsonPath('has_active_processing', false);
@@ -91,10 +91,10 @@ class KnowledgeDocumentStatusTest extends TestCase
     public function test_status_endpoint_denies_non_manager_admin_operator_and_guest(): void
     {
         $ordinaryAdmin = User::factory()->create(['role' => 'admin', 'is_active' => true, 'manage_ai' => false]);
-        $this->actingAs($ordinaryAdmin)->getJson(route('knowledge-documents.status'))->assertForbidden();
+        $this->actingAsPrime($ordinaryAdmin)->getJson(route('knowledge-documents.status'))->assertForbidden();
 
         $operator = User::factory()->create(['role' => 'operator', 'is_active' => true, 'manage_ai' => true]);
-        $this->actingAs($operator)->get(route('knowledge-documents.status'))->assertRedirect(route('forbidden'));
+        $this->actingAsPrime($operator)->get(route('knowledge-documents.status'))->assertRedirect(route('forbidden'));
 
         auth()->logout();
         $this->get(route('knowledge-documents.status'))->assertRedirect(route('login'));

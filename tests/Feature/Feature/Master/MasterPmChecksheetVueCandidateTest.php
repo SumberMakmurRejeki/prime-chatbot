@@ -40,14 +40,14 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         $admin = $this->createUser('admin');
         $operator = $this->createUser('operator');
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->get(route('master-checksheet.vue-candidate.create'))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Master/Checksheet/Form')
                 ->where('isEdit', false));
 
-        $this->actingAs($operator)
+        $this->actingAsPrime($operator)
             ->get(route('master-checksheet.vue-candidate.create'))
             ->assertRedirect('/403');
     }
@@ -65,7 +65,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'operational_from' => '2026-06-01',
         ]);
 
-        $this->actingAs($operator)
+        $this->actingAsPrime($operator)
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
                 'checksheet_name' => 'Operator must not update',
@@ -85,7 +85,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         $admin = $this->createUser('admin');
 
         $this->followingRedirects()
-            ->actingAs($admin)
+            ->actingAsPrime($admin)
             ->from(route('master-checksheet.vue-candidate.create'))
             ->post(route('master-checksheet.vue-candidate.store'), [
                 'checksheet_code' => 'candidate-invalid',
@@ -114,7 +114,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         ]);
 
         $this->followingRedirects()
-            ->actingAs($admin)
+            ->actingAsPrime($admin)
             ->from(route('master-checksheet.vue-candidate.edit', $checksheet->id))
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => 'CANDIDATE-UPDATE',
@@ -140,7 +140,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         $secondAction = PmAction::query()->create(['action_label' => 'CHECK CANDIDATE B', 'is_active' => true]);
         $payload = $this->validPayload($machine, [$firstAction->id, $secondAction->id]);
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->post(route('master-checksheet.vue-candidate.store'), [
                 'checksheet_code' => 'CANDIDATE-ACTION',
                 'checksheet_name' => 'Candidate action checksheet',
@@ -162,7 +162,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             ->pluck('pm_action_id', 'position')
             ->all());
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->get(route('master-checksheet.vue-candidate.edit', $checksheet->id))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -175,7 +175,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         $payload['standards']['candidate-part'][0]['action_ids'] = [(string) $secondAction->id, (string) $firstAction->id];
         $payload['standards']['candidate-part'][0]['selection_mode'] = 'single';
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
                 'checksheet_name' => 'Candidate action checksheet revised',
@@ -217,7 +217,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             ['id' => $bergetar->id, 'semantic_code' => 'ng'],
         ]);
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->post(route('master-checksheet.vue-candidate.store'), [
                 'checksheet_code' => 'CANDIDATE-CONTEXT',
                 'checksheet_name' => 'Contextual condition checksheet',
@@ -241,7 +241,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             ->mapWithKeys(fn ($row): array => [(int) $row->position => [(int) $row->pm_action_id, $row->semantic_code]])
             ->all());
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->get(route('master-checksheet.vue-candidate.edit', $checksheet->id))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -260,7 +260,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             ['id' => $bergetar->id, 'semantic_code' => 'ok'],
         ];
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
                 'checksheet_name' => $checksheet->checksheet_name,
@@ -303,7 +303,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         ];
 
         foreach ($cases as $case => $members) {
-            $response = $this->actingAs($admin)
+            $response = $this->actingAsPrime($admin)
                 ->post(route('master-checksheet.vue-candidate.store'), [
                     'checksheet_code' => 'CANDIDATE-REJECT-'.$case,
                     'checksheet_name' => 'Rejected '.$case,
@@ -343,7 +343,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             unset($standard['action_members']);
             $payload['standards']['candidate-part'][0] = [...$standard, ...$fields];
 
-            $this->actingAs($admin)
+            $this->actingAsPrime($admin)
                 ->post(route('master-checksheet.vue-candidate.store'), [
                     'checksheet_code' => 'CANDIDATE-CRAFTED-'.$case,
                     'checksheet_name' => 'Crafted '.$case,
@@ -372,7 +372,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         ];
         $payload = $this->contextualPayload($machine, $members);
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->post(route('master-checksheet.vue-candidate.store'), [
                 'checksheet_code' => 'CANDIDATE-DUPLICATE-ID',
                 'checksheet_name' => 'Contextual condition checksheet',
@@ -388,7 +388,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         $firstRow = [...$payload['standards']['candidate-part'][0], 'id' => $standard->id];
         $secondRow = [...$payload['standards']['candidate-part'][0], 'id' => (string) $standard->id, 'name' => 'Kondisi Pompa Duplikat'];
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
                 'checksheet_name' => 'Repeated identity attempt',
@@ -423,7 +423,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         $payload = $this->contextualPayload($machine, $members);
 
         foreach (['CANDIDATE-OWNER', 'CANDIDATE-FOREIGN'] as $code) {
-            $this->actingAs($admin)
+            $this->actingAsPrime($admin)
                 ->post(route('master-checksheet.vue-candidate.store'), [
                     'checksheet_code' => $code,
                     'checksheet_name' => 'Contextual '.$code,
@@ -442,7 +442,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             ->firstOrFail();
         $foreignRow = [...$payload['standards']['candidate-part'][0], 'id' => $foreignStandard->id, 'name' => 'Kondisi Pompa'];
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->put(route('master-checksheet.vue-candidate.update', $ownerChecksheet->id), [
                 'checksheet_code' => $ownerChecksheet->checksheet_code,
                 'checksheet_name' => 'Foreign identity attempt',
@@ -470,7 +470,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'is_active' => true,
         ];
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->put(route('master-checksheet.vue-candidate.update', $ownerChecksheet->id), [
                 'checksheet_code' => $ownerChecksheet->checksheet_code,
                 'checksheet_name' => 'Multiple new standards',
@@ -499,7 +499,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             ['id' => $bergetar->id, 'semantic_code' => 'ng'],
         ];
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->post(route('master-checksheet.vue-candidate.store'), [
                 'checksheet_code' => 'CANDIDATE-LEGACY-GUARD',
                 'checksheet_name' => 'Contextual condition checksheet',
@@ -525,7 +525,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'schedule' => ['frequency_type' => 'daily', 'weekly_days' => [], 'monthly_day' => null, 'operational_from' => '2026-05-21'],
         ];
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->put(route('master-checksheet.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
                 'checksheet_name' => 'Legacy overwrite attempt',
@@ -534,7 +534,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             ])
             ->assertSessionHasErrors('wizard_payload.standards');
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
                 'checksheet_name' => 'Candidate legacy attempt',
@@ -560,7 +560,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         $action = PmAction::query()->create(['action_label' => 'CHECK LEGACY', 'category' => PmAction::CATEGORY_MAINTENANCE]);
         $payload = $this->validPayload($machine, [$action->id]);
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->post(route('master-checksheet.vue-candidate.store'), [
                 'checksheet_code' => 'CANDIDATE-LEGACY-WORKFLOW',
                 'checksheet_name' => 'Legacy workflow checksheet',
@@ -572,7 +572,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
 
         $checksheet = PmChecksheet::query()->where('checksheet_code', 'CANDIDATE-LEGACY-WORKFLOW')->firstOrFail();
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->put(route('master-checksheet.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
                 'checksheet_name' => 'Legacy workflow revised',
@@ -605,7 +605,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         $payload['standards']['candidate-part'][0]['id'] = $standard->id;
         $payload['standards']['candidate-part'][0]['name'] = 'Kondisi Pompa Nonaktif';
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
                 'checksheet_name' => $checksheet->checksheet_name,
@@ -629,7 +629,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         $removalPayload['standards']['candidate-part'][0]['id'] = $standard->id;
         $removalPayload['standards']['candidate-part'][0]['name'] = 'Kondisi Pompa Nonaktif';
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
                 'checksheet_name' => $checksheet->checksheet_name,
@@ -680,7 +680,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             $payload['standards']['candidate-part'][0]['id'] = $standard->id;
             $payload['standards']['candidate-part'][0]['name'] = 'Kondisi Pompa '.$case;
 
-            $this->actingAs($admin)
+            $this->actingAsPrime($admin)
                 ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                     'checksheet_code' => $checksheet->checksheet_code,
                     'checksheet_name' => 'Rejected '.$case,
@@ -708,7 +708,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         ]);
         $payload['standards']['candidate-part'][0]['name'] = 'Tindakan Pompa';
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->post(route('master-checksheet.vue-candidate.store'), [
                 'checksheet_code' => 'CANDIDATE-MAINTENANCE-ONLY',
                 'checksheet_name' => 'Maintenance only checksheet',
@@ -740,7 +740,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         ]);
         $payload['standards']['candidate-part'][0]['name'] = 'Semua Action nonaktif';
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->post(route('master-checksheet.vue-candidate.store'), [
                 'checksheet_code' => 'EXISTING-CONTEXTUAL',
                 'checksheet_name' => 'Existing checksheet',
@@ -756,7 +756,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         $second->forceFill(['is_active' => false])->save();
         $payload['standards']['candidate-part'][0]['id'] = $standard->id;
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->from(route('master-checksheet.vue-candidate.edit', $checksheet->id))
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
@@ -787,7 +787,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         ]);
         $payload['standards']['candidate-part'][0]['name'] = 'Maintenance campuran';
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->post(route('master-checksheet.vue-candidate.store'), [
                 'checksheet_code' => 'EXISTING-CONTEXTUAL-VALID',
                 'checksheet_name' => 'Existing checksheet valid',
@@ -802,7 +802,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         $kept->forceFill(['is_active' => false])->save();
         $payload['standards']['candidate-part'][0]['id'] = $standard->id;
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
                 'checksheet_name' => $checksheet->checksheet_name,
@@ -831,7 +831,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         ]);
         $payload['standards']['candidate-part'][0]['name'] = 'Maintenance race';
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->post(route('master-checksheet.vue-candidate.store'), [
                 'checksheet_code' => 'MAINTENANCE-RACE',
                 'checksheet_name' => 'Maintenance race checksheet',
@@ -855,7 +855,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             }
         });
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
                 'checksheet_name' => $checksheet->checksheet_name,
@@ -884,7 +884,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         ]);
         $payload['standards']['candidate-part'][0]['name'] = 'Maintenance service guard';
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->post(route('master-checksheet.vue-candidate.store'), [
                 'checksheet_code' => 'MAINTENANCE-SERVICE-GUARD',
                 'checksheet_name' => 'Service guard checksheet',
@@ -941,7 +941,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         ]);
         $payload['standards']['candidate-part'][0]['name'] = 'Kondisi dan Tindakan';
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->post(route('master-checksheet.vue-candidate.store'), [
                 'checksheet_code' => 'CANDIDATE-MIXED',
                 'checksheet_name' => 'Mixed contextual checksheet',
@@ -991,7 +991,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             $payload = $this->contextualPayload($machine, $members);
             $payload['standards']['candidate-part'][0]['name'] = 'Tolak '.$case;
 
-            $this->actingAs($admin)
+            $this->actingAsPrime($admin)
                 ->from(route('master-checksheet.vue-candidate.create'))
                 ->post(route('master-checksheet.vue-candidate.store'), [
                     'checksheet_code' => $code,
@@ -1024,7 +1024,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'schedule' => ['frequency_type' => 'daily', 'weekly_days' => [], 'monthly_day' => null, 'operational_from' => '2026-05-21'],
         ];
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->post(route('master-checksheet.vue-candidate.store'), [
                 'checksheet_code' => 'CANDIDATE-NUMERIC',
                 'checksheet_name' => 'Numeric boundaries checksheet',
@@ -1051,7 +1051,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         $payload['standards']['numeric-part'][0]['name'] = 'Range tidak valid';
         $payload['standards']['numeric-part'] = [$payload['standards']['numeric-part'][0]];
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->from(route('master-checksheet.vue-candidate.create'))
             ->post(route('master-checksheet.vue-candidate.store'), [
                 'checksheet_code' => 'CANDIDATE-NUMERIC-INVALID',
@@ -1099,7 +1099,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             ['id' => $rusak->id, 'semantic_code' => 'ng'],
         ];
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->post(route('master-checksheet.vue-candidate.store'), [
                 'checksheet_code' => 'CANDIDATE-INACTIVE-MEMBER',
                 'checksheet_name' => 'Contextual condition checksheet',
@@ -1112,7 +1112,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         $checksheet = PmChecksheet::query()->where('checksheet_code', 'CANDIDATE-INACTIVE-MEMBER')->firstOrFail();
         $standard = PmChecksheetStandard::query()->where('standard_name', 'Kondisi Pompa')->firstOrFail();
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->patch(route('master-checksheet.actions.deactivate', $rusak->id))
             ->assertRedirect();
         $this->assertFalse($rusak->fresh()->is_active);
@@ -1187,7 +1187,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'operational_from' => $firstSchedule->operational_from,
         ]);
 
-        $response = $this->actingAs($admin)
+        $response = $this->actingAsPrime($admin)
             ->from(route('master-checksheet.vue-candidate.edit', $checksheet->id))
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
@@ -1250,7 +1250,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         ];
         $payload['standards']['candidate-schedule-part-second'] = $payload['standards']['candidate-schedule-part'];
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
                 'checksheet_name' => 'Preserved assignments update',
@@ -1277,7 +1277,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'operational_from' => '2026-07-01',
         ]);
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->from(route('master-checksheet.vue-candidate.edit', $checksheet->id))
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
@@ -1308,14 +1308,14 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'operational_from' => '2026-07-01',
         ]);
 
-        $preview = $this->actingAs($admin)
+        $preview = $this->actingAsPrime($admin)
             ->postJson(route('master-checksheet.preview-schedule-update', $checksheet->id), [
                 'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
             ])
             ->assertOk()
             ->json();
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->postJson(route('master-checksheet.apply-schedule-update', $checksheet->id), [
                 'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
                 'token' => $preview['token'],
@@ -1326,7 +1326,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
 
         $this->assertSame('daily', $schedule->fresh()->frequency_type);
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
                 'checksheet_name' => 'Applied schedule update',
@@ -1365,7 +1365,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'operational_from' => '2026-06-01',
         ]);
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
                 'checksheet_name' => 'Unchanged schedule save',
@@ -1452,13 +1452,13 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'operational_from' => '2026-06-01',
         ]);
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->get(route('master-checksheet.vue-candidate.edit', $checksheet->id))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->where('payload.selected_machine_ids', [$machine->id]));
 
-        $response = $this->actingAs($admin)
+        $response = $this->actingAsPrime($admin)
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
                 'checksheet_name' => 'Updated with assigned inactive machine',
@@ -1506,7 +1506,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         $this->travelTo(Carbon::parse('2026-02-28 00:00:00', 'Asia/Jakarta'));
         $admin = $this->createUser('admin');
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->postJson(route('master-checksheet.vue-candidate.preview-schedule-dates'), [
                 'wizard_payload' => [
                     'frequency_type' => 'monthly',
@@ -1535,7 +1535,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'operational_from' => '2026-07-01',
         ]);
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->postJson(route('master-checksheet.vue-candidate.preview-schedule-update', $checksheet->id), [
                 'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
             ])
@@ -1592,7 +1592,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             }
         });
 
-        $response = $this->actingAs($admin)
+        $response = $this->actingAsPrime($admin)
             ->from(route('master-checksheet.vue-candidate.edit', $checksheet->id))
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
@@ -1646,7 +1646,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             ],
         ];
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->from(route('master-checksheet.vue-candidate.edit', $checksheet->id))
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
@@ -1723,7 +1723,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             ->map(static fn (object $row): array => (array) $row)
             ->all();
 
-        $response = $this->actingAs($admin)
+        $response = $this->actingAsPrime($admin)
             ->from(route('master-checksheet.vue-candidate.edit', $checksheet->id))
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
@@ -1779,7 +1779,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             ];
         });
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
                 'checksheet_name' => 'Atomic candidate update',
@@ -1878,7 +1878,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'is_active' => true,
         ]];
 
-        $preview = $this->actingAs($admin)
+        $preview = $this->actingAsPrime($admin)
             ->postJson(route('master-checksheet.vue-candidate.preview-schedule-update', $checksheet->id), [
                 'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
             ])
@@ -1904,7 +1904,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'is_required' => true,
             'is_active' => true,
         ]];
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->postJson(route('master-checksheet.vue-candidate.apply-schedule-update', $checksheet->id), $this->candidateApplyRequestBody(
                 $checksheet,
                 $stalePayload,
@@ -1924,7 +1924,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'machine_id' => $otherMachine->id,
         ]);
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->postJson(route('master-checksheet.vue-candidate.apply-schedule-update', $checksheet->id), $this->candidateApplyRequestBody(
                 $checksheet,
                 $payload,
@@ -1992,7 +1992,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         ]);
         $wizardPayloadJson = json_encode($wizardPayload, JSON_THROW_ON_ERROR);
 
-        $preview = $this->actingAs($admin)
+        $preview = $this->actingAsPrime($admin)
             ->postJson(route('master-checksheet.vue-candidate.preview-schedule-update', $checksheet->id), [
                 'wizard_payload' => $wizardPayloadJson,
             ])
@@ -2011,7 +2011,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'wizardPayload' => $wizardPayloadJson,
             'token' => $preview['token'],
         ]);
-        $response = $this->actingAs($admin)->call(
+        $response = $this->actingAsPrime($admin)->call(
             'POST',
             route('master-checksheet.vue-candidate.apply-schedule-update', $checksheet->id),
             [],
@@ -2058,7 +2058,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         ]);
         $wizardPayloadJson = json_encode($wizardPayload, JSON_THROW_ON_ERROR);
 
-        $preview = $this->actingAs($admin)
+        $preview = $this->actingAsPrime($admin)
             ->postJson(route('master-checksheet.vue-candidate.preview-schedule-update', $checksheet->id), [
                 'wizard_payload' => $wizardPayloadJson,
             ])
@@ -2083,7 +2083,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'wizardPayload' => $stalePayloadJson,
             'token' => $preview['token'],
         ]);
-        $response = $this->actingAs($admin)->call(
+        $response = $this->actingAsPrime($admin)->call(
             'POST',
             route('master-checksheet.vue-candidate.apply-schedule-update', $checksheet->id),
             [],
@@ -2148,7 +2148,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'operational_from' => '2026-07-01',
         ]);
 
-        $preview = $this->actingAs($admin)
+        $preview = $this->actingAsPrime($admin)
             ->postJson(route('master-checksheet.vue-candidate.preview-schedule-update', $checksheet->id), [
                 'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
             ])
@@ -2165,7 +2165,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             ]));
         $this->app->instance(PmChecksheetService::class, $checksheetService);
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->postJson(route('master-checksheet.vue-candidate.apply-schedule-update', $checksheet->id), $this->candidateApplyRequestBody(
                 $checksheet,
                 $payload,
@@ -2220,7 +2220,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             $payload['standards'][$partKey] = $payload['standards']['candidate-schedule-part'];
         }
 
-        $preview = $this->actingAs($admin)->postJson(
+        $preview = $this->actingAsPrime($admin)->postJson(
             route('master-checksheet.vue-candidate.preview-schedule-update', $checksheet->id),
             ['wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR)],
         )->assertOk()->json();
@@ -2293,7 +2293,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         $wizardPayload = json_encode($payload, JSON_THROW_ON_ERROR);
         $previewRoute = route('master-checksheet.vue-candidate.preview-schedule-update', $checksheet->id);
         $applyRoute = route('master-checksheet.vue-candidate.apply-schedule-update', $checksheet->id);
-        $this->actingAs($admin);
+        $this->actingAsPrime($admin);
         $activePreview = $this->postJson($previewRoute, [
             'wizard_payload' => $wizardPayload,
             'is_active' => true,
@@ -2382,7 +2382,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'operational_from' => '2026-06-01',
         ]);
 
-        $preview = $this->actingAs($admin)
+        $preview = $this->actingAsPrime($admin)
             ->postJson(route('master-checksheet.vue-candidate.preview-schedule-update', $checksheet->id), [
                 'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
                 'is_active' => true,
@@ -2397,7 +2397,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         $this->assertSame(1, $preview['counts']['protected']);
         $this->assertGreaterThan(0, $preview['counts']['created']);
 
-        $apply = $this->actingAs($admin)
+        $apply = $this->actingAsPrime($admin)
             ->postJson(route('master-checksheet.vue-candidate.apply-schedule-update', $checksheet->id), $this->candidateApplyRequestBody(
                 $checksheet,
                 $payload,
@@ -2467,7 +2467,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'operational_from' => '2026-06-01',
         ]);
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
                 'checksheet_code' => $checksheet->checksheet_code,
                 'checksheet_name' => 'Deactivated before reactivation',
@@ -2488,7 +2488,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'monthly_day' => null,
             'operational_from' => '2026-06-01',
         ]);
-        $preview = $this->actingAs($admin)
+        $preview = $this->actingAsPrime($admin)
             ->postJson(route('master-checksheet.vue-candidate.preview-schedule-update', $checksheet->id), [
                 'wizard_payload' => json_encode($dailyPayload, JSON_THROW_ON_ERROR),
                 'is_active' => true,
@@ -2502,7 +2502,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
         $this->assertNotContains('2026-06-16', $preview['impact']['created']);
         $this->assertNotContains('2026-06-17', $preview['impact']['created']);
 
-        $apply = $this->actingAs($admin)
+        $apply = $this->actingAsPrime($admin)
             ->postJson(route('master-checksheet.vue-candidate.apply-schedule-update', $checksheet->id), $this->candidateApplyRequestBody(
                 $checksheet,
                 $dailyPayload,
@@ -2573,7 +2573,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             'monthly_day' => null,
             'operational_from' => '2026-06-01',
         ]);
-        $this->actingAs($this->createUser('admin'));
+        $this->actingAsPrime($this->createUser('admin'));
 
         foreach ([false, true] as $status) {
             $this->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [

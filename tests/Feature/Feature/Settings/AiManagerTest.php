@@ -38,13 +38,13 @@ class AiManagerTest extends TestCase
         config(['session.driver' => 'array']);
         app('session')->forgetDrivers();
 
-        $response = $this->actingAs($this->manager)->post('/settings/ai/managers', [
+        $response = $this->actingAsPrime($this->manager)->post('/settings/ai/managers', [
             'target_user_id' => $target->id,
             'current_password' => 'password',
         ]);
         $response->assertSessionHasErrors('session');
 
-        $revokeResponse = $this->actingAs($this->manager)->delete('/settings/ai/managers/'.$this->manager->id, [
+        $revokeResponse = $this->actingAsPrime($this->manager)->delete('/settings/ai/managers/'.$this->manager->id, [
             'current_password' => 'password',
         ]);
         $revokeResponse->assertSessionHasErrors('session');
@@ -57,26 +57,29 @@ class AiManagerTest extends TestCase
 
     public function test_only_active_capable_admin_can_view_manager_screen_and_sidebar_link(): void
     {
-        $this->actingAs($this->operator)->get('/settings/ai/managers')->assertRedirect('/403');
-        $this->actingAs($this->admin)->get('/settings/ai/managers')->assertForbidden();
-        $this->actingAs($this->operator)->post('/settings/ai/managers', ['target_user_id' => $this->manager->id, 'current_password' => 'password'])->assertRedirect('/403');
-        $this->actingAs($this->admin)->delete('/settings/ai/managers/'.$this->manager->id, ['current_password' => 'password'])->assertForbidden();
+        $this->actingAsPrime($this->operator)->get('/settings/ai/managers')->assertRedirect('/403');
+        $this->actingAsPrime($this->admin)->get('/settings/ai/managers')->assertForbidden();
+        $this->actingAsPrime($this->operator)->post('/settings/ai/managers', ['target_user_id' => $this->manager->id, 'current_password' => 'password'])->assertRedirect('/403');
+        $this->actingAsPrime($this->admin)->delete('/settings/ai/managers/'.$this->manager->id, ['current_password' => 'password'])->assertForbidden();
         $this->assertTrue($this->manager->fresh()->manage_ai);
-        $managerPage = $this->actingAs($this->manager)->get('/settings/ai/managers');
+        $managerPage = $this->actingAsPrime($this->manager)->get('/settings/ai/managers');
         $managerPage->assertOk()
             ->assertSee('Pengelola AI')
             ->assertSee('Tambah Pengelola')
             ->assertSee('Admin aktif')
             ->assertSee('Password Anda saat ini')
             ->assertSee('Cabut Akses AI');
-        $this->actingAs($this->manager)->get('/dashboard')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+        $this->actingAsPrime($this->manager)->get('/dashboard')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
             ->component('Dashboard')
             ->where('manageAi', true));
-        $this->actingAs($this->admin)->get('/dashboard')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+        $this->actingAsPrime($this->admin)->get('/dashboard')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
             ->component('Dashboard')
             ->where('manageAi', false));
         $this->manager->forceFill(['is_active' => false])->save();
-        $this->actingAs($this->manager)->get('/settings/ai/managers')->assertForbidden();
+        // Akun nonaktif dicabut session-nya oleh middleware lifecycle B2
+        // dan diarahkan ke login, bukan 403 authorization existing.
+        $this->actingAsPrime($this->manager)->get('/settings/ai/managers')->assertRedirect('/login');
+        $this->assertGuest();
     }
 
     public function test_manager_grant_requires_password_and_active_admin_and_revokes_target_sessions(): void
@@ -86,21 +89,21 @@ class AiManagerTest extends TestCase
         $inactiveAdmin = $this->makeUser('inactive-admin-grant', 'admin', false);
         $this->insertSessions($target, ['s1', 's2']);
 
-        $this->actingAs($this->manager)->post('/settings/ai/managers', [
+        $this->actingAsPrime($this->manager)->post('/settings/ai/managers', [
             'target_user_id' => $target->id,
             'current_password' => 'wrong',
         ])->assertSessionHasErrors('current_password');
         $this->assertFalse($target->fresh()->manage_ai);
 
-        $this->actingAs($this->manager)->post('/settings/ai/managers', [
+        $this->actingAsPrime($this->manager)->post('/settings/ai/managers', [
             'target_user_id' => $operator->id,
             'current_password' => 'password',
         ])->assertSessionHasErrors('user');
-        $this->actingAs($this->manager)->post('/settings/ai/managers', [
+        $this->actingAsPrime($this->manager)->post('/settings/ai/managers', [
             'target_user_id' => $inactiveAdmin->id,
             'current_password' => 'password',
         ])->assertSessionHasErrors('user');
-        $this->actingAs($this->manager)->post('/settings/ai/managers', [
+        $this->actingAsPrime($this->manager)->post('/settings/ai/managers', [
             'target_user_id' => $target->id,
             'current_password' => 'password',
         ])->assertRedirect();
@@ -118,7 +121,7 @@ class AiManagerTest extends TestCase
         $target = $this->makeUser('revoked-manager', 'admin', true, true);
         $this->insertSessions($target, ['revoked-session']);
 
-        $this->actingAs($this->manager)->delete('/settings/ai/managers/'.$target->id, [
+        $this->actingAsPrime($this->manager)->delete('/settings/ai/managers/'.$target->id, [
             'current_password' => 'password',
         ])->assertRedirect(route('settings-ai-managers.index'));
 
@@ -181,12 +184,12 @@ class AiManagerTest extends TestCase
     {
         $other = $this->makeUser('other-manager', 'admin', true, true);
         $this->insertSessions($this->manager, ['m1', 'm2']);
-        $this->actingAs($this->manager)->delete('/settings/ai/managers/'.$this->manager->id, [
+        $this->actingAsPrime($this->manager)->delete('/settings/ai/managers/'.$this->manager->id, [
             'current_password' => 'bad',
         ])->assertSessionHasErrors('current_password');
         $this->assertTrue($this->manager->fresh()->manage_ai);
 
-        $this->actingAs($this->manager)->delete('/settings/ai/managers/'.$this->manager->id, [
+        $this->actingAsPrime($this->manager)->delete('/settings/ai/managers/'.$this->manager->id, [
             'current_password' => 'password',
         ])->assertRedirect(route('login'));
         $this->assertFalse($this->manager->fresh()->manage_ai);
@@ -198,7 +201,7 @@ class AiManagerTest extends TestCase
 
     public function test_last_manager_cannot_be_revoked_and_settings_cannot_change_protected_account(): void
     {
-        $this->actingAs($this->manager)->delete('/settings/ai/managers/'.$this->manager->id, [
+        $this->actingAsPrime($this->manager)->delete('/settings/ai/managers/'.$this->manager->id, [
             'current_password' => 'password',
         ])->assertSessionHasErrors();
         $this->assertTrue($this->manager->fresh()->manage_ai);
@@ -217,19 +220,19 @@ class AiManagerTest extends TestCase
 
     public function test_user_settings_requests_cannot_assign_manage_ai_and_ordinary_admin_management_still_works(): void
     {
-        $this->actingAs($this->admin)->post('/settings/users', [
-            'name' => 'New Admin', 'username' => 'new-admin', 'password' => 'password123',
-            'password_confirmation' => 'password123', 'role' => 'admin', 'is_active' => 1, 'manage_ai' => true,
-        ])->assertRedirect();
+        $this->actingAsPrime($this->admin)->postJson('/settings/users', [
+            'name' => 'New Admin', 'username' => 'new-admin',
+            'role' => 'admin', 'is_active' => 1, 'manage_ai' => true,
+        ])->assertCreated();
         $this->assertFalse(User::query()->where('username', 'new-admin')->firstOrFail()->manage_ai);
 
-        $this->actingAs($this->admin)->put('/settings/users/'.$this->manager->id, [
+        $this->actingAsPrime($this->admin)->put('/settings/users/'.$this->manager->id, [
             'name' => 'Manager updated', 'username' => 'manager-new', 'role' => 'admin', 'is_active' => 1,
         ])->assertSessionHasErrors('user');
 
         $this->assertSame('manager', $this->manager->fresh()->username);
 
-        $this->actingAs($this->admin)->put('/settings/users/'.$this->manager->id, [
+        $this->actingAsPrime($this->admin)->put('/settings/users/'.$this->manager->id, [
             'name' => 'Manager display name updated', 'username' => 'manager', 'role' => 'admin', 'is_active' => 1,
         ])->assertRedirect();
 

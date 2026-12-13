@@ -140,7 +140,7 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
      */
     private function postPreview(int $checksheetId, array $wizardPayload)
     {
-        return $this->actingAs($this->admin)->postJson(
+        return $this->actingAsPrime($this->admin)->postJson(
             "/pm/master-checksheet/{$checksheetId}/preview-schedule-update",
             [
                 'wizard_payload' => json_encode($wizardPayload, JSON_THROW_ON_ERROR),
@@ -153,7 +153,7 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
      */
     private function postApply(int $checksheetId, array $wizardPayload, ?string $token = null, bool $confirmed = true)
     {
-        return $this->actingAs($this->admin)->postJson(
+        return $this->actingAsPrime($this->admin)->postJson(
             "/pm/master-checksheet/{$checksheetId}/apply-schedule-update",
             [
                 'wizard_payload' => json_encode($wizardPayload, JSON_THROW_ON_ERROR),
@@ -181,12 +181,12 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
             'monthly_day' => null,
         ]);
 
-        $preview = $this->actingAs($this->admin)->postJson(
+        $preview = $this->actingAsPrime($this->admin)->postJson(
             "/pm/master-checksheet/{$checksheet->id}/preview-schedule-update",
             ['wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR)],
         )->assertOk();
 
-        $this->actingAs($this->admin)->postJson(
+        $this->actingAsPrime($this->admin)->postJson(
             "/pm/master-checksheet/{$checksheet->id}/apply-schedule-update",
             [
                 'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
@@ -206,7 +206,7 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
             'monthly_day' => null,
         ]);
 
-        $this->actingAs($this->admin)->postJson(
+        $this->actingAsPrime($this->admin)->postJson(
             "/pm/master-checksheet/{$checksheet->id}/preview-schedule-update",
             ['wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR)],
         )->assertStatus(422)
@@ -249,7 +249,7 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
         $checksheet = $this->seedChecksheetWithSchedule();
 
         // Jalankan reconcile awal agar ada tanggal di database.
-        $this->actingAs($this->admin)->postJson(
+        $this->actingAsPrime($this->admin)->postJson(
             "/pm/master-checksheet/{$checksheet->id}/apply-schedule-update",
             [
                 'checksheet_code' => 'PM-PV-001',
@@ -339,7 +339,7 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
         ]);
 
         $preview1 = $this->postPreview($checksheet->id, $payload)->json();
-        $this->actingAs($this->admin)->postJson(
+        $this->actingAsPrime($this->admin)->postJson(
             "/pm/master-checksheet/{$checksheet->id}/apply-schedule-update",
             [
                 'checksheet_code' => 'PM-PV-001',
@@ -379,7 +379,7 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
         ]);
 
         $preview1 = $this->postPreview($checksheet->id, $payload)->json();
-        $this->actingAs($this->admin)->postJson(
+        $this->actingAsPrime($this->admin)->postJson(
             "/pm/master-checksheet/{$checksheet->id}/apply-schedule-update",
             [
                 'checksheet_code' => 'PM-PV-001',
@@ -1214,7 +1214,7 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
         ]);
 
         // Preview harus berhasil (meski belum ada schedule aktif)
-        $preview = $this->actingAs($this->admin)
+        $preview = $this->actingAsPrime($this->admin)
             ->postJson("/pm/master-checksheet/{$checksheet->id}/preview-schedule-update", [
                 'wizard_payload' => $payload,
             ]);
@@ -1224,7 +1224,7 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
         $token = $preview->json('token');
         $this->assertNotEmpty($token, 'Preview harus selalu mengembalikan token fingerprint');
         // Apply harus berhasil dan membuat schedule baru
-        $apply = $this->actingAs($this->admin)
+        $apply = $this->actingAsPrime($this->admin)
             ->postJson("/pm/master-checksheet/{$checksheet->id}/apply-schedule-update", [
                 'wizard_payload' => $payload,
                 'token' => $token,
@@ -1519,7 +1519,7 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
         $checksheet = $this->seedChecksheetWithSchedule();
         $assignment = $checksheet->machineAssignments()->first();
 
-        $response = $this->actingAs($this->admin)
+        $response = $this->actingAsPrime($this->admin)
             ->withSession([
                 'dormant_assignments' => [
                     [
@@ -1550,7 +1550,7 @@ class PmChecksheetScheduleUpdatePreviewApplyTest extends TestCase
     {
         $checksheet = $this->seedChecksheetWithSchedule();
 
-        $response = $this->actingAs($this->admin)
+        $response = $this->actingAsPrime($this->admin)
             ->get(route('master-checksheet.show', $checksheet->id));
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page

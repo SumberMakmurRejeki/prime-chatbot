@@ -46,7 +46,7 @@ class ReportPmTest extends TestCase
             ->where('status', 'approved')
             ->firstOrFail();
 
-        $response = $this->actingAs($this->admin)->get('/report/pm?'.http_build_query([
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm?'.http_build_query([
             'pic_admin' => $this->admin->name,
         ]));
 
@@ -92,7 +92,7 @@ class ReportPmTest extends TestCase
     {
         $fixture = $this->createSummaryFixture();
 
-        $response = $this->actingAs($this->admin)->get('/report/pm');
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm');
 
         $response->assertOk();
         $this->assertSame(6, $response['rows']->total());
@@ -117,7 +117,7 @@ class ReportPmTest extends TestCase
     {
         $fixture = $this->createSummaryFixture();
 
-        $response = $this->actingAs($this->admin)->get('/report/pm?status=waiting_review');
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm?status=waiting_review');
 
         $response->assertOk();
         $this->assertSame(1, $response['rows']->total());
@@ -138,7 +138,7 @@ class ReportPmTest extends TestCase
     {
         $fixture = $this->createSummaryFixture();
 
-        $response = $this->actingAs($this->admin)->get('/report/pm?start_date=2026-09-25&end_date=2026-09-25');
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm?start_date=2026-09-25&end_date=2026-09-25');
 
         $response->assertOk();
         $this->assertSame(1, $response['rows']->total());
@@ -217,7 +217,7 @@ class ReportPmTest extends TestCase
             'start_date' => $today,
             'end_date' => $today,
         ];
-        $response = $this->actingAs($this->admin)->get('/report/pm?'.http_build_query($baseFilters));
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm?'.http_build_query($baseFilters));
 
         $response->assertOk();
         $this->assertSame(1, $response['rows']->total());
@@ -241,25 +241,25 @@ class ReportPmTest extends TestCase
 
         $scheduleOnly = PmScheduleDate::query()->where('machine_id', $this->machineB->id)->where('status', 'scheduled')->firstOrFail();
         $this->assertSame(0, PmExecution::query()->where('pm_schedule_date_id', $scheduleOnly->id)->count());
-        $scheduleOnlyResponse = $this->actingAs($this->admin)->get('/report/pm?'.http_build_query([
+        $scheduleOnlyResponse = $this->actingAsPrime($this->admin)->get('/report/pm?'.http_build_query([
             'machine_id' => $this->machineB->id,
             'start_date' => Carbon::parse($scheduleOnly->scheduled_date)->toDateString(),
             'end_date' => Carbon::parse($scheduleOnly->scheduled_date)->toDateString(),
         ]));
         $scheduleOnlyResponse->assertOk()->assertSee('Belum ada pelaksanaan PM')->assertDontSee('data-report-pm-hierarchy');
 
-        $partFocused = $this->actingAs($this->admin)->get('/report/pm?'.http_build_query(array_merge($baseFilters, [
+        $partFocused = $this->actingAsPrime($this->admin)->get('/report/pm?'.http_build_query(array_merge($baseFilters, [
             'part_name' => 'Frozen Bearing',
         ])));
         $partFocused->assertOk()->assertSee('Frozen Temperature')->assertDontSee('Frozen Oil Level');
         $this->assertSame(2, substr_count($partFocused->getContent(), 'Frozen Lubrication'));
 
-        $searchFocused = $this->actingAs($this->admin)->get('/report/pm?'.http_build_query(array_merge($baseFilters, [
+        $searchFocused = $this->actingAsPrime($this->admin)->get('/report/pm?'.http_build_query(array_merge($baseFilters, [
             'search' => 'Frozen Oil',
         ])));
         $searchFocused->assertOk()->assertSee('Frozen Oil Level')->assertDontSee('Frozen Temperature');
 
-        $parentOnlySearch = $this->actingAs($this->admin)->get('/report/pm?'.http_build_query(array_merge($baseFilters, [
+        $parentOnlySearch = $this->actingAsPrime($this->admin)->get('/report/pm?'.http_build_query(array_merge($baseFilters, [
             'search' => 'M-B-01',
         ])));
         $parentOnlySearch->assertOk()->assertSee('Frozen Temperature')->assertSee('Frozen Oil Level');
@@ -293,7 +293,7 @@ class ReportPmTest extends TestCase
             ];
         });
 
-        $response = $this->actingAs($this->admin)->get('/report/pm');
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm');
 
         $response->assertOk()->assertSee('Inspect M-A-01')->assertSee('Inspect M-B-01');
         $executionRows = $response['rows']->getCollection()->filter(fn (object $row): bool => $row->execution_id !== null);
@@ -343,7 +343,7 @@ class ReportPmTest extends TestCase
             ]);
         }
 
-        $response = $this->actingAs($this->admin)->get('/report/pm?'.http_build_query([
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm?'.http_build_query([
             'part_name' => 'Frozen Bearing',
             'search' => 'M-B-01',
         ]));
@@ -385,7 +385,7 @@ class ReportPmTest extends TestCase
 
     public function test_report_pm_screen_exposes_machine_and_advanced_filters(): void
     {
-        $response = $this->actingAs($this->admin)->get('/report/pm');
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm');
 
         $response->assertOk();
         $response->assertSee('name="machine_id"', escape: false);
@@ -522,14 +522,14 @@ class ReportPmTest extends TestCase
 
             // Blade legacy tetap merender label pada sel identitas.
             config(['pm.review_v2_enabled' => false]);
-            $this->actingAs($this->admin)
+            $this->actingAsPrime($this->admin)
                 ->get('/pm/review')
                 ->assertOk()
                 ->assertSee($legacyLabel);
 
             // Inertia tidak boleh membawa identitas parsial atau identitas saudara.
             config(['pm.review_v2_enabled' => true]);
-            $this->actingAs($this->admin)
+            $this->actingAsPrime($this->admin)
                 ->get('/pm/review')
                 ->assertOk()
                 ->assertInertia(fn (Assert $page) => $page
@@ -552,7 +552,7 @@ class ReportPmTest extends TestCase
             $this->assertSame($legacyLabel, $row->machine_name, $case);
             $this->assertSame($legacyLabel, $row->location_name, $case);
 
-            $this->actingAs($this->admin)
+            $this->actingAsPrime($this->admin)
                 ->get('/report/pm')
                 ->assertOk()
                 ->assertSee($legacyLabel);
@@ -561,7 +561,7 @@ class ReportPmTest extends TestCase
         PmExecution::query()->whereKey($executionId)->update($completeSnapshot);
 
         config(['pm.review_v2_enabled' => false]);
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/review')
             ->assertOk()
             ->assertSee('M-A-HIST')
@@ -570,7 +570,7 @@ class ReportPmTest extends TestCase
             ->assertDontSee($legacyLabel);
 
         config(['pm.review_v2_enabled' => true]);
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/review')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -608,7 +608,7 @@ class ReportPmTest extends TestCase
         $this->assertSame('Mesin A', $row->machine_name);
         $this->assertSame('Line Produksi A', $row->location_name);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/report/pm')
             ->assertOk()
             ->assertSee('<td class="text-left font-semibold">M-A-01</td>', escape: false)
@@ -692,7 +692,7 @@ class ReportPmTest extends TestCase
         $location->forceFill(['location_name' => 'Line Live'])->save();
 
         // Filter controls intentionally retain live master values for filtering.
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/report/pm')
             ->assertOk()
             ->assertSee('M-A-01')
@@ -771,7 +771,7 @@ class ReportPmTest extends TestCase
         $legacyLabel = 'Data historis tidak tersedia (legacy)';
 
         // Filter controls intentionally retain live master values for filtering.
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/report/pm')
             ->assertOk()
             ->assertSee($legacyLabel)
@@ -808,7 +808,7 @@ class ReportPmTest extends TestCase
 
     public function test_admin_can_access_report_pm_page(): void
     {
-        $response = $this->actingAs($this->admin)->get('/report/pm');
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm');
 
         $response->assertOk();
         $response->assertSee('Report PM');
@@ -819,7 +819,7 @@ class ReportPmTest extends TestCase
 
     public function test_operator_and_guest_cannot_access_report_pm_page(): void
     {
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get('/report/pm')
             ->assertRedirect('/403');
 
@@ -838,7 +838,7 @@ class ReportPmTest extends TestCase
 
     public function test_report_pm_filter_by_machine_and_warning(): void
     {
-        $response = $this->actingAs($this->admin)->get('/report/pm?machine_id='.$this->machineB->id.'&warning=warning');
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm?machine_id='.$this->machineB->id.'&warning=warning');
 
         $response->assertOk();
         $response->assertSee('M-B-01');
@@ -847,7 +847,7 @@ class ReportPmTest extends TestCase
 
     public function test_report_pm_filter_by_schedule_date_status_and_pic(): void
     {
-        $response = $this->actingAs($this->admin)->get('/report/pm?'.http_build_query([
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm?'.http_build_query([
             'start_date' => now()->toDateString(),
             'end_date' => now()->toDateString(),
             'status' => 'waiting_review',
@@ -867,7 +867,7 @@ class ReportPmTest extends TestCase
             ->firstOrFail();
         $this->assertSame(0, PmExecution::query()->where('pm_schedule_date_id', $scheduleOnly->id)->count());
 
-        $response = $this->actingAs($this->admin)->get('/report/pm?'.http_build_query([
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm?'.http_build_query([
             'start_date' => now()->toDateString(),
             'end_date' => now()->addDays(2)->toDateString(),
             'status' => 'scheduled',
@@ -885,7 +885,7 @@ class ReportPmTest extends TestCase
         $scheduleDate = PmScheduleDate::query()->findOrFail($execution->pm_schedule_date_id);
         $execution->delete();
 
-        $response = $this->actingAs($this->admin)->get('/report/pm?'.http_build_query([
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm?'.http_build_query([
             'start_date' => now()->toDateString(),
             'end_date' => now()->addDays(2)->toDateString(),
             'machine_id' => $this->machineB->id,
@@ -909,7 +909,7 @@ class ReportPmTest extends TestCase
         // Snapshot occurrence legacy dapat tertinggal; Report tetap memakai status execution canonical.
         $scheduleDate->forceFill(['status' => 'overdue'])->save();
 
-        $response = $this->actingAs($this->admin)->get('/report/pm?'.http_build_query([
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm?'.http_build_query([
             'machine_id' => $this->machineB->id,
             'status' => 'waiting_review',
         ]));
@@ -934,7 +934,7 @@ class ReportPmTest extends TestCase
             );
         }
 
-        $response = $this->actingAs($this->admin)->get('/report/pm');
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm');
 
         $response->assertOk();
         $response->assertSee('Menampilkan 1-10');
@@ -1009,7 +1009,7 @@ class ReportPmTest extends TestCase
         $this->assertSame(5, $execution->items()->count());
         $this->assertSame(3, $multipleAction->actionResults()->count());
 
-        $response = $this->actingAs($this->admin)->get('/report/pm?'.http_build_query([
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm?'.http_build_query([
             'machine_id' => $this->machineB->id,
             'part_name' => 'Part B',
             'search' => 'Standard Suhu',
@@ -1065,7 +1065,7 @@ class ReportPmTest extends TestCase
 
     public function test_report_pm_invalid_date_range_shows_error_message(): void
     {
-        $response = $this->actingAs($this->admin)->get('/report/pm?start_date=2026-05-10&end_date=2026-05-01');
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm?start_date=2026-05-10&end_date=2026-05-01');
 
         $response->assertSessionHasErrors('end_date');
         $response->assertRedirect();
@@ -1073,7 +1073,7 @@ class ReportPmTest extends TestCase
 
     public function test_report_pm_export_pdf_and_excel_create_report_exports_records(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->postJson('/report/pm/export/pdf', [
                 'start_date' => now()->subDays(7)->toDateString(),
                 'end_date' => now()->toDateString(),
@@ -1090,7 +1090,7 @@ class ReportPmTest extends TestCase
             'requested_by' => $this->admin->id,
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->postJson('/report/pm/export/excel', [
                 'start_date' => now()->subDays(7)->toDateString(),
                 'end_date' => now()->toDateString(),
@@ -1110,7 +1110,7 @@ class ReportPmTest extends TestCase
 
     public function test_report_pm_export_without_data_returns_warning_response(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->postJson('/report/pm/export/pdf', [
                 'start_date' => now()->subYears(3)->toDateString(),
                 'end_date' => now()->subYears(3)->addDay()->toDateString(),
@@ -1122,7 +1122,7 @@ class ReportPmTest extends TestCase
 
     public function test_report_pm_export_respects_active_filter(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->postJson('/report/pm/export/excel', [
                 'start_date' => now()->subDays(7)->toDateString(),
                 'end_date' => now()->toDateString(),
@@ -1303,7 +1303,7 @@ class ReportPmTest extends TestCase
             ->once()
             ->andThrow(new \RuntimeException('Mock PDF gagal'));
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->postJson('/report/pm/export/pdf', [
                 'start_date' => now()->subDays(7)->toDateString(),
                 'end_date' => now()->toDateString(),

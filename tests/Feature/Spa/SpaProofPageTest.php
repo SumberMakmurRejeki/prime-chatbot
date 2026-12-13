@@ -21,15 +21,19 @@ class SpaProofPageTest extends TestCase
         $operator = User::factory()->create(['role' => 'operator', 'is_active' => true]);
         $inactiveAdmin = User::factory()->create(['role' => 'admin', 'is_active' => false]);
 
-        $this->actingAs($operator)->get('/internal/spa-proof')->assertRedirect('/403');
-        $this->actingAs($inactiveAdmin)->get('/internal/spa-proof')->assertRedirect('/403');
+        $this->actingAsPrime($operator)->get('/internal/spa-proof')->assertRedirect('/403');
+        $this->assertAuthenticatedAs($operator, 'web');
+
+        // Akun nonaktif kehilangan session melalui middleware lifecycle.
+        $this->actingAs($inactiveAdmin)->get('/internal/spa-proof')->assertRedirect(route('login'));
+        $this->assertGuest('web');
     }
 
     public function test_active_admin_receives_inertia_page_with_typed_props(): void
     {
         $admin = User::factory()->create(['role' => 'admin', 'is_active' => true, 'name' => 'Admin SPA']);
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->get('/internal/spa-proof')
             ->assertViewIs('spa')
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -48,7 +52,7 @@ class SpaProofPageTest extends TestCase
     {
         $admin = User::factory()->create(['role' => 'admin', 'is_active' => true]);
 
-        $initialPage = $this->actingAs($admin)->get('/internal/spa-proof')->viewData('page');
+        $initialPage = $this->actingAsPrime($admin)->get('/internal/spa-proof')->viewData('page');
 
         $response = $this->withHeaders([
             'X-Inertia' => 'true',
@@ -65,7 +69,7 @@ class SpaProofPageTest extends TestCase
     {
         $admin = User::factory()->create(['role' => 'admin', 'is_active' => true]);
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->get('/internal/spa-proof?visit=client')
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -74,7 +78,7 @@ class SpaProofPageTest extends TestCase
                 ->where('state', 'client')
             );
 
-        $this->actingAs($admin)
+        $this->actingAsPrime($admin)
             ->get('/internal/spa-proof?visit=sekarang')
             ->assertRedirect()
             ->assertSessionHasErrors('visit');
@@ -84,7 +88,7 @@ class SpaProofPageTest extends TestCase
     {
         $admin = User::factory()->create(['role' => 'admin', 'is_active' => true]);
 
-        $page = $this->actingAs($admin)->get('/internal/spa-proof')->assertOk()->viewData('page');
+        $page = $this->actingAsPrime($admin)->get('/internal/spa-proof')->assertOk()->viewData('page');
 
         $this->assertSame([
             'auth',
@@ -103,15 +107,22 @@ class SpaProofPageTest extends TestCase
         $admin = User::factory()->create(['role' => 'admin', 'is_active' => true]);
         config(['app.env' => 'production']);
 
-        $this->actingAs($admin)->get('/internal/spa-proof')->assertNotFound();
+        $this->actingAsPrime($admin)->get('/internal/spa-proof')->assertNotFound();
     }
 
     public function test_existing_blade_routes_still_render(): void
     {
-        // Root Vue hanya hidup di view Inertia; halaman Blade tidak memiliki titik mount.
+        // Login sudah dimigrasikan ke Inertia; halaman Blade aktif (/403)
+        // tetap tidak memiliki titik mount Vue dan membuktikan isolasi Blade.
         $this->get('/login')
             ->assertOk()
-            ->assertSee('Login')
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Auth/Login')
+            );
+
+        $this->get('/403')
+            ->assertOk()
+            ->assertSee('Akses ditolak')
             ->assertDontSee('id="app"', false);
     }
 }

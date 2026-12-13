@@ -411,7 +411,7 @@ class AiAssistantChatTest extends TestCase
             'status' => MessageStatus::Completed,
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/assistant/conversations/{$conversationId}")
             ->assertRedirect(route('assistant.index'))
             ->assertSessionHas('flash_success', 'Percakapan dihapus.');
@@ -425,8 +425,8 @@ class AiAssistantChatTest extends TestCase
         $conversationId = $this->createConversation();
         $other = User::factory()->create(['role' => 'admin', 'is_active' => true, 'manage_ai' => true]);
 
-        $this->actingAs($other)->delete("/assistant/conversations/{$conversationId}")->assertNotFound();
-        $this->actingAs($other)->post("/assistant/conversations/{$conversationId}/messages", ['message' => 'intrusi', 'request_id' => (string) Str::uuid()])->assertNotFound();
+        $this->actingAsPrime($other)->delete("/assistant/conversations/{$conversationId}")->assertNotFound();
+        $this->actingAsPrime($other)->post("/assistant/conversations/{$conversationId}/messages", ['message' => 'intrusi', 'request_id' => (string) Str::uuid()])->assertNotFound();
 
         $this->assertDatabaseHas('agent_conversations', ['id' => $conversationId]);
     }
@@ -436,13 +436,13 @@ class AiAssistantChatTest extends TestCase
         $conversationId = $this->createConversation();
         $operator = User::factory()->create(['role' => 'operator', 'is_active' => true]);
 
-        $this->actingAs($operator)->delete("/assistant/conversations/{$conversationId}")->assertRedirect('/403');
+        $this->actingAsPrime($operator)->delete("/assistant/conversations/{$conversationId}")->assertRedirect('/403');
         $this->assertDatabaseHas('agent_conversations', ['id' => $conversationId]);
     }
 
     private function createConversation(): string
     {
-        return basename((string) $this->actingAs($this->admin)->post('/assistant/conversations', [])->headers->get('Location'));
+        return basename((string) $this->actingAsPrime($this->admin)->post('/assistant/conversations', [])->headers->get('Location'));
     }
 
     private function publishedDocument(): void

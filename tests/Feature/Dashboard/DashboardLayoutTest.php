@@ -58,7 +58,7 @@ class DashboardLayoutTest extends TestCase
 
     public function test_admin_dashboard_serves_inertia_shell_with_admin_bell_endpoints(): void
     {
-        $response = $this->actingAs($this->admin)->get('/dashboard');
+        $response = $this->actingAsPrime($this->admin)->get('/dashboard');
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Dashboard')
@@ -93,7 +93,7 @@ class DashboardLayoutTest extends TestCase
 
     public function test_operator_machine_page_uses_compact_shell_without_admin_sidebar(): void
     {
-        $response = $this->actingAs($this->operator)->get('/machines/MC-001');
+        $response = $this->actingAsPrime($this->operator)->get('/machines/MC-001');
 
         // Profil Operator memakai Inertia; shell ringkas dibuktikan oleh komponen
         // dan absennya data admin pada props, bukan markup sidebar Blade.

@@ -304,11 +304,11 @@ class PmReviewV2Test extends TestCase
     {
         config(['pm.review_v2_enabled' => false]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get(route('pm-review.index'))
             ->assertOk()
             ->assertViewIs('pages.pm.review.index');
-        $legacyShow = $this->actingAs($this->admin)
+        $legacyShow = $this->actingAsPrime($this->admin)
             ->get(route('pm-review.show', $this->execution->id))
             ->assertOk()
             ->assertViewIs('pages.pm.review.show');
@@ -320,7 +320,7 @@ class PmReviewV2Test extends TestCase
 
         config(['pm.review_v2_enabled' => true]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get(route('pm-review.index'))
             ->assertInertia(fn (Assert $page) => $page
                 ->component('PM/Review/Index')
@@ -334,7 +334,7 @@ class PmReviewV2Test extends TestCase
                 ->has('notificationEndpoints')
                 ->has('flash'));
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get(route('pm-review.show', $this->execution->id))
             ->assertInertia(fn (Assert $page) => $page
                 ->component('PM/Review/Show')
@@ -346,7 +346,7 @@ class PmReviewV2Test extends TestCase
                 ->where('actions.deleteUrl', null)
                 ->has('flash'));
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get(route('pm-review.edit', $this->execution->id))
             ->assertInertia(fn (Assert $page) => $page
                 ->component('PM/Review/Edit')
@@ -438,7 +438,7 @@ class PmReviewV2Test extends TestCase
         $sorted = $service->list(['sort' => 'machine_code', 'direction' => 'asc'], true);
         $this->assertSame('MC-01', $sorted['executions']->items()[0]->machine_code_snapshot);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get(route('pm-review.index'))
             ->assertInertia(fn (Assert $page) => $page
                 ->component('PM/Review/Index')
@@ -451,7 +451,7 @@ class PmReviewV2Test extends TestCase
                 ->has('filters.location')
                 ->has('links.index'));
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get(route('pm-review.index', ['page' => 2]))
             ->assertInertia(fn (Assert $page) => $page->has('executions.data', 4));
     }
@@ -656,7 +656,7 @@ class PmReviewV2Test extends TestCase
         $this->assertNull($partialProps['execution']['identity']);
         $this->assertNull($partialProps['execution']['checksheet']);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get(route('pm-review.show', $this->execution->id))
             ->assertInertia(fn (Assert $page) => $page
                 ->component('PM/Review/Show')
@@ -686,7 +686,7 @@ class PmReviewV2Test extends TestCase
         $this->assertArrayNotHasKey('historicalMedia', $props['parts'][0]);
         $this->assertArrayNotHasKey('media', $props['parts'][0]['standards'][0]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get(route('pm-review.edit', $this->execution->id))
             ->assertInertia(fn (Assert $page) => $page
                 ->component('PM/Review/Edit')
@@ -694,13 +694,13 @@ class PmReviewV2Test extends TestCase
                 ->missing('parts.0.standards.0.media'));
 
         $inProgress = $this->createExecution(['status' => 'in_progress']);
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get(route('pm-review.edit', $inProgress->id))
             ->assertRedirect(route('pm-review.show', $inProgress->id))
             ->assertSessionHas('flash_error', 'Hanya hasil PM yang menunggu review yang dapat diedit.');
 
         $approved = $this->createExecution(['status' => 'approved']);
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get(route('pm-review.edit', $approved->id))
             ->assertRedirect(route('pm-review.show', $approved->id))
             ->assertSessionHas('flash_error', 'Hasil PM yang sudah approved tidak dapat diedit lagi.');
@@ -1066,7 +1066,7 @@ class PmReviewV2Test extends TestCase
             'warning_message' => 'Warning tidak memblokir approval.',
         ])->save();
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->withHeader('X-Inertia', 'true')
             ->patch(route('pm-review.approve', $this->execution->id), [
                 'expected_revision' => 0,
@@ -1102,7 +1102,7 @@ class PmReviewV2Test extends TestCase
         $this->execution->forceFill(['review_note' => $oldNote])->save();
         $editedExecution = $this->createExecution(['review_note' => $oldNote]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch(route('pm-review.approve', $this->execution->id), ['expected_revision' => 0])
             ->assertRedirect(route('pm-review.show', $this->execution->id));
         $this->assertSame($oldNote, $this->execution->fresh()->review_note);
@@ -1419,7 +1419,7 @@ class PmReviewV2Test extends TestCase
 
     private function inertiaPut(string $url, array $payload): TestResponse
     {
-        return $this->actingAs($this->admin)
+        return $this->actingAsPrime($this->admin)
             ->withHeader('X-Inertia', 'true')
             ->put($url, $payload);
     }

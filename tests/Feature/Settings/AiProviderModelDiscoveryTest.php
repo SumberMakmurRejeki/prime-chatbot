@@ -51,7 +51,7 @@ class AiProviderModelDiscoveryTest extends TestCase
             ]),
         ]);
         $this->app->instance(AiEndpointPinner::class, new AiEndpointPinner(static fn (string $host): array => ['93.184.216.34']));
-        $this->actingAs($this->manager);
+        $this->actingAsPrime($this->manager);
         $beforeConfigurations = AiProviderConfiguration::query()->count();
         $beforeRevisions = AiProviderConfigurationRevision::query()->count();
 
@@ -75,7 +75,7 @@ class AiProviderModelDiscoveryTest extends TestCase
 
     public function test_successful_discovery_does_not_change_existing_revision_test_or_activation_state(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $revision = $configuration->revisions()->firstOrFail();
         $snapshot = $revision->only(['test_state', 'test_attempt_id', 'tested_at', 'test_failure_category', 'enabled']);
@@ -96,7 +96,7 @@ class AiProviderModelDiscoveryTest extends TestCase
 
     public function test_blank_key_can_only_reuse_the_exact_owned_revision_credential(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload(['credential' => 'saved-discovery-secret']))->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload(['credential' => 'saved-discovery-secret']))->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $revision = $configuration->revisions()->firstOrFail();
         Http::preventStrayRequests();
@@ -131,8 +131,8 @@ class AiProviderModelDiscoveryTest extends TestCase
         Http::preventStrayRequests();
         Http::fake();
         $payload = ['base_url' => 'https://provider.example.test/v1', 'credential' => 'never-return-this'];
-        $this->actingAs($this->admin)->post('/settings/ai/providers/models', $payload)->assertForbidden();
-        $this->actingAs($this->operator)->post('/settings/ai/providers/models', $payload)->assertRedirect('/403');
+        $this->actingAsPrime($this->admin)->post('/settings/ai/providers/models', $payload)->assertForbidden();
+        $this->actingAsPrime($this->operator)->post('/settings/ai/providers/models', $payload)->assertRedirect('/403');
         auth()->logout();
         $this->post('/settings/ai/providers/models', $payload)->assertRedirect('/login');
         Http::assertNothingSent();
@@ -143,7 +143,7 @@ class AiProviderModelDiscoveryTest extends TestCase
         Http::preventStrayRequests();
         Http::fake();
         $this->app->instance(AiEndpointPinner::class, new AiEndpointPinner(static fn (string $host): array => ['93.184.216.34']));
-        $this->actingAs($this->manager);
+        $this->actingAsPrime($this->manager);
 
         foreach (['http://provider.example.test/v1', 'https://localhost/v1', 'https://provider.example.test:8443/v1'] as $baseUrl) {
             $this->post('/settings/ai/providers/models', ['base_url' => $baseUrl])->assertSessionHasErrors('base_url');
@@ -158,7 +158,7 @@ class AiProviderModelDiscoveryTest extends TestCase
         Http::fake(['provider.example.test/v1/models' => Http::response(['error' => ['message' => 'secret raw upstream body']], 401)]);
         $this->app->instance(AiEndpointPinner::class, new AiEndpointPinner(static fn (string $host): array => ['93.184.216.34']));
 
-        $this->actingAs($this->manager)->post('/settings/ai/providers/models', $this->discoveryPayload())
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers/models', $this->discoveryPayload())
             ->assertStatus(422)->assertExactJson(['message' => 'API Key ditolak.']);
     }
 
@@ -168,7 +168,7 @@ class AiProviderModelDiscoveryTest extends TestCase
         Http::fake(['provider.example.test/v1/models' => Http::response('<html>secret raw upstream body</html>', 200)]);
         $this->app->instance(AiEndpointPinner::class, new AiEndpointPinner(static fn (string $host): array => ['93.184.216.34']));
 
-        $this->actingAs($this->manager)->post('/settings/ai/providers/models', $this->discoveryPayload())
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers/models', $this->discoveryPayload())
             ->assertStatus(422)->assertExactJson(['message' => 'Respons daftar model tidak valid.']);
     }
 
@@ -177,7 +177,7 @@ class AiProviderModelDiscoveryTest extends TestCase
         Http::preventStrayRequests();
         Http::fake(['provider.example.test/v1/models' => Http::response(['data' => [['id' => 'model']]], 302, ['Location' => 'https://redirect.example.test/models'])]);
         $this->app->instance(AiEndpointPinner::class, new AiEndpointPinner(static fn (string $host): array => ['93.184.216.34']));
-        $this->actingAs($this->manager)->post('/settings/ai/providers/models', $this->discoveryPayload())->assertStatus(422);
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers/models', $this->discoveryPayload())->assertStatus(422);
         Http::assertSentCount(1);
 
         $this->app->instance(AiEndpointPinner::class, new AiEndpointPinner(static fn (string $host): array => ['127.0.0.1']));
@@ -191,7 +191,7 @@ class AiProviderModelDiscoveryTest extends TestCase
         Http::fake(['provider.example.test/v1/models' => Http::response(['data' => [['id' => str_repeat('x', 256)], ['id' => 'valid']]])]);
         $this->app->instance(AiEndpointPinner::class, new AiEndpointPinner(static fn (string $host): array => ['93.184.216.34']));
 
-        $this->actingAs($this->manager)->post('/settings/ai/providers/models', $this->discoveryPayload())
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers/models', $this->discoveryPayload())
             ->assertOk()->assertExactJson(['model_ids' => ['valid']]);
     }
 
@@ -205,7 +205,7 @@ class AiProviderModelDiscoveryTest extends TestCase
             ['errno' => CURLE_OPERATION_TIMEDOUT],
         ));
         $this->app->instance(AiEndpointPinner::class, new AiEndpointPinner(static fn (string $host): array => ['93.184.216.34']));
-        $this->actingAs($this->manager)->post('/settings/ai/providers/models', $this->discoveryPayload())
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers/models', $this->discoveryPayload())
             ->assertStatus(422)
             ->assertExactJson(['message' => 'Permintaan terlalu lama.'])
             ->assertDontSee('discovery-secret');
@@ -215,7 +215,7 @@ class AiProviderModelDiscoveryTest extends TestCase
     {
         Http::preventStrayRequests();
         Http::fake();
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->payload(['model_id' => 'manual/exact-model']))
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload(['model_id' => 'manual/exact-model']))
             ->assertRedirect()
             ->assertSessionHasNoErrors();
 

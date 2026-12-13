@@ -99,7 +99,7 @@ class AdminNotificationTest extends TestCase
             'read_at' => now(),
         ]);
 
-        $response = $this->actingAs($this->adminA)->getJson('/admin/notifications');
+        $response = $this->actingAsPrime($this->adminA)->getJson('/admin/notifications');
 
         $response->assertOk()
             ->assertJsonPath('unread_count', 1)
@@ -108,11 +108,11 @@ class AdminNotificationTest extends TestCase
 
     public function test_operator_cannot_access_admin_notification_endpoints(): void
     {
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get('/admin/notifications')
             ->assertRedirect('/403');
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post('/admin/notifications/read-all')
             ->assertRedirect('/403');
     }
@@ -129,7 +129,7 @@ class AdminNotificationTest extends TestCase
             'target_url' => '/breakdown/review/303',
         ]);
 
-        $this->actingAs($this->adminA)
+        $this->actingAsPrime($this->adminA)
             ->postJson('/admin/notifications/'.$notification->id.'/read')
             ->assertOk()
             ->assertJsonPath('ok', true)
@@ -168,7 +168,7 @@ class AdminNotificationTest extends TestCase
             'target_url' => '/machines/MC-NTF-01',
         ]);
 
-        $this->actingAs($this->adminA)
+        $this->actingAsPrime($this->adminA)
             ->postJson('/admin/notifications/read-all')
             ->assertOk()
             ->assertJsonPath('ok', true)

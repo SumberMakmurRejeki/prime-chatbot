@@ -140,7 +140,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
     {
         config(['pm.executor_v2_enabled' => true]);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -165,7 +165,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
         $this->assertNotNull($execution->definition_snapshot_at);
         $this->assertSame('number', $execution->items()->firstOrFail()->input_type_snapshot);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -188,7 +188,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
         $this->makeContextualStandard();
         $execution = $this->startV2Execution();
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -213,7 +213,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
 
         config(['pm.executor_v2_enabled' => true]);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertOk()
             ->assertViewIs('pages.pm.executor');
@@ -227,7 +227,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
         $revision = $execution->revision;
         config(['pm.executor_v2_enabled' => true]);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertOk()
             ->assertViewIs('pages.pm.executor');
@@ -244,7 +244,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
         config(['pm.executor_v2_enabled' => false]);
         $this->startLegacyExecution();
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertOk()
             ->assertViewIs('pages.pm.executor');
@@ -258,7 +258,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
     {
         config(['pm.executor_v2_enabled' => false]);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertOk()
             ->assertViewIs('pages.pm.executor');
@@ -278,7 +278,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
         $item = $execution->items()->firstOrFail();
         $this->assertFalse($item->hasV2Definition());
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson("/pm/executor/{$this->machine->machine_code}/draft", [
                 'execution_id' => $execution->id,
                 'expected_revision' => $execution->revision,
@@ -294,7 +294,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
 
     private function startV2Execution(): PmExecution
     {
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start", [
                 'expected_occurrence_id' => $this->scheduleDate->id,
             ])
@@ -347,7 +347,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
 
     private function startLegacyExecution(): PmExecution
     {
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/start")
             ->assertRedirect("/pm/executor/{$this->machine->machine_code}");
 
@@ -367,7 +367,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
         $uploadUrl = "/pm/executor/{$this->machine->machine_code}/media/upload";
         Storage::fake('public');
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->postJson($uploadUrl, [
                 'execution_id' => $execution->id,
                 'part_id' => $this->part->id,
@@ -410,7 +410,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
             'uploaded_by' => $this->operator->id,
         ]);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get("/pm/executor/{$this->machine->machine_code}")
             ->assertOk()
             ->assertViewIs('pages.pm.executor')
@@ -432,7 +432,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
         $item = $execution->items()->firstOrFail();
         $this->assertFalse($item->isFrozenContextual());
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get($base)
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -440,7 +440,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
                 ->where('hasContextual', false));
 
         // Draft dengan nilai di luar rentang 2–3 bar: warning, bukan penolakan.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("{$base}/draft", [
                 'execution_id' => $execution->id,
                 'expected_revision' => (int) $execution->fresh()->revision,
@@ -453,7 +453,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
         $this->assertSame(9.0, (float) $item->number_value);
 
         // Resume membaca ulang kontrak Inertia yang sama tanpa item contextual.
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get($base)
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -463,7 +463,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
                 ->where('parts.0.standards.0.isWarning', true)
                 ->where('parts.0.standards.0.numberValue', '9.00'));
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("{$base}/submit", [
                 'execution_id' => $execution->id,
                 'expected_revision' => (int) $execution->fresh()->revision,
@@ -473,7 +473,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
         $this->assertSame('waiting_review', $execution->fresh()->status);
         $this->assertSame(0, Breakdown::query()->count());
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get(route('pm-review.show', $execution->id))
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -489,7 +489,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
         $execution = $this->startLegacyExecution();
         $item = $execution->items()->firstOrFail();
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 'execution_id' => $execution->id,
                 'expected_revision' => (int) $execution->fresh()->revision,
