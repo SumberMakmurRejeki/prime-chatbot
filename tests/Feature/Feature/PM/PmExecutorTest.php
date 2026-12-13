@@ -75,7 +75,7 @@ class PmExecutorTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['pm.executor_v2_enabled' => true]);
+        config(['pm.executor_v2_enabled' => true, 'pm.review_v2_enabled' => true]);
         Storage::fake('public');
 
         $location = Location::query()->create([
@@ -932,15 +932,40 @@ class PmExecutorTest extends TestCase
         $this->assertSame('120.50', PmExecutionItem::query()->findOrFail($rangeItemId)->number_value);
     }
 
-    public function test_existing_v2_execution_is_not_exposed_through_legacy_executor_when_gate_is_disabled(): void
+    public function test_existing_v2_execution_remains_available_when_gate_is_disabled(): void
     {
-        $this->startContextualExecution();
-        config(['pm.executor_v2_enabled' => false]);
+        $context = $this->startContextualExecution();
+        $execution = $context['execution'];
+        $item = $context['item'];
 
+        foreach ([[false, false], [false, true], [true, false], [true, true]] as [$executor, $review]) {
+            config(['pm.executor_v2_enabled' => $executor, 'pm.review_v2_enabled' => $review]);
+            $this->actingAsPrime($this->operator)
+                ->get("/pm/executor/{$this->machine->machine_code}")
+                ->assertOk()
+                ->assertInertia(fn (AssertableInertia $page) => $page->component('PM/Executor/Show'));
+        }
+        config(['pm.executor_v2_enabled' => false, 'pm.review_v2_enabled' => false]);
+
+        $values = [
+            'execution_id' => $execution->id,
+            'expected_revision' => 0,
+            'execution_number' => [
+                $this->itemIdFor($this->numberStandard) => 60,
+                $this->itemIdFor($this->rangeStandard) => 120,
+            ],
+            'execution_contextual' => [$item->id => ['condition_action_id' => $context['condition']->id]],
+        ];
         $this->actingAsPrime($this->operator)
-            ->get("/pm/executor/{$this->machine->machine_code}")
-            ->assertRedirect(route('machines.show', $this->machine))
-            ->assertSessionHas('flash_error');
+            ->post("/pm/executor/{$this->machine->machine_code}/draft", $values)
+            ->assertSessionHasNoErrors();
+        $values['expected_revision'] = $execution->fresh()->revision;
+        $this->actingAsPrime($this->operator)
+            ->post("/pm/executor/{$this->machine->machine_code}/submit", $values)
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('waiting_review', $execution->fresh()->status);
+        $this->assertSame($context['condition']->id, $item->actionResults()->where('action_category_snapshot', 'condition')->value('action_id_snapshot'));
     }
 
     public function test_required_mixed_submit_implicitly_selects_none_and_preserves_ng_warning(): void

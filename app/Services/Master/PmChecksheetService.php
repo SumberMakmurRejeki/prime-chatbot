@@ -638,6 +638,16 @@ class PmChecksheetService
                         ]);
                     }
 
+                    // Standard tersimpan tetap dapat dirawat ketika rollout V2 dihentikan.
+                    if ($selectionMode === 'contextual'
+                        && (! config('pm.executor_v2_enabled', false) || ! config('pm.review_v2_enabled', false))
+                        && (! isset($standardRow['id']) || $standard?->selection_mode !== 'contextual')
+                    ) {
+                        throw ValidationException::withMessages([
+                            'wizard_payload.standards' => 'Standard contextual baru memerlukan PM Executor V2 dan Review V2.',
+                        ]);
+                    }
+
                     if ($standard === null) {
                         $standard = PmChecksheetStandard::query()->create([
                             'pm_checksheet_part_id' => $part->id,

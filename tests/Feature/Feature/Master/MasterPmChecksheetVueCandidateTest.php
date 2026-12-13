@@ -29,6 +29,12 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['pm.executor_v2_enabled' => true, 'pm.review_v2_enabled' => true]);
+    }
+
     protected function tearDown(): void
     {
         Carbon::setTestNow();
@@ -282,6 +288,87 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
             ->mapWithKeys(fn ($row): array => [(int) $row->position => [(int) $row->pm_action_id, $row->semantic_code]])
             ->all());
         $this->assertSame('ok', $preset->actions()->where('pm_actions.id', $stabil->id)->firstOrFail()->pivot->semantic_code);
+    }
+
+    public function test_new_contextual_standard_requires_executor_and_review_for_every_flag_combination(): void
+    {
+        $this->travelTo(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $ok = PmAction::query()->create(['action_label' => 'NORMAL', 'category' => PmAction::CATEGORY_CONDITION]);
+        $ng = PmAction::query()->create(['action_label' => 'RUSAK', 'category' => PmAction::CATEGORY_CONDITION]);
+        $payload = $this->contextualPayload($machine, [
+            ['id' => $ok->id, 'semantic_code' => 'ok'],
+            ['id' => $ng->id, 'semantic_code' => 'ng'],
+        ]);
+
+        foreach ([[false, false], [false, true], [true, false], [true, true]] as [$executor, $review]) {
+            config(['pm.executor_v2_enabled' => $executor, 'pm.review_v2_enabled' => $review]);
+            $response = $this->actingAsPrime($admin)->post(route('master-checksheet.vue-candidate.store'), [
+                'checksheet_code' => 'CONTEXT-FLAGS',
+                'checksheet_name' => 'Context flags',
+                'is_active' => '1',
+                'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ]);
+
+            if ($executor && $review) {
+                $response->assertSessionHasNoErrors();
+                $this->assertDatabaseHas('pm_checksheets', ['checksheet_code' => 'CONTEXT-FLAGS']);
+            } else {
+                $response->assertSessionHasErrors('wizard_payload.standards');
+                $this->assertDatabaseMissing('pm_checksheets', ['checksheet_code' => 'CONTEXT-FLAGS']);
+            }
+        }
+    }
+
+    public function test_existing_contextual_standard_remains_editable_when_flags_are_disabled(): void
+    {
+        $this->travelTo(Carbon::parse('2026-05-20 00:00:00', 'Asia/Jakarta'));
+        $admin = $this->createUser('admin');
+        $machine = $this->createMachine();
+        $ok = PmAction::query()->create(['action_label' => 'NORMAL', 'category' => PmAction::CATEGORY_CONDITION]);
+        $ng = PmAction::query()->create(['action_label' => 'RUSAK', 'category' => PmAction::CATEGORY_CONDITION]);
+        $payload = $this->contextualPayload($machine, [
+            ['id' => $ok->id, 'semantic_code' => 'ok'],
+            ['id' => $ng->id, 'semantic_code' => 'ng'],
+        ]);
+
+        $this->actingAsPrime($admin)->post(route('master-checksheet.vue-candidate.store'), [
+            'checksheet_code' => 'CONTEXT-EXISTING',
+            'checksheet_name' => 'Existing contextual',
+            'is_active' => '1',
+            'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+        ])->assertSessionHasNoErrors();
+
+        $checksheet = PmChecksheet::query()->where('checksheet_code', 'CONTEXT-EXISTING')->firstOrFail();
+        $standard = PmChecksheetStandard::query()->where('standard_name', 'Kondisi Pompa')->firstOrFail();
+        $payload['standards']['candidate-part'][0]['id'] = $standard->id;
+        config(['pm.executor_v2_enabled' => false, 'pm.review_v2_enabled' => false]);
+
+        $this->actingAsPrime($admin)->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
+            'checksheet_code' => $checksheet->checksheet_code,
+            'checksheet_name' => 'Existing contextual updated',
+            'is_active' => '1',
+            'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame('contextual', $standard->fresh()->selection_mode);
+        $this->assertSame(2, $standard->actions()->count());
+
+        $newStandard = $payload['standards']['candidate-part'][0];
+        unset($newStandard['id']);
+        $newStandard['name'] = 'Kondisi Baru';
+        $payload['standards']['candidate-part'][] = $newStandard;
+        $this->actingAsPrime($admin)->put(route('master-checksheet.vue-candidate.update', $checksheet->id), [
+            'checksheet_code' => $checksheet->checksheet_code,
+            'checksheet_name' => 'Must not be saved',
+            'is_active' => '1',
+            'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+        ])->assertSessionHasErrors('wizard_payload.standards');
+
+        $this->assertDatabaseMissing('pm_checksheet_standards', ['standard_name' => 'Kondisi Baru']);
+        $this->assertSame('Existing contextual updated', $checksheet->fresh()->checksheet_name);
+        $this->assertSame(2, $standard->fresh()->actions()->count());
     }
 
     public function test_candidate_contextual_membership_is_rejected_incompletely_and_atomically(): void

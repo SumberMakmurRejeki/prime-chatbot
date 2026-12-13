@@ -300,6 +300,43 @@ class PmReviewV2Test extends TestCase
         $this->assertSame(0, PmExecutionHistory::query()->where('pm_execution_id', $this->execution->id)->count());
     }
 
+    public function test_existing_v2_execution_uses_review_v2_when_flags_are_off(): void
+    {
+        $this->execution->forceFill([
+            'definition_snapshot_at' => now(),
+            'checksheet_id_snapshot' => 9,
+        ])->save();
+        $mixed = $this->contextualItem($this->execution, ['condition', 'maintenance'], true, 'Mixed Check');
+
+        foreach ([[false, false], [false, true], [true, false], [true, true]] as [$executor, $review]) {
+            config(['pm.executor_v2_enabled' => $executor, 'pm.review_v2_enabled' => $review]);
+            $this->actingAsPrime($this->admin)
+                ->get(route('pm-review.show', $this->execution->id))
+                ->assertInertia(fn (Assert $page) => $page->component('PM/Review/Show'));
+            $this->actingAsPrime($this->admin)
+                ->get(route('pm-review.edit', $this->execution->id))
+                ->assertInertia(fn (Assert $page) => $page->component('PM/Review/Edit'));
+        }
+
+        config(['pm.executor_v2_enabled' => false, 'pm.review_v2_enabled' => false]);
+        $this->inertiaPut(route('pm-review.update', $this->execution->id), [
+            'expected_revision' => 0,
+            'execution_contextual' => [$mixed->id => [
+                'condition_action_id' => 501,
+                'maintenance' => ['state' => 'none', 'action_ids' => []],
+            ]],
+            'change_note' => 'Koreksi saat flag nonaktif',
+        ])->assertSessionHasNoErrors()->assertStatus(303);
+        $this->assertSame('none', $mixed->fresh()->maintenance_state);
+        $this->actingAsPrime($this->admin)
+            ->withHeader('X-Inertia', 'true')
+            ->patch(route('pm-review.approve', $this->execution->id), [
+                'expected_revision' => $this->execution->fresh()->revision,
+                'review_note' => 'Disetujui',
+            ])->assertSessionHasNoErrors()->assertStatus(303);
+        $this->assertSame('approved', $this->execution->fresh()->status);
+    }
+
     public function test_v2_feature_gate_renders_legacy_blade_or_inertia_pages(): void
     {
         config(['pm.review_v2_enabled' => false]);

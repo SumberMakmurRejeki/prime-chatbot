@@ -67,10 +67,6 @@ class PmExecutionService
         $scheduleDate = $this->findScheduleDateForExecutor($machine);
         $execution = $this->findCanonicalExecution($machine, $scheduleDate, false);
 
-        if ($execution?->hasV2Definition() && ! config('pm.executor_v2_enabled', false)) {
-            throw ValidationException::withMessages(['machine' => 'PM Executor V2 belum diaktifkan.']);
-        }
-
         // Execution soft-deleted tetap identity histori dan bukan pekerjaan live;
         // jangan expose kembali sebagai checklist/editable executor.
         if ($execution?->trashed()) {
@@ -101,7 +97,7 @@ class PmExecutionService
             $scheduleDate,
             $execution,
             $itemKeyMode,
-            $allowV2Preview && (bool) config('pm.executor_v2_enabled', false),
+            $allowV2Preview && (bool) config('pm.executor_v2_enabled', false) && (bool) config('pm.review_v2_enabled', false),
         );
 
         if ($parts === []) {
@@ -496,10 +492,6 @@ class PmExecutionService
                 throw ValidationException::withMessages([
                     'machine' => self::MESSAGE_PM_NOT_STARTED,
                 ]);
-            }
-
-            if ($execution->hasV2Definition() && ! config('pm.executor_v2_enabled', false)) {
-                throw ValidationException::withMessages(['machine' => 'PM Executor V2 belum diaktifkan.']);
             }
 
             if ($execution->hasV2Definition() && $executionId === null) {
@@ -1521,10 +1513,6 @@ class PmExecutionService
         User $operator,
         ?int $expectedOccurrenceId = null,
     ): PmExecution {
-        if ($expectedOccurrenceId !== null && ! config('pm.executor_v2_enabled', false)) {
-            throw ValidationException::withMessages(['machine' => 'PM Executor V2 belum diaktifkan.']);
-        }
-
         // Discovery tanpa lock hanya menentukan parent pertama. Setelah Checksheet
         // dan Machine dikunci, occurrence serta provenance wajib dibaca ulang.
         $discoveredDate = $this->findScheduleDateForExecutor($machine, false, true);
@@ -1560,6 +1548,10 @@ class PmExecutionService
                     $this->assertStartableExecution($execution);
 
                     return $execution;
+                }
+
+                if ($expectedOccurrenceId !== null && ! config('pm.executor_v2_enabled', false)) {
+                    throw ValidationException::withMessages(['machine' => 'PM Executor V2 belum diaktifkan.']);
                 }
 
                 // Guard hanya untuk creation; execution yang sudah dimulai tetap
@@ -1718,10 +1710,6 @@ class PmExecutionService
 
             if ($expectedExecutionId !== null && (int) $execution->id !== $expectedExecutionId) {
                 throw new StalePmExecutionException;
-            }
-
-            if ($execution->hasV2Definition() && ! config('pm.executor_v2_enabled', false)) {
-                throw ValidationException::withMessages(['machine' => 'PM Executor V2 belum diaktifkan.']);
             }
 
             // Status dibaca setelah lock agar upload/delete tidak menempel ke execution selesai.
@@ -1940,8 +1928,10 @@ class PmExecutionService
             $partPosition++;
             foreach ($part->standards as $standard) {
 
-                // Guard contextual tetap aktif pada Start legacy.
-                if (! $v2Start && $standard->selection_mode === 'contextual') {
+                // Standard contextual baru memerlukan Executor dan Review V2.
+                if ($standard->selection_mode === 'contextual'
+                    && (! $v2Start || ($forNewStart && ! config('pm.review_v2_enabled', false)))
+                ) {
                     throw ValidationException::withMessages([
                         'machine' => 'Standard Condition contextual belum dapat dijalankan oleh PM Executor versi ini.',
                     ]);

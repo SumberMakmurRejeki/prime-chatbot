@@ -65,7 +65,7 @@ class PmReviewController extends Controller
     {
         $execution = $this->pmReviewService->findOrFail($executionId);
 
-        if (config('pm.review_v2_enabled')) {
+        if (config('pm.review_v2_enabled') || $execution->hasV2Definition()) {
             return $this->renderReview($request, 'Show', $this->pmReviewPresenter->show($execution));
         }
 
@@ -79,10 +79,11 @@ class PmReviewController extends Controller
 
     public function edit(Request $request, int $executionId): View|InertiaResponse|RedirectResponse
     {
-        $useInertia = config('pm.review_v2_enabled');
-        $execution = $useInertia
-            ? $this->pmReviewService->findForEdit($executionId)
-            : $this->pmReviewService->findOrFail($executionId);
+        $execution = $this->pmReviewService->findOrFail($executionId);
+        $useInertia = config('pm.review_v2_enabled') || $execution->hasV2Definition();
+        if ($useInertia) {
+            $execution = $this->pmReviewService->findForEdit($executionId);
+        }
 
         if ($execution->status !== 'waiting_review') {
             return redirect()
