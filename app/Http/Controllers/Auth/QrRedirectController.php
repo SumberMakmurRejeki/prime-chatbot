@@ -25,7 +25,7 @@ class QrRedirectController extends Controller
                 request: $request,
                 moduleName: 'machine',
                 action: 'machine_not_found',
-                description: sprintf('QR token %s not found', $qrToken),
+                description: 'QR mesin tidak valid atau tidak ditemukan.',
                 tableName: 'machines',
             );
 
@@ -52,7 +52,7 @@ class QrRedirectController extends Controller
             request: $request,
             moduleName: 'machine',
             action: 'scan_qr',
-            description: sprintf('QR scanned for machine %s before login', $machine->machine_code),
+            description: 'Akses mesin melalui QR berhasil.',
             tableName: 'machines',
             recordId: $machine->id,
         );

@@ -12,8 +12,7 @@ class GuestLoginController extends Controller
 {
     public function __construct(
         protected ActivityLogService $activityLog,
-    ) {
-    }
+    ) {}
 
     public function store(GuestLoginRequest $request): RedirectResponse
     {

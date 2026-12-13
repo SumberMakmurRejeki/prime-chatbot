@@ -6,6 +6,7 @@ import BaseButton from '../../../components/BaseButton.vue';
 import MachineDialog from '../../../components/MachineDialog.vue';
 import PageHeader from '../../../components/PageHeader.vue';
 import PrimeIcon from '../../../components/PrimeIcon.vue';
+import PrimePagination from '../../../components/PrimePagination.vue';
 import type { MasterMachine, MasterMachineProps } from '../../../types';
 
 const page = usePage<MasterMachineProps>();
@@ -192,14 +193,6 @@ function submitMachine(): void {
     }
 
     form.post(props.value.storeUrl, options);
-}
-
-function goPage(url: string | null): void {
-    if (!url) {
-        return;
-    }
-
-    router.get(url, {}, { preserveState: true, preserveScroll: true });
 }
 
 function openLifecycle(machine: MasterMachine, action: 'activate' | 'deactivate' | 'retire'): void {
@@ -478,12 +471,16 @@ function regenerateQr(): void {
                             </article>
                         </div>
 
-                        <footer class="flex flex-col gap-3 border-t border-prime-border px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
-                            <p class="text-sm text-prime-muted">Menampilkan {{ props.machines.from ?? 0 }}-{{ props.machines.to ?? 0 }} dari total {{ props.machines.total }} data</p>
-                            <nav class="flex flex-wrap items-center gap-1" aria-label="Navigasi halaman mesin">
-                                <button v-for="link in props.machines.links" :key="`${link.label}-${link.url}`" type="button" class="inline-flex min-h-10 min-w-10 items-center justify-center rounded-micro border px-2 text-sm" :class="link.active ? 'border-prime-primary bg-prime-primary text-white' : 'border-prime-border bg-white text-prime-text hover:bg-prime-surface'" :disabled="!link.url || link.active" :aria-current="link.active ? 'page' : undefined" @click="goPage(link.url)" v-html="link.label" />
-                            </nav>
-                        </footer>
+                        <PrimePagination
+                            :page="props.machines.current_page"
+                            :last-page="props.machines.last_page"
+                            :from="props.machines.from"
+                            :to="props.machines.to"
+                            :total="props.machines.total"
+                            label="Navigasi halaman mesin"
+                            class="border-t border-prime-border px-4 py-4"
+                            @update:page="(nextPage: number) => visit({ page: nextPage })"
+                        />
                     </template>
                 </div>
             </section>

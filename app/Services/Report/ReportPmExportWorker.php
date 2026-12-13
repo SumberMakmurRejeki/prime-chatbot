@@ -37,6 +37,7 @@ class ReportPmExportWorker
         'pm_schedules',
         'pm_executions',
         'pm_execution_items',
+        'pm_execution_parts',
         'pm_execution_item_action_results',
         'machines',
         'locations',

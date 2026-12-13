@@ -1,5 +1,33 @@
 @import 'tailwindcss';
 
+/*
+ * Font self-hosted: Poppins untuk heading dan Inter untuk body.
+ * Berkas berasal dari distribusi resmi; lisensi tersimpan di direktori yang sama.
+ */
+@font-face {
+    font-family: 'PrimePoppins';
+    src: url('../fonts/poppins/Poppins-Medium.ttf') format('truetype');
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: 'PrimePoppins';
+    src: url('../fonts/poppins/Poppins-SemiBold.ttf') format('truetype');
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: 'PrimeInter';
+    src: url('../fonts/inter/InterVariable.woff2') format('woff2');
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: swap;
+}
+
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 @source '../../storage/framework/views/*.php';
 @source "../**/*.blade.php";
@@ -8,7 +36,7 @@
 @source "../**/*.vue";
 
 @theme {
-    --font-sans: 'NotionInter', 'Inter', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
+    --font-sans: 'NotionInter', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
         'Segoe UI Symbol', 'Noto Color Emoji';
     --color-prime-bg: #ffffff;
     --color-prime-panel: #ffffff;
@@ -60,8 +88,157 @@
         rgba(0, 0, 0, 0.02) 0px 7px 15px,
         rgba(0, 0, 0, 0.04) 0px 14px 28px,
         rgba(0, 0, 0, 0.05) 0px 23px 52px;
+
 }
 
+/*
+ * Bridge token Inertia: warna mengacu ke theme Vuetify runtime, sedangkan halaman Blade
+ * yang tidak memasang Vuetify tetap memakai nilai legacy pada @theme di atas.
+ * Popup Vuetify di-teleport ke .v-overlay-container, sehingga scope tersebut disertakan.
+ */
+.prime-app,
+.v-overlay-container .v-theme--primeLight {
+    --v-font-body: 'PrimeInter', Arial, sans-serif;
+    --v-font-heading: 'PrimePoppins', sans-serif;
+    --font-sans: 'PrimeInter', Arial, sans-serif;
+
+    /* Warna mengikuti theme Vuetify runtime; hanya peran yang punya padanan Grafana. */
+    --color-prime-primary: rgb(var(--v-theme-primary));
+    --color-prime-primary-active: rgb(var(--v-theme-primary));
+    --color-prime-primary-strong: rgb(var(--v-theme-primary));
+    --color-prime-primary-soft: rgb(var(--v-theme-selected-surface));
+    --color-prime-active-badge-bg: rgb(var(--v-theme-selected-surface));
+    --color-prime-active-badge-text: rgb(var(--v-theme-primary));
+    --color-prime-bg: rgb(var(--v-theme-background));
+    --color-prime-soft: rgb(var(--v-theme-background));
+    --color-prime-warm-white: rgb(var(--v-theme-background));
+    --color-prime-panel: rgb(var(--v-theme-surface));
+    --color-prime-surface: rgb(var(--v-theme-surface));
+    --color-prime-text: rgb(var(--v-theme-on-surface));
+    --color-prime-ink: rgb(var(--v-theme-on-surface));
+    --color-prime-muted: rgb(var(--v-theme-secondary-text));
+    --color-prime-placeholder: rgb(var(--v-theme-navigation-text));
+    --color-prime-border: rgb(var(--v-theme-divider));
+    --color-prime-danger: rgb(var(--v-theme-error));
+    --color-prime-error: rgb(var(--v-theme-error));
+    --color-prime-success: rgb(var(--v-theme-success));
+    --color-prime-warning: rgb(var(--v-theme-warning));
+
+    /* Gradient Horizon Wash disimpan sebagai token CSS, bukan warna theme Vuetify. */
+    --gradient-horizon-wash: linear-gradient(120deg, #f7bfa3 10%, #e6b3e6 40%, #a3d8f7 75%, #7be7e7);
+    --radius-control: 8px;
+    --radius-navigation: 4px;
+    --radius-image: 12px;
+    --space-card-padding: 12px;
+    --space-element-gap: 12px;
+    --space-section: 64px;
+    --content-max-width: 1280px;
+    --shadow-elevation-1: 0 1px 2px rgba(0, 0, 0, 0.05), 0 1px 4px rgba(0, 0, 0, 0.06);
+    --font-size-heading-small: 24px;
+    --font-size-heading: 30px;
+    --line-height-heading: 1.25;
+    --font-size-display-small: 36px;
+    --font-size-display: 48px;
+    --font-size-display-large: 60px;
+    --tracking-heading-small: -0.6px;
+    --radius-card: 24px;
+    --tracking-heading: -0.75px;
+
+    font-family: var(--font-sans);
+}
+
+/* Heading operasional memakai Poppins 600; ukuran tetap berasal dari setiap halaman. */
+.prime-app :is(h1, h2, h3, h4, h5, h6),
+.v-overlay-container :is(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--v-font-heading);
+    font-weight: 600;
+}
+
+/* Judul dialog tidak selalu elemen heading HTML, sehingga ditata lewat VCardTitle. */
+.v-overlay-container .v-dialog .v-card-title {
+    font-family: var(--v-font-heading);
+    font-size: var(--font-size-heading-small);
+    font-weight: 600;
+    line-height: 1.25;
+}
+
+
+/*
+ * Varian outlined bawaan Vuetify memakai `border: thin solid currentColor`
+ * sehingga teks gelap menghasilkan border hitam. Pada permukaan Operator
+ * border disamakan dengan Divider Ash tanpa mengubah theme global.
+ */
+.operator-shell .v-btn--variant-outlined,
+.operator-shell .v-chip--variant-outlined,
+.operator-shell .v-card--variant-outlined {
+    border-color: rgb(var(--v-theme-divider));
+}
+
+/*
+ * Kartu konten Inertia memakai Divider Ash untuk varian flat dan elevated.
+ * Varian flat tetap tanpa shadow agar pilihan varian komponen dihormati,
+ * sedangkan varian elevated memakai shadow ringan desain.
+ */
+.prime-app .v-card--variant-flat {
+    border: thin solid rgb(var(--v-theme-divider));
+    box-shadow: none;
+}
+
+.prime-app .v-card--variant-elevated {
+    border: thin solid rgb(var(--v-theme-divider));
+    box-shadow: var(--shadow-elevation-1);
+}
+
+/* Surface dialog dapat langsung menjadi anak overlay atau dibungkus elemen form. */
+.v-overlay-container .v-dialog > .v-overlay__content > .v-card.v-card--variant-elevated,
+.v-overlay-container .v-dialog > .v-overlay__content > form > .v-card.v-card--variant-elevated {
+    border: thin solid rgb(var(--v-theme-divider));
+    box-shadow: var(--shadow-elevation-1);
+}
+
+/* Outline Input Steel tidak diwariskan ke label floating di dalam notch. */
+:where(.prime-app, .v-overlay-container) .v-field--variant-outlined:not(.v-field--disabled) .v-field__outline {
+    --v-field-border-opacity: 1;
+    color: color-mix(in srgb, rgb(var(--v-theme-input-border)) 65%, rgb(var(--v-theme-on-surface)));
+}
+
+/* Label field aktif memakai Graphite Copy tanpa menimpa opacity native saat disabled. */
+:where(.prime-app, .v-overlay-container) .v-field:not(.v-field--disabled) .v-label.v-field-label {
+    color: rgb(var(--v-theme-secondary-text));
+    opacity: 1;
+}
+
+:where(.prime-app, .v-overlay-container) .v-field:not(.v-field--disabled).v-field--focused .v-label.v-field-label {
+    color: rgb(var(--v-theme-primary));
+}
+
+:where(.prime-app, .v-overlay-container) .v-field:not(.v-field--disabled).v-field--error .v-label.v-field-label {
+    color: rgb(var(--v-theme-error));
+}
+
+/* Placeholder aktif memakai Slate Navigation, tanpa mengubah disabled opacity native. */
+:where(.prime-app, .v-overlay-container) .v-field:not(.v-field--disabled) :is(input, textarea)::placeholder {
+    color: rgb(var(--v-theme-navigation-text));
+    opacity: 1;
+}
+
+:where(.prime-app, .v-overlay-container) .v-field:not(.v-field--disabled) :is(input, textarea) {
+    color: rgb(var(--v-theme-on-surface));
+}
+
+/* Focus dan error tetap mengikuti warna semantik pada outline Vuetify. */
+:where(.prime-app, .v-overlay-container) .v-field--variant-outlined.v-field--focused .v-field__outline {
+    color: rgb(var(--v-theme-primary));
+}
+
+:where(.prime-app, .v-overlay-container) .v-field--variant-outlined.v-field--error .v-field__outline {
+    color: rgb(var(--v-theme-error));
+}
+
+/* Tab non-aktif memakai Slate Navigation; tab aktif tetap mengikuti warna prop VTabs. */
+:where(.prime-app, .v-overlay-container) .v-tab:not(.v-tab--selected) {
+    color: rgb(var(--v-theme-navigation-text));
+}
 /* Shell kandidat Inertia memakai kolom tetap; lebar collapse disamakan dengan shell Blade. */
 @media (min-width: 1024px) {
     #prime-shell.sidebar-collapsed #prime-sidebar {

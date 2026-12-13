@@ -77,7 +77,7 @@ class ReportPmScopeTest extends TestCase
     public function test_default_report_scope_includes_month_boundaries_and_only_eligible_older_work(): void
     {
         $occurrences = $this->createScopeOccurrences();
-        $this->actingAs($this->admin);
+        $this->actingAsPrime($this->admin);
 
         $firstPage = $this->get('/report/pm');
         $secondPage = $this->get('/report/pm?page=2');
@@ -151,7 +151,7 @@ class ReportPmScopeTest extends TestCase
     {
         $occurrences = $this->createScopeOccurrences();
 
-        $response = $this->actingAs($this->admin)->get('/report/pm?status=approved');
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm?status=approved');
 
         $this->assertSame($this->occurrenceIds($occurrences, ['month_start_approved']), $this->reportOccurrenceIds($response));
     }
@@ -160,7 +160,7 @@ class ReportPmScopeTest extends TestCase
     {
         $occurrences = $this->createScopeOccurrences();
 
-        $response = $this->actingAs($this->admin)->get('/report/pm?status=overdue');
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm?status=overdue');
 
         $this->assertSame(
             $this->occurrenceIds($occurrences, ['month_start_overdue', 'older_overdue', 'older_paused_overdue']),
@@ -172,7 +172,7 @@ class ReportPmScopeTest extends TestCase
     {
         $occurrences = $this->createScopeOccurrences();
 
-        $response = $this->actingAs($this->admin)->get('/report/pm?'.http_build_query([
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm?'.http_build_query([
             'start_date' => '2026-09-01',
             'end_date' => '2026-09-30',
             'status' => 'approved',
@@ -185,7 +185,7 @@ class ReportPmScopeTest extends TestCase
     {
         $occurrences = $this->createScopeOccurrences();
 
-        $response = $this->actingAs($this->admin)->get('/report/pm?'.http_build_query([
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm?'.http_build_query([
             'start_date' => '2026-09-29',
             'end_date' => '2026-09-30',
         ]));
@@ -200,7 +200,7 @@ class ReportPmScopeTest extends TestCase
     {
         $occurrences = $this->createScopeOccurrences();
 
-        $response = $this->actingAs($this->admin)->get('/report/pm?'.http_build_query([
+        $response = $this->actingAsPrime($this->admin)->get('/report/pm?'.http_build_query([
             'start_date' => '2026-09-19',
             'end_date' => '2026-09-20',
         ]));

@@ -116,7 +116,7 @@ const FULL_SCRIPT = `${safeHtmlSrc}\n${impactSrc}\n${appSrc}`;
 //
 // Mengembalikan jsdom `document` untuk assertion selanjutnya.
 // ---------------------------------------------------------------------------
-function buildWizardDom({ editId = '', seedMachines = [], seedPayload = {}, seedActions = [], errorStep = '' } = {}) {
+function buildWizardDom({ editId = '', seedMachines = [], seedPayload = {}, seedActions = [], errorStep = '', fetchImpl = null } = {}) {
     // Escape kutip tunggal pada JSON agar bisa ditempatkan di atribut HTML berkutip tunggal
     const escapeSQ = (json) => json.replace(/'/g, '&#39;');
 
@@ -139,6 +139,7 @@ function buildWizardDom({ editId = '', seedMachines = [], seedPayload = {}, seed
     data-edit-id="${editId}"
     data-preview-url=""
     data-apply-url=""
+    data-action-store-url="/master/actions"
     data-seed-machines='${machinesAttr}'
     data-seed-payload='${payloadAttr}'
     data-seed-actions='${actionsAttr}'>
@@ -201,6 +202,9 @@ function buildWizardDom({ editId = '', seedMachines = [], seedPayload = {}, seed
         headers: { get: () => 'application/json' },
         json: () => Promise.resolve({}),
     });
+    if (fetchImpl) {
+        window.fetch = fetchImpl;
+    }
     window.atob = (s) => Buffer.from(s, 'base64').toString('binary');
 
     // Eksekusi source production di dalam jsdom Window context
@@ -855,4 +859,103 @@ test('wizard opens the step selected by the Laravel validation error key', () =>
         false,
         'unmapped validation keys fall back to the header step',
     );
+});
+const inlineActionWizard = (options = {}) => buildWizardDom({
+    seedMachines: [{ id: 1, code: 'MESIN-01', name: 'Mesin Uji', location: 'Line 1' }],
+    seedActions: [],
+    seedPayload: {
+        selected_machine_ids: [1],
+        parts: { 1: [{ id: 'part-1', name: 'Komponen Uji', description: '' }] },
+        standards: {
+            'part-1': [{ name: 'Kondisi', input_type: 'action', action_ids: [], action_options: [], is_required: true, is_active: true }],
+        },
+        schedule: { frequency_type: 'daily', weekly_days: [], monthly_day: null, operational_from: '2026-10-01' },
+    },
+    ...options,
+});
+
+const inlineActionSuccess = (id = 91) => ({
+    ok: true,
+    status: 201,
+    headers: { get: () => 'application/json' },
+    json: () => Promise.resolve({ action: { id, action_label: 'TINDAKAN BARU', is_active: true } }),
+});
+
+const flushInlineActionRequest = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test('inline Master Action sends a trimmed Maintenance-only payload', async () => {
+    let request;
+    const document = inlineActionWizard({ fetchImpl: (_url, options) => {
+        request = options;
+        return Promise.resolve(inlineActionSuccess());
+    } });
+    const input = document.querySelector('[data-new-action-label="part-1:0"]');
+    input.value = '  TINDAKAN BARU  ';
+    document.querySelector('[data-create-master-action="part-1:0"]').click();
+    await flushInlineActionRequest();
+
+    assert.equal(request.method, 'POST');
+    assert.deepEqual(JSON.parse(request.body), {
+        action_label: 'TINDAKAN BARU',
+        category: 'maintenance',
+        semantic_code: null,
+    });
+});
+
+test('inline Master Action creation pairs the new Action with the same standard on 201', async () => {
+    const document = inlineActionWizard({ fetchImpl: () => Promise.resolve(inlineActionSuccess(91)) });
+    document.querySelector('[data-new-action-label="part-1:0"]').value = 'TINDAKAN BARU';
+    document.querySelector('[data-create-master-action="part-1:0"]').click();
+    await flushInlineActionRequest();
+
+    assert.deepEqual(Array.from(document.querySelector('[data-action-picker="part-1:0"]').options).map(({ value }) => value), ['', '91']);
+    assert.match(document.querySelector('[data-standards-builder]').textContent, /TINDAKAN BARU/);
+});
+
+test('inline Master Action response does not pair a standard removed while request is pending', async () => {
+    let resolveResponse;
+    const document = inlineActionWizard({ fetchImpl: () => new Promise((resolve) => { resolveResponse = resolve; }) });
+    document.querySelector('[data-new-action-label="part-1:0"]').value = 'TINDAKAN BARU';
+    document.querySelector('[data-create-master-action="part-1:0"]').click();
+    document.querySelector('[data-remove-standard="part-1:0"]').click();
+    resolveResponse(inlineActionSuccess(91));
+    await flushInlineActionRequest();
+
+    const replacementStandard = document.querySelector('[data-standard-type="part-1:0"]');
+    assert.ok(replacementStandard);
+    assert.equal(replacementStandard.value, '');
+    assert.equal(document.querySelector('[data-action-picker="part-1:0"]'), null);
+});
+
+test('inline Master Action response does not pair a standard changed to numeric while pending', async () => {
+    let resolveResponse;
+    const document = inlineActionWizard({ fetchImpl: () => new Promise((resolve) => { resolveResponse = resolve; }) });
+    document.querySelector('[data-new-action-label="part-1:0"]').value = 'TINDAKAN BARU';
+    document.querySelector('[data-create-master-action="part-1:0"]').click();
+    const type = document.querySelector('[data-standard-type="part-1:0"]');
+    type.value = 'number';
+    type.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
+    resolveResponse(inlineActionSuccess(91));
+    await flushInlineActionRequest();
+
+    assert.equal(document.querySelector('[data-standard-type="part-1:0"]').value, 'number');
+    assert.equal(document.querySelector('[data-action-picker="part-1:0"]'), null);
+});
+
+test('duplicate inline Master Action submissions for one standard send one request', async () => {
+    let requestCount = 0;
+    let resolveResponse;
+    const document = inlineActionWizard({ fetchImpl: () => {
+        requestCount++;
+        return new Promise((resolve) => { resolveResponse = resolve; });
+    } });
+    document.querySelector('[data-new-action-label="part-1:0"]').value = 'TINDAKAN BARU';
+    const button = document.querySelector('[data-create-master-action="part-1:0"]');
+    // dispatchEvent tetap menjalankan listener walau tombol sudah disabled,
+    // sehingga guard pending benar-benar diuji, bukan perilaku disabled bawaan.
+    button.dispatchEvent(new document.defaultView.Event('click', { bubbles: true }));
+    button.dispatchEvent(new document.defaultView.Event('click', { bubbles: true }));
+    assert.equal(requestCount, 1);
+    resolveResponse(inlineActionSuccess(91));
+    await flushInlineActionRequest();
 });

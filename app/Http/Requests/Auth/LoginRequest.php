@@ -2,9 +2,17 @@
 
 namespace App\Http\Requests\Auth;
 
-use Illuminate\Foundation\Http\FormRequest;
+use Laravel\Fortify\Http\Requests\LoginRequest as FortifyLoginRequest;
 
-class LoginRequest extends FormRequest
+/**
+ * Request login akun PRIME untuk pipeline Fortify.
+ *
+ * Kelas ini mewarisi request Fortify agar type-hint pada
+ * AuthenticatedSessionController menerima request aplikasi, sambil
+ * mempertahankan trim username, batas panjang, dan pesan Bahasa
+ * Indonesia dari kontrak existing.
+ */
+class LoginRequest extends FortifyLoginRequest
 {
     protected $redirectRoute = 'login';
 
@@ -21,8 +29,12 @@ class LoginRequest extends FormRequest
      */
     protected function prepareForValidation(): void
     {
+        // Remember-me dinonaktifkan server-side: nilai apa pun dari form
+        // atau JSON selalu dipaksa false agar tidak ada persistent
+        // authentication di luar kontrak idle/absolute timeout.
         $this->merge([
             'username' => trim((string) $this->input('username')),
+            'remember' => false,
         ]);
     }
 

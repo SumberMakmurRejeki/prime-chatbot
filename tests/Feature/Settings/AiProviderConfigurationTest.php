@@ -34,14 +34,19 @@ class AiProviderConfigurationTest extends TestCase
     public function test_only_active_ai_manager_can_view_or_save_provider_configuration(): void
     {
         $this->get('/settings/ai/providers')->assertRedirect('/login');
-        $this->actingAs($this->admin)->get('/settings/ai/providers')->assertForbidden();
-        $this->actingAs($this->admin)->post('/settings/ai/providers', $this->validPayload())->assertForbidden();
-        $this->actingAs($this->operator)->get('/settings/ai/providers')->assertRedirect('/403');
-        $this->actingAs($this->operator)->post('/settings/ai/providers', $this->validPayload())->assertRedirect('/403');
+        $this->actingAsPrime($this->admin)->get('/settings/ai/providers')->assertForbidden();
+        $this->actingAsPrime($this->admin)->post('/settings/ai/providers', $this->validPayload())->assertForbidden();
+        $this->assertAuthenticatedAs($this->admin, 'web');
+        $this->actingAsPrime($this->operator)->get('/settings/ai/providers')->assertRedirect('/403');
+        $this->actingAsPrime($this->operator)->post('/settings/ai/providers', $this->validPayload())->assertRedirect('/403');
+        $this->assertAuthenticatedAs($this->operator, 'web');
 
+        // Akun nonaktif dicabut oleh middleware lifecycle sebelum pemeriksaan izin berjalan.
         $this->manager->forceFill(['is_active' => false])->save();
-        $this->actingAs($this->manager)->get('/settings/ai/providers')->assertForbidden();
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->validPayload())->assertForbidden();
+        $this->actingAs($this->manager)->get('/settings/ai/providers')->assertRedirect(route('login'));
+        $this->assertGuest('web');
+        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->validPayload())->assertRedirect(route('login'));
+        $this->assertGuest('web');
         $this->assertDatabaseCount('ai_provider_configurations', 0);
     }
 
@@ -71,7 +76,7 @@ class AiProviderConfigurationTest extends TestCase
         $logHandler = new TestHandler;
         app('log')->getLogger()->pushHandler($logHandler);
 
-        $response = $this->actingAs($this->manager)->from('/settings/ai/providers')->post('/settings/ai/providers', $payload);
+        $response = $this->actingAsPrime($this->manager)->from('/settings/ai/providers')->post('/settings/ai/providers', $payload);
         $response->assertRedirect('/settings/ai/providers');
 
         $configuration = AiProviderConfiguration::query()->with('revisions')->firstOrFail();
@@ -94,7 +99,7 @@ class AiProviderConfigurationTest extends TestCase
 
     public function test_provider_revisions_do_not_leak_across_instances_and_metadata_query_excludes_secret_value(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->validPayload([
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->validPayload([
             'display_name' => 'Chat One',
             'credential' => 'chat-one-secret',
         ]))->assertRedirect();
@@ -118,7 +123,7 @@ class AiProviderConfigurationTest extends TestCase
 
     public function test_revision_edit_reuses_or_replaces_credential_without_mutating_previous_revision(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->validPayload(['credential' => 'initial-secret']))->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->validPayload(['credential' => 'initial-secret']))->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $first = $configuration->revisions()->firstOrFail();
 
@@ -146,7 +151,7 @@ class AiProviderConfigurationTest extends TestCase
 
     public function test_revision_number_is_allocated_under_configuration_lock_and_internal_state_is_not_mass_assignable(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->validPayload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->validPayload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
 
         $this->post('/settings/ai/providers/'.$configuration->id.'/revisions', $this->validPayload([
@@ -168,7 +173,7 @@ class AiProviderConfigurationTest extends TestCase
     public function test_driver_field_cannot_override_the_fixed_openai_compatible_driver(): void
     {
         foreach (['sumopod', 'gemini', ''] as $attemptedDriver) {
-            $this->actingAs($this->manager)->from('/settings/ai/providers')->post('/settings/ai/providers', $this->validPayload([
+            $this->actingAsPrime($this->manager)->from('/settings/ai/providers')->post('/settings/ai/providers', $this->validPayload([
                 'driver' => $attemptedDriver,
                 'display_name' => 'Driver ['.$attemptedDriver.']',
             ]))->assertRedirect()->assertSessionHasNoErrors();
@@ -184,7 +189,7 @@ class AiProviderConfigurationTest extends TestCase
     public function test_invalid_provider_input_is_rejected_without_partial_rows_and_secret_is_not_old_input(): void
     {
         $secret = 'secret-must-not-return';
-        $response = $this->from('/settings/ai/providers')->actingAs($this->manager)->post('/settings/ai/providers', $this->validPayload([
+        $response = $this->from('/settings/ai/providers')->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->validPayload([
             'base_url' => 'file:///etc/passwd',
             'credential' => $secret,
         ]));
@@ -197,7 +202,7 @@ class AiProviderConfigurationTest extends TestCase
 
     public function test_base_url_is_required_for_a_new_provider(): void
     {
-        $response = $this->actingAs($this->manager)->from('/settings/ai/providers')->post('/settings/ai/providers', $this->validPayload([
+        $response = $this->actingAsPrime($this->manager)->from('/settings/ai/providers')->post('/settings/ai/providers', $this->validPayload([
             'base_url' => null,
         ]));
 
@@ -211,7 +216,7 @@ class AiProviderConfigurationTest extends TestCase
         // Alamat privat (mis. 127.0.0.1) ditolak pada saat outbound oleh pinning
         // transport AI-1B2, sedangkan sintaks endpoint ditolak saat penyimpanan.
         foreach (['http://api.example.test/v1', 'https://localhost/v1', 'https://api.example.test:8443/v1', 'https://user:pass@api.example.test/v1'] as $unsafe) {
-            $response = $this->actingAs($this->manager)->from('/settings/ai/providers')->post('/settings/ai/providers', $this->validPayload([
+            $response = $this->actingAsPrime($this->manager)->from('/settings/ai/providers')->post('/settings/ai/providers', $this->validPayload([
                 'base_url' => $unsafe,
             ]));
 
@@ -224,7 +229,7 @@ class AiProviderConfigurationTest extends TestCase
 
     public function test_simplified_form_omissions_have_safe_server_defaults_and_save_stays_untested(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->validPayload([
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->validPayload([
             'display_name' => 'Tanpa parameter',
         ]))->assertRedirect()->assertSessionHasNoErrors();
 
@@ -241,7 +246,7 @@ class AiProviderConfigurationTest extends TestCase
     public function test_both_purpose_values_are_accepted_and_credential_may_be_blank(): void
     {
         foreach ([['chat', 'Chat only'], ['embedding', 'Embedding only']] as [$purpose, $name]) {
-            $this->actingAs($this->manager)->post('/settings/ai/providers', $this->validPayload([
+            $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->validPayload([
                 'display_name' => $name,
                 'purpose' => $purpose,
                 'credential' => '',
@@ -257,7 +262,7 @@ class AiProviderConfigurationTest extends TestCase
         $this->withSession([
             'errors' => new MessageBag(['base_url' => ['Base URL ditolak oleh kebijakan endpoint aman.']]),
             '_old_input' => ['_provider_form' => 'create', 'display_name' => 'Draft aman'],
-        ])->actingAs($this->manager)->get('/settings/ai/providers')->assertOk()
+        ])->actingAsPrime($this->manager)->get('/settings/ai/providers')->assertOk()
             ->assertSee('Base URL ditolak oleh kebijakan endpoint aman.')
             ->assertSee('data-provider-error-modal="create"', false)
             ->assertSee('value="Draft aman"', false);
@@ -265,7 +270,7 @@ class AiProviderConfigurationTest extends TestCase
 
     public function test_provider_page_uses_modal_forms_and_a_compact_list_without_technical_fields(): void
     {
-        $page = $this->actingAs($this->manager)->get('/settings/ai/providers')->assertOk();
+        $page = $this->actingAsPrime($this->manager)->get('/settings/ai/providers')->assertOk();
         $html = (string) $page->getContent();
 
         $page->assertSee('+ Tambah Provider')
@@ -295,7 +300,7 @@ class AiProviderConfigurationTest extends TestCase
     public function test_new_configuration_modal_prefills_latest_provider_values_without_rendering_credential(): void
     {
         $secret = 'prefill-secret-must-not-render';
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->validPayload([
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->validPayload([
             'display_name' => 'Provider Prefill',
             'purpose' => 'embedding',
             'model_id' => 'vendor/latest-embed',
@@ -320,7 +325,7 @@ class AiProviderConfigurationTest extends TestCase
     public function test_audit_records_allowlisted_provider_metadata_without_credentials(): void
     {
         $secret = 'audit-secret-must-never-persist';
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->validPayload(['credential' => $secret]))->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->validPayload(['credential' => $secret]))->assertRedirect();
 
         $audit = DB::table('user_activity_logs')->where('module_name', 'ai_provider_configuration')->firstOrFail();
         $values = $audit->new_values;
@@ -333,7 +338,7 @@ class AiProviderConfigurationTest extends TestCase
     public function test_ai_manager_can_delete_one_provider_with_all_owned_revisions_and_safe_audit(): void
     {
         $secret = 'delete-proof-fake-secret';
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->validPayload([
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->validPayload([
             'display_name' => 'Delete Target',
             'credential' => $secret,
         ]))->assertRedirect();
@@ -384,11 +389,11 @@ class AiProviderConfigurationTest extends TestCase
 
     public function test_only_ai_manager_can_delete_a_provider(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->validPayload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->validPayload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
 
-        $this->actingAs($this->admin)->delete('/settings/ai/providers/'.$configuration->id)->assertForbidden();
-        $this->actingAs($this->operator)->delete('/settings/ai/providers/'.$configuration->id)->assertRedirect('/403');
+        $this->actingAsPrime($this->admin)->delete('/settings/ai/providers/'.$configuration->id)->assertForbidden();
+        $this->actingAsPrime($this->operator)->delete('/settings/ai/providers/'.$configuration->id)->assertRedirect('/403');
         $this->app['auth']->logout();
         $this->delete('/settings/ai/providers/'.$configuration->id)->assertRedirect('/login');
 
@@ -398,7 +403,7 @@ class AiProviderConfigurationTest extends TestCase
 
     public function test_provider_page_exposes_delete_confirmation_readiness_and_fresh_add_form_values(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->validPayload([
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->validPayload([
             'display_name' => 'Ready Provider',
         ]))->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
@@ -406,7 +411,7 @@ class AiProviderConfigurationTest extends TestCase
         $revision->forceFill(['test_state' => 'passed', 'test_attempt_id' => 'ready-attempt', 'test_started_at' => now(), 'tested_at' => now()])->save();
         $configuration->forceFill(['active_revision_id' => $revision->id])->save();
 
-        $response = $this->actingAs($this->manager)->get('/settings/ai/providers')->assertOk();
+        $response = $this->actingAsPrime($this->manager)->get('/settings/ai/providers')->assertOk();
         $html = (string) $response->getContent();
         $response->assertSee('Siap digunakan')
             ->assertDontSee('Digunakan PRIME')
@@ -426,7 +431,7 @@ class AiProviderConfigurationTest extends TestCase
     public function test_application_credential_placeholders_are_rejected_without_creating_or_changing_revisions(): void
     {
         foreach (['••••••••', '********', 'Credential tersimpan'] as $placeholder) {
-            $response = $this->actingAs($this->manager)
+            $response = $this->actingAsPrime($this->manager)
                 ->from('/settings/ai/providers')
                 ->post('/settings/ai/providers', $this->validPayload(['credential' => $placeholder]));
 
@@ -437,7 +442,7 @@ class AiProviderConfigurationTest extends TestCase
         $this->assertDatabaseCount('ai_provider_configurations', 0);
         $this->assertDatabaseCount('ai_provider_configuration_revisions', 0);
 
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->validPayload([
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->validPayload([
             'credential' => 'initial-secret',
         ]))->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
@@ -462,7 +467,7 @@ class AiProviderConfigurationTest extends TestCase
 
     public function test_supported_revision_flow_never_rewrites_existing_revision_rows(): void
     {
-        $this->actingAs($this->manager)->post('/settings/ai/providers', $this->validPayload())->assertRedirect();
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->validPayload())->assertRedirect();
         $configuration = AiProviderConfiguration::query()->firstOrFail();
         $first = $configuration->revisions()->firstOrFail();
         $firstSnapshot = $first->only(['id', 'revision_number', 'driver', 'model_id', 'enabled', 'test_state']);

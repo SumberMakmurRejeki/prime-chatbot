@@ -56,6 +56,9 @@ class User extends Authenticatable
             'is_active' => 'boolean',
             'manage_ai' => 'boolean',
             'last_login_at' => 'datetime',
+            'must_change_password' => 'boolean',
+            'temporary_password_expires_at' => 'datetime',
+            'auth_session_version' => 'integer',
             'password' => 'hashed',
         ];
     }

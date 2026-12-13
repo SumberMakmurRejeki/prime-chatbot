@@ -31,6 +31,8 @@
         <env name="WEBPUSH_DB_CONNECTION" value="sqlite" force="true"/>
         <env name="MAIL_MAILER" value="array" force="true"/>
         <env name="PULSE_ENABLED" value="false" force="true"/>
+        <!-- Renderer Review legacy adalah target default test; suite V2 memilih Inertia secara eksplisit. -->
+        <env name="PM_REVIEW_V2_ENABLED" value="false" force="true"/>
         <env name="QUEUE_CONNECTION" value="sync" force="true"/>
         <env name="SESSION_DRIVER" value="array" force="true"/>
         <env name="TELESCOPE_ENABLED" value="false" force="true"/>
@@ -44,6 +46,7 @@
         <server name="WEBPUSH_DB_CONNECTION" value="sqlite" force="true"/>
         <server name="MAIL_MAILER" value="array" force="true"/>
         <server name="PULSE_ENABLED" value="false" force="true"/>
+        <server name="PM_REVIEW_V2_ENABLED" value="false" force="true"/>
         <server name="QUEUE_CONNECTION" value="sync" force="true"/>
         <server name="SESSION_DRIVER" value="array" force="true"/>
         <server name="TELESCOPE_ENABLED" value="false" force="true"/>

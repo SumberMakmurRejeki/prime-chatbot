@@ -13,8 +13,15 @@ class ApprovePmExecutionRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
+        if (! $this->exists('review_note')) {
+            return;
+        }
+
+        $rawReviewNote = $this->input('review_note');
         $this->merge([
-            'review_note' => $this->has('review_note') ? trim((string) $this->input('review_note')) : null,
+            // Null eksplisit berarti kosong; field yang absen tetap tidak
+            // dikirim. Nilai non-string lainnya ditolak oleh rule string.
+            'review_note' => is_string($rawReviewNote) ? trim($rawReviewNote) : ($rawReviewNote ?? ''),
         ]);
     }
 

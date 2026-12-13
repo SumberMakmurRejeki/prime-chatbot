@@ -14,6 +14,7 @@ class PmExecutionItem extends Model
 
     protected $fillable = [
         'pm_execution_id',
+        'pm_execution_part_id',
         'pm_checksheet_part_id',
         'pm_checksheet_standard_id',
         'part_name_snapshot',
@@ -31,6 +32,10 @@ class PmExecutionItem extends Model
         'is_warning',
         'warning_message',
         'note',
+        // Snapshot contextual V2; NULL berarti baris legacy.
+        'definition_context_snapshot',
+        'maintenance_state',
+        'standard_note',
     ];
 
     protected function casts(): array
@@ -43,7 +48,51 @@ class PmExecutionItem extends Model
             'number_value' => 'decimal:2',
             'is_required_snapshot' => 'boolean',
             'is_warning' => 'boolean',
+            'definition_context_snapshot' => 'array',
+            'maintenance_state' => 'string',
         ];
+    }
+
+    /**
+     * True hanya untuk item yang dibekukan oleh PM Executor V2 contextual.
+     *
+     * Marker version memisahkan representasi legacy dari V2 tanpa menebak
+     * semantik histori lama.
+     */
+    public function isFrozenContextual(): bool
+    {
+        return $this->definition_context_snapshot !== null
+            && ($this->definition_context_snapshot['version'] ?? null) === 'v2'
+            && $this->selection_mode_snapshot === 'contextual';
+    }
+
+    /**
+     * True untuk setiap item yang dibekukan oleh PM Executor V2, termasuk
+     * Standard Action, number dan range non-contextual.
+     */
+    public function hasV2Definition(): bool
+    {
+        return $this->definition_context_snapshot !== null
+            && ($this->definition_context_snapshot['version'] ?? null) === 'v2';
+    }
+
+    /**
+     * Subset Action beku sesuai kategori, terurut position dari pivot Standard.
+     *
+     * @return array<int, array{action_id:?int,label:string,category:string,semantic_code:?string,position:int}>
+     */
+    public function frozenActions(string $category): array
+    {
+        $actions = $this->definition_context_snapshot['actions'] ?? [];
+
+        if (! is_array($actions)) {
+            return [];
+        }
+
+        return array_values(array_filter(
+            $actions,
+            static fn (array $action): bool => ($action['category'] ?? null) === $category,
+        ));
     }
 
     /**
@@ -62,6 +111,11 @@ class PmExecutionItem extends Model
     public function part(): BelongsTo
     {
         return $this->belongsTo(PmChecksheetPart::class, 'pm_checksheet_part_id');
+    }
+
+    public function executionPart(): BelongsTo
+    {
+        return $this->belongsTo(PmExecutionPart::class, 'pm_execution_part_id');
     }
 
     public function standard(): BelongsTo

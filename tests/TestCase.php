@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Models\User;
 use App\Providers\TestingDatabaseServiceProvider;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 
@@ -27,5 +28,23 @@ abstract class TestCase extends BaseTestCase
         }
 
         return parent::createApplication();
+    }
+
+    /**
+     * Simulasikan session akun PRIME yang sah untuk pengujian fitur bisnis.
+     */
+    protected function actingAsPrime(User $user, ?string $guard = null): static
+    {
+        $this->actingAs($user, $guard);
+
+        $session = ['auth_session_version' => (int) $user->auth_session_version];
+
+        if ($user->role === 'operator') {
+            $session['operator_session_started_at'] = now()->toIso8601String();
+        } else {
+            $this->app['session']->forget('operator_session_started_at');
+        }
+
+        return $this->withSession($session);
     }
 }

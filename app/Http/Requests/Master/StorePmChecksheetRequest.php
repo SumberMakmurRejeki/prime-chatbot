@@ -5,6 +5,7 @@ namespace App\Http\Requests\Master;
 use App\Models\PmAction;
 use App\Services\PM\BusinessDate;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class StorePmChecksheetRequest extends FormRequest
@@ -106,6 +107,7 @@ class StorePmChecksheetRequest extends FormRequest
                 }
 
                 $partIds = [];
+                $standardIds = [];
 
                 foreach ($machineIds as $machineId) {
                     $machineParts = $parts[$machineId] ?? null;
@@ -157,7 +159,7 @@ class StorePmChecksheetRequest extends FormRequest
 
                         $standardNames = [];
                         foreach ($partStandards as $standardRow) {
-                            $allowedAttributes = ['name', 'input_type', 'selection_mode', 'action_options', 'action_ids', 'target_value', 'min_value', 'max_value', 'unit', 'description', 'is_required', 'is_active'];
+                            $allowedAttributes = ['id', 'name', 'input_type', 'selection_mode', 'action_options', 'action_ids', 'action_members', 'target_value', 'min_value', 'max_value', 'unit', 'description', 'is_required', 'is_active'];
                             if (! is_array($standardRow)
                                 || array_diff(array_keys($standardRow), $allowedAttributes) !== []
                                 || ! is_string($standardRow['name'] ?? null)
@@ -191,11 +193,42 @@ class StorePmChecksheetRequest extends FormRequest
                                 continue;
                             }
 
+                            $supportsContextualStandards = $this->supportsContextualStandards();
+                            if (! $supportsContextualStandards
+                                && (array_key_exists('id', $standardRow)
+                                    || array_key_exists('action_members', $standardRow)
+                                    || ($standardRow['selection_mode'] ?? null) === 'contextual')
+                            ) {
+                                $validator->errors()->add('wizard_payload.standards', 'Standard Condition contextual hanya dapat diedit melalui kandidat Vue.');
+
+                                continue;
+                            }
+                            if (array_key_exists('id', $standardRow)) {
+                                $standardId = $this->normalizedStandardId($standardRow['id']);
+
+                                if ($standardId === null) {
+                                    $validator->errors()->add('wizard_payload.standards', "ID standard pada part {$partName} tidak valid.");
+                                } elseif (in_array($standardId, $standardIds, true)) {
+                                    // ID ganda akan memperbarui record yang sama beberapa kali;
+                                    // tolak sebelum persistensi.
+                                    $validator->errors()->add('wizard_payload.standards', "ID standard pada part {$partName} duplikat.");
+                                } else {
+                                    $standardIds[] = $standardId;
+                                }
+                            }
                             if (array_key_exists('selection_mode', $standardRow)
                                 && $standardRow['selection_mode'] !== null
-                                && ($inputType !== 'action' || ! in_array($standardRow['selection_mode'], ['single', 'multiple'], true))
+                                && ($inputType !== 'action' || ! in_array($standardRow['selection_mode'], $supportsContextualStandards ? ['single', 'multiple', 'contextual'] : ['single', 'multiple'], true))
                             ) {
                                 $validator->errors()->add('wizard_payload.standards', "Selection mode Standard pada part {$partName} tidak valid.");
+                            }
+                            if (array_key_exists('action_members', $standardRow)
+                                && array_key_exists('action_ids', $standardRow)
+                            ) {
+                                $validator->errors()->add('wizard_payload.standards', 'Gunakan satu format membership Action.');
+                            }
+                            if ($inputType !== 'action' && array_key_exists('action_members', $standardRow)) {
+                                $validator->errors()->add('wizard_payload.standards', 'Membership Condition hanya berlaku untuk Standard Action.');
                             }
 
                             foreach (['is_required', 'is_active'] as $booleanField) {
@@ -210,11 +243,52 @@ class StorePmChecksheetRequest extends FormRequest
                                 $validator->errors()->add('wizard_payload.standards', "Unit standard {$standardName} harus berupa teks maksimal 30 karakter.");
                             }
 
-                            if ($inputType === 'action') {
+                            if ($inputType === 'action'
+                                && ($standardRow['selection_mode'] ?? null) === 'contextual'
+                                && (! array_key_exists('action_members', $standardRow)
+                                    || array_key_exists('action_ids', $standardRow)
+                                    || array_key_exists('action_options', $standardRow))
+                            ) {
+                                $validator->errors()->add('wizard_payload.standards', 'Standard contextual wajib memakai action_members tanpa format membership legacy.');
+                            }
+
+                            if ($inputType === 'action' && array_key_exists('action_members', $standardRow)) {
+                                $members = $standardRow['action_members'];
+                                if (($standardRow['selection_mode'] ?? null) !== 'contextual' || ! is_array($members) || $members === []) {
+                                    $validator->errors()->add('wizard_payload.standards', "Standard Action pada part {$partName} wajib memiliki anggota contextual.");
+
+                                    continue;
+                                }
+
+                                $memberIds = [];
+                                $validMembers = true;
+                                foreach ($members as $member) {
+                                    // Maintenance tidak memiliki penilaian sehingga semantic_code
+                                    // boleh null; kategori sebenarnya dibaca dari record Action.
+                                    if (! is_array($member)
+                                        || array_diff(array_keys($member), ['id', 'semantic_code']) !== []
+                                        || (! is_int($member['id'] ?? null) && (! is_string($member['id'] ?? null) || ! ctype_digit($member['id'])))
+                                        || ! array_key_exists('semantic_code', $member)
+                                        || ! in_array($member['semantic_code'], [null, 'ok', 'ng'], true)
+                                    ) {
+                                        $validMembers = false;
+                                        break;
+                                    }
+                                    $memberIds[] = (int) $member['id'];
+                                }
+                                if (! $validMembers || count($memberIds) !== count(array_unique($memberIds))) {
+                                    $validator->errors()->add('wizard_payload.standards', "Anggota Standard pada part {$partName} tidak valid atau duplikat.");
+                                } elseif ($supportsContextualStandards) {
+                                    $this->validateContextualMembers($validator, $members, $memberIds, "Standard pada part {$partName}");
+                                }
+
+                                // Kelompok contextual bukan standard numerik; tanpa
+                                // short-circuit ini validasi range di bawah ikut
+                                // dijalankan dan menolak payload yang sah.
+                                continue;
+                            } elseif ($inputType === 'action') {
                                 $actionIds = $standardRow['action_ids'] ?? null;
                                 if (array_key_exists('action_ids', $standardRow)) {
-                                    // Validasi tipe dijalankan lebih dulu agar nilai
-                                    // bersarang tidak memicu warning/konversi PHP.
                                     if (! is_array($actionIds) || $actionIds === []) {
                                         $validator->errors()->add('wizard_payload.standards', "Standard action pada part {$partName} wajib memilih Master Action.");
                                     } else {
@@ -234,8 +308,6 @@ class StorePmChecksheetRequest extends FormRequest
                                         }
                                     }
                                 } else {
-                                    // Payload legacy tanpa action_ids tetap divalidasi
-                                    // via action_options agar wizard lama tidak rusak.
                                     $options = is_array($standardRow['action_options'] ?? null) ? $standardRow['action_options'] : [];
                                     $validOptions = array_filter($options, fn ($option): bool => is_string($option) && trim($option) !== '');
                                     if ($validOptions === []) {
@@ -267,6 +339,8 @@ class StorePmChecksheetRequest extends FormRequest
                         $validator->errors()->add('wizard_payload.standards', 'Payload standard memuat referensi part yang tidak dikenal.');
                     }
                 }
+
+                $this->validateStandardOwnership($validator, $standardIds);
 
                 if (($schedule['frequency_type'] ?? null) === 'weekly' && (! is_array($schedule['weekly_days'] ?? null) || $schedule['weekly_days'] === [])) {
                     $validator->errors()->add('wizard_payload.schedule', 'Frekuensi mingguan wajib memilih minimal 1 hari.');
@@ -315,9 +389,135 @@ class StorePmChecksheetRequest extends FormRequest
         return $negative ? -$cents : $cents;
     }
 
+    /**
+     * Normalisasi ID Standard dari integer atau digit-string menjadi int positif.
+     */
+    private function normalizedStandardId(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return $value > 0 ? $value : null;
+        }
+
+        if (is_string($value) && $value !== '' && ctype_digit($value)) {
+            $id = (int) $value;
+
+            return $id > 0 ? $id : null;
+        }
+
+        return null;
+    }
+
+    /**
+     * Anggota nonaktif yang sudah tersimpan boleh dipertahankan, tetapi
+     * kelengkapan OK/NG dihitung dari Action aktif. Kategori dan penilaian
+     * dibaca dari record Action yang otoritatif, bukan dari payload klien.
+     * Kepastian retained membership divalidasi ulang di service terhadap
+     * baris terkunci.
+     *
+     * @param  array<int, array{id:int|numeric-string, semantic_code:string|null}>  $members
+     * @param  array<int, int>  $memberIds
+     */
+    private function validateContextualMembers($validator, array $members, array $memberIds, string $context): void
+    {
+        $actionsById = PmAction::query()
+            ->whereIn('id', $memberIds)
+            ->get(['id', 'is_active', 'category'])
+            ->keyBy('id');
+
+        if ($actionsById->count() !== count($memberIds)) {
+            $validator->errors()->add('wizard_payload.standards', "Master Action {$context} tidak valid.");
+
+            return;
+        }
+
+        $hasCondition = false;
+        $activeConditionCodes = [];
+        $activeMemberCount = 0;
+        foreach ($members as $member) {
+            $action = $actionsById->get((int) $member['id']);
+
+            // Legacy unclassified hanya untuk kompatibilitas data lama sehingga
+            // tidak boleh menjadi anggota konfigurasi baru.
+            if (! in_array($action?->category, [PmAction::CATEGORY_CONDITION, PmAction::CATEGORY_MAINTENANCE], true)) {
+                $validator->errors()->add('wizard_payload.standards', "{$context} hanya boleh memakai Master Action Condition atau Maintenance yang sudah terklasifikasi.");
+
+                return;
+            }
+
+            if ($action->category === PmAction::CATEGORY_CONDITION) {
+                $hasCondition = true;
+                if (! in_array($member['semantic_code'], ['ok', 'ng'], true)) {
+                    $validator->errors()->add('wizard_payload.standards', "{$context} wajib memberi penilaian OK atau NG pada setiap anggota Condition.");
+
+                    return;
+                }
+                if ($action->is_active) {
+                    $activeConditionCodes[] = $member['semantic_code'];
+                }
+            } elseif ($member['semantic_code'] !== null) {
+                $validator->errors()->add('wizard_payload.standards', "{$context} tidak boleh memberi penilaian pada anggota Maintenance.");
+
+                return;
+            }
+            if ($action->is_active) {
+                $activeMemberCount++;
+            }
+        }
+
+        // Standard contextual yang seluruh anggotanya nonaktif tidak dapat
+        // dieksekusi maupun dinilai, termasuk kelompok Maintenance-only.
+        if ($activeMemberCount === 0) {
+            $validator->errors()->add('wizard_payload.standards', "{$context} wajib memiliki minimal satu Master Action aktif.");
+
+            return;
+        }
+        // Standard Maintenance-only tidak memiliki kelompok Condition sehingga
+        // tidak boleh diminta memenuhi OK/NG.
+        if ($hasCondition && (! in_array('ok', $activeConditionCodes, true) || ! in_array('ng', $activeConditionCodes, true))) {
+            $validator->errors()->add('wizard_payload.standards', "{$context} wajib memiliki minimal satu penilaian OK dan satu NG pada Action aktif.");
+        }
+    }
+
+    /**
+     * ID Standard yang dikirim hanya boleh milik Checksheet yang sedang diedit.
+     *
+     * @param  array<int, int>  $standardIds
+     */
+    private function validateStandardOwnership($validator, array $standardIds): void
+    {
+        if ($standardIds === []) {
+            return;
+        }
+
+        $checksheetId = $this->route('id');
+
+        if ($checksheetId === null) {
+            $validator->errors()->add('wizard_payload.standards', 'Checksheet baru tidak boleh memuat ID Standard tersimpan.');
+
+            return;
+        }
+
+        $ownedIds = DB::table('pm_checksheet_standards as standard')
+            ->join('pm_checksheet_parts as part', 'part.id', '=', 'standard.pm_checksheet_part_id')
+            ->join('pm_checksheet_machines as machine', 'machine.id', '=', 'part.pm_checksheet_machine_id')
+            ->where('machine.pm_checksheet_id', (int) $checksheetId)
+            ->whereIn('standard.id', $standardIds)
+            ->pluck('standard.id')
+            ->all();
+
+        if (count($ownedIds) !== count($standardIds)) {
+            $validator->errors()->add('wizard_payload.standards', 'Standard yang diedit bukan milik Checksheet ini.');
+        }
+    }
+
     protected function requiresActiveActionIds(): bool
     {
         return true;
+    }
+
+    protected function supportsContextualStandards(): bool
+    {
+        return false;
     }
 
     public function messages(): array

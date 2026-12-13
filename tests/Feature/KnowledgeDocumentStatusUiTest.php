@@ -36,7 +36,7 @@ class KnowledgeDocumentStatusUiTest extends TestCase
             'safe_error_message' => 'Ekstraksi teks gagal.',
         ]);
 
-        $response = $this->actingAs($manager)->get(route('knowledge-documents.index'));
+        $response = $this->actingAsPrime($manager)->get(route('knowledge-documents.index'));
 
         $response->assertOk()
             ->assertSee('Menunggu antrean')

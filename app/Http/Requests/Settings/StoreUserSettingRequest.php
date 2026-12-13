@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Settings;
 
+use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -26,14 +27,13 @@ class StoreUserSettingRequest extends FormRequest
     }
 
     /**
-     * @return array<string, array<int, \Illuminate\Contracts\Validation\ValidationRule|string>|string>
+     * @return array<string, array<int, ValidationRule|string>|string>
      */
     public function rules(): array
     {
         return [
             'name' => ['required', 'string', 'max:100'],
             'username' => ['required', 'string', 'max:50', Rule::unique('users', 'username')],
-            'password' => ['required', 'string', 'confirmed'],
             'role' => ['required', Rule::in(['admin', 'operator'])],
             'is_active' => ['required', 'boolean'],
             'modal_action' => ['nullable', 'string'],
@@ -49,8 +49,6 @@ class StoreUserSettingRequest extends FormRequest
             'name.required' => 'Nama wajib diisi.',
             'username.required' => 'Username wajib diisi.',
             'username.unique' => 'Username sudah digunakan.',
-            'password.required' => 'Password wajib diisi.',
-            'password.confirmed' => 'Konfirmasi password tidak sesuai.',
             'role.required' => 'Role wajib dipilih.',
             'role.in' => 'Role wajib Admin atau Operator.',
             'is_active.required' => 'Status wajib dipilih.',

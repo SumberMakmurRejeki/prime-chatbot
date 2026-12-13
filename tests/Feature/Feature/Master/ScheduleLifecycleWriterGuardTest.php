@@ -177,14 +177,14 @@ class ScheduleLifecycleWriterGuardTest extends TestCase
         $payload = $this->wizardPayload($this->schedulePayload());
 
         // Preview baru setelah ENDED supaya token cocok dan apply mencapai writer.
-        $preview = $this->actingAs($this->admin)->postJson(
+        $preview = $this->actingAsPrime($this->admin)->postJson(
             "/pm/master-checksheet/{$this->checksheet->id}/preview-schedule-update",
             ['wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR)],
         );
         $preview->assertOk();
         $this->assertSame('dormant_skipped', $preview->json('dormant_assignments.0.status'));
 
-        $apply = $this->actingAs($this->admin)->postJson(
+        $apply = $this->actingAsPrime($this->admin)->postJson(
             "/pm/master-checksheet/{$this->checksheet->id}/apply-schedule-update",
             [
                 'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
@@ -281,7 +281,7 @@ class ScheduleLifecycleWriterGuardTest extends TestCase
             ...$this->wizardPayload($this->schedulePayload()),
         ];
 
-        $this->actingAs($this->admin);
+        $this->actingAsPrime($this->admin);
         // Request langsung harus membawa session seperti request HTTP produksi,
         // karena hasil dormant dilaporkan melalui flash ke boundary admin.
         $request = Request::create('/pm/master-checksheet', 'POST');

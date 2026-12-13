@@ -7,14 +7,15 @@
     "license": "MIT",
     "require": {
         "php": "^8.3",
+        "bacon/bacon-qr-code": "^3.0",
         "barryvdh/laravel-dompdf": "^3.1",
         "inertiajs/inertia-laravel": "^3.5",
         "intervention/image-laravel": "^4.0",
         "laravel/ai": "^1.2",
+        "laravel/fortify": "^1.45",
         "laravel/framework": "^13.35",
         "laravel/tinker": "^3.0.2",
-        "maatwebsite/excel": "^3.1",
-        "simplesoftwareio/simple-qrcode": "^4.2"
+        "maatwebsite/excel": "^4.0"
     },
     "require-dev": {
         "fakerphp/faker": "^1.23",

@@ -9,10 +9,10 @@ use App\Models\PmSchedule;
 use App\Services\PM\BusinessDate;
 use App\Services\PM\LifecyclePolicy;
 use App\Services\PM\PlanningPeriodPolicy;
-use App\Services\PM\PmScheduleDateGenerator;
 use App\Services\PM\PmScheduleDateReconciler;
 use App\Services\PM\StalePreviewException;
 use Carbon\Carbon;
+use Closure;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -40,13 +40,29 @@ class PmScheduleUpdateService
      * @param  array<string, mixed>  $schedulePayload  Payload schedule dari wizard.
      * @return array{status: string, impact: array<string, list<string>>, counts: array<string, int>, unresolved: bool, has_conflicts: bool, has_changes: bool, token: string, dormant_assignments: list<array<string, mixed>>, business_today: string}
      */
-    public function preview(PmChecksheet $checksheet, array $schedulePayload, ?array $candidateMachineIds = null): array
+    public function preview(
+        PmChecksheet $checksheet,
+        array $schedulePayload,
+        ?array $candidateMachineIds = null,
+        ?bool $targetActive = null,
+    ): array {
+        // Impact dan token membaca snapshot yang sama agar Apply tidak
+        // menerima dampak yang berbeda dari hasil yang ditinjau.
+        return DB::transaction(fn (): array => $this->previewSnapshot(
+            PmChecksheet::query()->findOrFail($checksheet->id),
+            $schedulePayload,
+            $candidateMachineIds,
+            $targetActive,
+        ));
+    }
+
+    private function previewSnapshot(PmChecksheet $checksheet, array $schedulePayload, ?array $candidateMachineIds, ?bool $targetActive): array
     {
         $candidateMachineIds = $this->normalizeCandidateMachineIds($candidateMachineIds);
-        // Hitung tanggal bisnis hari ini (Asia/Jakarta).
         $businessToday = BusinessDate::today();
+        $targetActive ??= (bool) $checksheet->is_active;
+        $impact = array_fill_keys(['created', 'restored', 'removed', 'retained', 'protected', 'conflict'], []);
 
-        // Invariant era current harus utuh sebelum preview membaca state apa pun.
         $this->assertSingleCurrentEra($checksheet);
 
         // Payload atau schedule tersimpan NULL sama-sama unresolved.
@@ -63,22 +79,11 @@ class PmScheduleUpdateService
                 'unresolved' => true,
                 'has_changes' => false,
                 'has_conflicts' => false,
-                'impact' => [
-                    'created' => [],
-                    'removed' => [],
-                    'retained' => [],
-                    'protected' => [],
-                    'conflict' => [],
-                ],
-                'counts' => [
-                    'created' => 0,
-                    'removed' => 0,
-                    'retained' => 0,
-                    'protected' => 0,
-                    'conflict' => 0,
-                ],
+                'impact' => $impact,
+                'counts' => array_map('count', $impact),
                 'token' => '',
                 'dormant_assignments' => [],
+                'candidate_assignments' => [],
                 // Kontrak response preview selalu menyertakan business_today,
                 // termasuk jalur unresolved, agar bentuk response konsisten.
                 'business_today' => $businessToday->toDateString(),
@@ -86,31 +91,11 @@ class PmScheduleUpdateService
 
         }
 
-        // Hitung jendela operasional: start_date dan generate_until.
-        $window = $this->resolveWindow($schedulePayload, $businessToday);
-
-        // Floor dihitung per assignment karena BR-PM-LC-002 memasukkan
-        // effective_live_from Machine/Schedule sebagai lower bound tambahan;
-        // satu floor payload-wide tidak dapat mewakilinya.
-        $payloadOperationalFrom = Carbon::parse($schedulePayload['operational_from'])->startOfDay();
-        $payloadStartDate = $window['start_date'] !== null ? Carbon::parse($window['start_date']) : null;
-
-        // Historical ENDED era tidak ikut preview; dates-nya adalah bukti histori,
-        // bukan konfigurasi current yang boleh dimutasi atau memengaruhi impact.
+        $attributes = $this->scheduleAttributes($schedulePayload, $businessToday);
         $assignments = PmChecksheetMachine::query()
             ->where('pm_checksheet_id', $checksheet->id)
-            ->with([
-                'machine',
-                'schedules' => function ($query): void {
-                    $query->currentEra()->with([
-                        'scheduleDates' => function ($dateQuery): void {
-                            $dateQuery->withTrashed()->orderBy('scheduled_date')->with([
-                                'executions' => fn ($q) => $q->withTrashed()->orderBy('id'),
-                            ]);
-                        },
-                    ]);
-                },
-            ])
+            ->with(['machine', 'schedules' => fn ($query) => $query->currentEra()])
+            ->withExists(['schedules as has_ended_history' => fn ($query) => $query->withTrashed()->where('lifecycle_status', 'ended')])
             ->orderBy('machine_id')
             ->get();
         $candidateMachines = $candidateMachineIds === null
@@ -121,110 +106,18 @@ class PmScheduleUpdateService
                 ->get()
                 ->keyBy('id');
 
-        // Klasifikasi setiap baris tanggal yang ada di database (current era saja).
-        $created = [];
-        $removed = [];
-        $retained = [];
-        $protected = [];
-        $conflict = [];
-
-        // Assignment dengan hanya era ENDED dilaporkan dormant; ini tidak
-        // membatalkan update assignment sibling pada checksheet yang sama.
         $dormantAssignments = [];
 
         foreach ($assignments as $assignment) {
-            // Assignment tanpa current era TIDAK boleh memakai era ENDED pertama
-            // sebagai konfigurasi current yang bisa dimutasi.
-            if ($assignment->schedules->isEmpty()) {
-                $hasEndedHistory = PmSchedule::query()
-                    ->withTrashed()
-                    ->where('pm_checksheet_machine_id', $assignment->id)
-                    ->where('lifecycle_status', 'ended')
-                    ->exists();
-                if ($hasEndedHistory) {
-                    $dormantAssignments[] = [
-                        'assignment_id' => $assignment->id,
-                        'status' => 'dormant_skipped',
-                        'reason' => 'Assignment hanya memiliki era Schedule berstatus ended.',
-                        'instruction' => 'Era operasional baru hanya dapat dibuat melalui recommission yang eksplisit.',
-                    ];
-                }
+            $schedule = $assignment->schedules->first();
+            if ($schedule === null && $assignment->has_ended_history) {
+                $dormantAssignments[] = $this->dormantAssignment($assignment);
 
                 continue;
             }
 
-            // Apply hanya merekonsiliasi assignment dengan Machine live; preview
-            // harus melaporkan impact yang sama (BR-PM-LC-001).
-            if (! $this->lifecyclePolicy->isLive('machine', (string) $assignment->machine?->lifecycle_status)) {
-                continue;
-            }
-
-            // Preview harus mencerminkan mutasi yang benar-benar dilakukan apply:
-            // era PAUSED tidak direkonsiliasi, sehingga tidak dihitung sebagai impact.
-            $activeSchedules = $assignment->schedules
-                ->filter(fn (PmSchedule $candidate): bool => $candidate->lifecycle_status === 'active');
-
-            foreach ($activeSchedules as $schedule) {
-                $floor = $this->lifecyclePolicy->materializationFloor(
-                    $payloadOperationalFrom,
-                    $payloadStartDate,
-                    $assignment->machine?->effective_live_from,
-                    $schedule->effective_live_from,
-                    $businessToday,
-                );
-
-                if ($floor === null) {
-                    continue;
-                }
-
-                // Tanggal desired payload dihitung dari floor schedule ini agar
-                // sama dengan hasil reconciler saat apply.
-                $desiredDates = PmScheduleDateGenerator::generate([
-                    'frequency_type' => $schedulePayload['frequency_type'],
-                    'weekly_days' => $schedulePayload['weekly_days'] ?? [],
-                    'monthly_day' => $schedulePayload['monthly_day'] ?? null,
-                    'start_date' => $floor->toDateString(),
-                    'generate_until' => $window['generate_until'],
-                ]);
-                $desiredSet = array_fill_keys($desiredDates, true);
-                $scheduleDateMap = [];
-
-                foreach ($schedule->scheduleDates as $dateRow) {
-                    $dateStr = $dateRow->scheduled_date->toDateString();
-                    $scheduleDateMap[$dateStr] = true;
-
-                    // Baris sebelum floor dipertahankan apa adanya.
-                    if ($dateRow->scheduled_date->lt($floor)) {
-                        continue;
-                    }
-
-                    $isDesired = isset($desiredSet[$dateStr]);
-                    $isMutable = in_array($dateRow->status, PmScheduleDateReconciler::MUTABLE_STATUSES, true)
-                        && $dateRow->executions->isEmpty();
-
-                    if ($isDesired) {
-                        if ($dateRow->trashed()) {
-                            if ($isMutable) {
-                                $created[] = $dateStr;
-                            } else {
-                                $conflict[] = $dateStr;
-                            }
-                        } else {
-                            $retained[] = $dateStr;
-                        }
-                    } elseif ($isMutable) {
-                        $removed[] = $dateStr;
-                    } elseif (! $dateRow->trashed()) {
-                        $protected[] = $dateStr;
-                    }
-                }
-
-                // Tanggal desired yang belum ada dievaluasi per schedule aktif.
-                foreach ($desiredDates as $dateStr) {
-                    if (! isset($scheduleDateMap[$dateStr])) {
-                        $created[] = $dateStr;
-                    }
-                }
+            if ($assignment->machine !== null) {
+                $this->mergeImpact($impact, $schedule ?? new PmSchedule(['lifecycle_status' => 'active']), $attributes, $targetActive, $assignment->machine);
             }
         }
 
@@ -236,14 +129,7 @@ class PmScheduleUpdateService
 
             foreach (array_diff($candidateMachineIds, $assignedMachineIds) as $machineId) {
                 $machine = $candidateMachines->get($machineId);
-                if ($machine === null
-                    || ! $machine->is_active
-                    || ! $this->lifecyclePolicy->isLive('machine', (string) $machine->lifecycle_status)
-                ) {
-                    throw ValidationException::withMessages([
-                        'wizard_payload.selected_machine_ids' => 'Mesin baru harus aktif untuk menerapkan jadwal.',
-                    ]);
-                }
+                $this->assertNewMachineIsEligible($machine);
 
                 $candidateAssignments[] = [
                     'machine_id' => (int) $machine->id,
@@ -251,35 +137,18 @@ class PmScheduleUpdateService
                     'machine_name' => $machine->machine_name,
                 ];
 
-                $floor = $this->lifecyclePolicy->materializationFloor(
-                    $payloadOperationalFrom,
-                    $payloadStartDate,
-                    $machine->effective_live_from,
-                    null,
-                    $businessToday,
-                );
-                if ($floor !== null) {
-                    $created = [
-                        ...$created,
-                        ...PmScheduleDateGenerator::generate([
-                            'frequency_type' => $schedulePayload['frequency_type'],
-                            'weekly_days' => $schedulePayload['weekly_days'] ?? [],
-                            'monthly_day' => $schedulePayload['monthly_day'] ?? null,
-                            'start_date' => $floor->toDateString(),
-                            'generate_until' => $window['generate_until'],
-                        ]),
-                    ];
-                }
+                $this->mergeImpact($impact, new PmSchedule(['lifecycle_status' => 'active']), $attributes, $targetActive, $machine);
             }
         }
-        sort($created);
-        sort($removed);
-        sort($retained);
-        sort($protected);
-        sort($conflict);
+        $hasConflicts = $impact['conflict'] !== [];
+        $hasChanges = $impact['created'] !== [] || $impact['restored'] !== [] || $impact['removed'] !== [] || $candidateAssignments !== [];
 
-        $hasConflicts = count($conflict) > 0;
-        $hasChanges = count($created) + count($removed) > 0 || $candidateAssignments !== [];
+        // Frontend lama memakai `created` sebagai daftar tanggal yang kembali tersedia.
+        $impact['created'] = [...$impact['created'], ...$impact['restored']];
+        foreach ($impact as &$dates) {
+            sort($dates);
+        }
+        unset($dates);
 
         // Tentukan status: conflict > normal > zero.
         if ($hasConflicts) {
@@ -290,34 +159,37 @@ class PmScheduleUpdateService
             $status = 'zero';
         }
 
-        $result = [
+        return [
             'status' => $status,
-            'impact' => [
-                'created' => $created,
-                'removed' => $removed,
-                'retained' => $retained,
-                'protected' => $protected,
-                'conflict' => $conflict,
-            ],
-            'counts' => [
-                'created' => count($created),
-                'removed' => count($removed),
-                'retained' => count($retained),
-                'protected' => count($protected),
-                'conflict' => count($conflict),
-            ],
-            'unresolved' => $hasConflicts,
+            'impact' => $impact,
+            'counts' => array_map('count', $impact),
+            // Konflik integritas occurrence bukan unresolved (operational_from NULL).
+            'unresolved' => false,
             'has_conflicts' => $hasConflicts,
             'has_changes' => $hasChanges,
-            'token' => $this->fingerprint($checksheet, $businessToday, $schedulePayload, $candidateMachineIds, $candidateMachines),
+            'token' => $this->fingerprint($checksheet, $businessToday, $schedulePayload, $candidateMachineIds, $candidateMachines, $targetActive),
             'dormant_assignments' => $dormantAssignments,
+            'candidate_assignments' => $candidateAssignments,
             'business_today' => $businessToday->toDateString(),
         ];
-        if ($candidateMachineIds !== null) {
-            $result['candidate_assignments'] = $candidateAssignments;
-        }
+    }
 
-        return $result;
+    /** @param array<string, list<string>> $impact */
+    private function mergeImpact(array &$impact, PmSchedule $schedule, array $attributes, bool $targetActive, Machine $machine): void
+    {
+        $plan = $this->reconciler->plan($schedule, $attributes, $targetActive, $machine, false);
+        foreach ($plan['result']['impact'] as $key => $dates) {
+            array_push($impact[$key], ...$dates);
+        }
+    }
+
+    private function assertNewMachineIsEligible(?Machine $machine): void
+    {
+        if ($machine === null || ! $machine->is_active || ! $this->lifecyclePolicy->isLive('machine', (string) $machine->lifecycle_status)) {
+            throw ValidationException::withMessages([
+                'wizard_payload.selected_machine_ids' => 'Mesin baru harus aktif untuk menerapkan jadwal.',
+            ]);
+        }
     }
 
     /**
@@ -329,11 +201,16 @@ class PmScheduleUpdateService
         array $schedulePayload = [],
         ?array $candidateMachineIds = null,
         ?Collection $machineSnapshots = null,
+        ?bool $targetActive = null,
+        bool $lockScheduleState = false,
+        ?Collection $endedAssignmentIds = null,
     ): string {
         $candidateMachineIds = $this->normalizeCandidateMachineIds($candidateMachineIds);
         $data = [
             'business_today' => $businessToday->toDateString(),
             'checksheet_id' => $checksheet->id,
+            'persisted_active' => (bool) $checksheet->is_active,
+            'target_active' => $targetActive ?? (bool) $checksheet->is_active,
             'schedule_payload' => $schedulePayload,
             'machines' => [],
         ];
@@ -362,18 +239,22 @@ class PmScheduleUpdateService
             ->where('pm_checksheet_id', $checksheet->id)
             ->with([
                 'machine',
-                // Fingerprint hanya membaca era current; histori ENDED bukan
-                // bagian konfigurasi yang dimutasi apply.
-                'schedules' => function ($query): void {
-                    $query->currentEra()->with([
-                        'scheduleDates' => function ($dateQuery): void {
+                // Fingerprint occurrence hanya membaca era current; status
+                // dormant diikat terpisah tanpa menyertakan detail historis.
+                'schedules' => function ($query) use ($lockScheduleState): void {
+                    $query->currentEra()->orderBy('id')->with([
+                        'scheduleDates' => function ($dateQuery) use ($lockScheduleState): void {
                             $dateQuery->withTrashed()->orderBy('scheduled_date')->with([
-                                'executions' => fn ($q) => $q->withTrashed()->orderBy('id'),
-                            ]);
+                                'executions' => fn ($q) => $q->withTrashed()->orderBy('id')
+                                    ->when($lockScheduleState, fn ($q) => $q->lockForUpdate()),
+                            ])->when($lockScheduleState, fn ($q) => $q->lockForUpdate());
                         },
-                    ]);
+                    ])->when($lockScheduleState, fn ($q) => $q->lockForUpdate());
                 },
             ])
+            ->when($endedAssignmentIds === null, fn ($query) => $query->withExists([
+                'schedules as has_ended_history' => fn ($schedule) => $schedule->withTrashed()->where('lifecycle_status', 'ended'),
+            ]))
             ->orderBy('machine_id')
             ->get();
 
@@ -383,6 +264,9 @@ class PmScheduleUpdateService
                 'machine_id' => $assignment->machine_id,
                 'lifecycle_status' => $machine?->lifecycle_status,
                 'effective_live_from' => $machine?->effective_live_from?->toDateString(),
+                'dormant' => $assignment->schedules->isEmpty() && ($endedAssignmentIds !== null
+                    ? $endedAssignmentIds->has($assignment->id)
+                    : (bool) $assignment->has_ended_history),
                 'schedules' => [],
             ];
 
@@ -488,14 +372,51 @@ class PmScheduleUpdateService
     }
 
     /**
+     * Evaluasi seluruh keputusan occurrence pada konfigurasi tujuan sebelum
+     * persist. Dipanggil setelah lock Checksheet, Machine, dan Schedule.
+     *
+     * @param  array<string, mixed>  $attributes
+     * @param  Collection<int, PmSchedule>  $schedules
+     * @param  Collection<int, Machine>  $machineSnapshots
+     * @return list<array{schedule: PmSchedule, machine: Machine, plan: array<string, mixed>}>
+     *
+     * @throws ValidationException
+     */
+    private function planOccurrenceChanges(
+        array $attributes,
+        Collection $schedules,
+        Collection $machineSnapshots,
+        bool $checksheetActive,
+    ): array {
+        $plans = [];
+
+        foreach ($schedules as $schedule) {
+            // PAUSED dipertahankan apa adanya: edit konfigurasi tidak boleh
+            // memicu materialisasi atau resume implisit.
+            if ($schedule->lifecycle_status !== 'active') {
+                continue;
+            }
+
+            $machine = $machineSnapshots->get((int) $schedule->checksheetMachine?->machine_id);
+            if ($machine === null) {
+                throw ValidationException::withMessages([
+                    'schedule' => 'Mesin jadwal PM tidak ditemukan; perubahan tidak dapat diterapkan.',
+                ]);
+            }
+
+            $plan = $this->reconciler->plan($schedule, $attributes, $checksheetActive, $machine, true);
+            $this->reconciler->assertApplicable($plan['result']);
+            $plans[] = ['schedule' => $schedule, 'machine' => $machine, 'plan' => $plan];
+        }
+
+        return $plans;
+    }
+
+    /**
      * Terapkan perubahan jadwal dengan proteksi transaksi dan locking.
      *
-     * Lock pm_checksheets + pm_schedules rows BEFORE re-evaluating fingerprint.
-     * Ini mencegah apply membaca state yang berubah antara preview dan apply
-     * oleh proses konkuren. Pm_schedule_dates di-lock oleh reconciler saat
-     * reconcile().
-     *
      * @param  array<string, mixed>  $schedulePayload  Payload schedule dari wizard.
+     * @param  (Closure(PmChecksheet): void)|null  $persistMaster  Simpan master dan assignment tanpa rekonsiliasi.
      * @return array{status: string, counts: array<string, int>, has_conflicts: bool, has_changes: bool, token: string}
      *
      * @throws StalePreviewException Jika fingerprint tidak cocok (state berubah).
@@ -505,6 +426,8 @@ class PmScheduleUpdateService
         array $schedulePayload,
         string $token,
         ?array $candidateMachineIds = null,
+        ?bool $targetActive = null,
+        ?Closure $persistMaster = null,
     ): array {
         $candidateMachineIds = $this->normalizeCandidateMachineIds($candidateMachineIds);
         // Tolak apply unresolved sebelum lock, token, transaksi, atau mutasi apa pun.
@@ -515,13 +438,14 @@ class PmScheduleUpdateService
             ];
         }
 
-        return DB::transaction(function () use ($checksheet, $schedulePayload, $token, $candidateMachineIds): array {
+        return DB::transaction(function () use ($checksheet, $schedulePayload, $token, $candidateMachineIds, $targetActive, $persistMaster): array {
             // Tangkap tanggal bisnis di dalam transaksi agar konsisten dengan lock.
             $businessToday = BusinessDate::today();
             // Lock baris checksheet untuk mencegah perubahan konkuren.
             $lockedChecksheet = PmChecksheet::query()
                 ->lockForUpdate()
                 ->findOrFail($checksheet->id);
+            $targetActive ??= (bool) $lockedChecksheet->is_active;
 
             // TASK-003 Slice 3: lock every persisted assignment Machine plus any
             // newly selected candidate Machine before locking schedules.
@@ -546,10 +470,11 @@ class PmScheduleUpdateService
                     ->keyBy('id');
             }
 
-            // TASK-006 Slice C: lock hanya era current (active/paused); era ENDED
-            // tidak boleh menjadi target mutasi maupun sumber keputusan apply.
-            $lockedSchedules = PmSchedule::query()
-                ->currentEra()
+            // Baca era current dan penanda ended setelah Machine terkunci.
+            // Era ended tidak ditulis dan tidak boleh diganti dengan era baru.
+            $eras = PmSchedule::withTrashed()
+                ->where(fn ($query) => $query->where('lifecycle_status', 'ended')
+                    ->orWhere(fn ($query) => $query->whereNull('deleted_at')->currentEra()))
                 ->whereHas(
                     'checksheetMachine',
                     fn ($query) => $query->where('pm_checksheet_id', $lockedChecksheet->id)
@@ -557,6 +482,8 @@ class PmScheduleUpdateService
                 ->orderBy('id', 'asc')
                 ->lockForUpdate()
                 ->get();
+            $lockedSchedules = $eras->whereIn('lifecycle_status', ['active', 'paused']);
+            $endedAssignmentIds = $eras->where('lifecycle_status', 'ended')->pluck('pm_checksheet_machine_id')->flip();
 
             // Schedule legacy tetap unresolved meskipun payload membawa tanggal valid.
             if ($lockedSchedules->contains(fn (PmSchedule $schedule): bool => $schedule->operational_from === null)) {
@@ -572,6 +499,9 @@ class PmScheduleUpdateService
                 $schedulePayload,
                 $candidateMachineIds,
                 $machineSnapshots,
+                $targetActive,
+                lockScheduleState: true,
+                endedAssignmentIds: $endedAssignmentIds,
             );
 
             // Verifikasi token cocok. Jika tidak, state berubah antara preview
@@ -580,47 +510,33 @@ class PmScheduleUpdateService
                 throw new StalePreviewException;
             }
 
-            // Invariant satu era current per assignment diverifikasi lagi
-            // di dalam transaksi sebelum mutasi apa pun dilakukan.
-            $this->assertSingleCurrentEra($lockedChecksheet);
-
-            // Persist konfigurasi schedule baru; assignment dormant dilaporkan
-            // sebagai hasil terstruktur, bukan kegagalan seluruh apply.
-            $dormantAssignments = $this->persistScheduleConfig($lockedChecksheet, $schedulePayload, $businessToday);
-
-            // Laravel meneruskan Relations\HasMany untuk eager-load bertingkat,
-            // bukan Builder, sehingga closure tidak diberi type-hint Builder.
-            $schedules = PmSchedule::query()
-                ->currentEra()
-                ->whereHas(
-                    'checksheetMachine',
-                    fn ($query) => $query->where('pm_checksheet_id', $lockedChecksheet->id)
-                )
-                ->orderBy('id', 'asc')
-                ->get();
-
-            // Reconcile setiap schedule: lock dates, bandingkan dengan desired,
-            // terapkan mutasi (create/restore/remove).
-            $totalCounts = [
-                'examined' => 0,
-                'created' => 0,
-                'restored' => 0,
-                'removed' => 0,
-                'unchanged' => 0,
-                'conflicts' => 0,
-            ];
-
-            foreach ($schedules as $schedule) {
-                // PAUSED dipertahankan apa adanya: edit konfigurasi tidak boleh
-                // memicu materialisasi atau resume implisit.
-                if ($schedule->lifecycle_status !== 'active') {
-                    continue;
+            if ($lockedSchedules->groupBy('pm_checksheet_machine_id')->contains(fn (Collection $eras): bool => $eras->count() > 1)) {
+                throw ValidationException::withMessages([
+                    'schedule' => 'Integritas era Schedule ganda terdeteksi; update dibatalkan tanpa mutasi apapun.',
+                ]);
+            }
+            if ($candidateMachineIds !== null) {
+                if (array_diff($existingMachineIds, $candidateMachineIds) !== []) {
+                    throw ValidationException::withMessages([
+                        'selected_machine_ids' => 'Mesin yang sudah ditetapkan tidak dapat dihapus dari checksheet.',
+                    ]);
                 }
+                foreach (array_diff($candidateMachineIds, $existingMachineIds) as $machineId) {
+                    $this->assertNewMachineIsEligible($machineSnapshots->get($machineId));
+                }
+            }
 
-                $result = $this->reconciler->reconcile($schedule);
+            $attributes = $this->scheduleAttributes($schedulePayload, $businessToday);
+            $plans = $this->planOccurrenceChanges($attributes, $lockedSchedules, $machineSnapshots, $targetActive);
+            $persistMaster?->__invoke($lockedChecksheet);
+            [$newSchedules, $dormantAssignments] = $this->persistScheduleConfig($lockedChecksheet, $attributes, $lockedSchedules, $machineSnapshots, $endedAssignmentIds);
+            $plans = [...$plans, ...$this->planOccurrenceChanges($attributes, $newSchedules, $machineSnapshots, $targetActive)];
 
-                foreach ($totalCounts as $key => $value) {
-                    $totalCounts[$key] = $value + $result[$key];
+            $totalCounts = array_fill_keys(['examined', 'created', 'restored', 'removed', 'protected', 'unchanged', 'conflicts'], 0);
+            foreach ($plans as $entry) {
+                $this->reconciler->applyPlan($entry['schedule'], $entry['machine'], $entry['plan']);
+                foreach ($totalCounts as $key => $count) {
+                    $totalCounts[$key] = $count + $entry['plan']['result'][$key];
                 }
             }
 
@@ -631,6 +547,9 @@ class PmScheduleUpdateService
                 $schedulePayload,
                 $candidateMachineIds,
                 $machineSnapshots,
+                $targetActive,
+                lockScheduleState: true,
+                endedAssignmentIds: $endedAssignmentIds,
             );
 
             return [
@@ -644,128 +563,83 @@ class PmScheduleUpdateService
         });
     }
 
-    /**
-     * Hitung jendela operasional dari payload schedule.
-     *
-     * Logika sama dengan PmChecksheetService::resolveScheduleWindow():
-     * - operational_from ada -> start_date = operational_from,
-     *   generate_until = planning_start + initialMonths.
-     * - operational_from kosong -> fallback ke start_date/generate_until
-     *   dari payload (jalur legacy).
-     *
-     * @param  array<string, mixed>  $schedulePayload
-     * @return array{start_date: string|null, generate_until: string|null}
-     */
-    private function resolveWindow(array $schedulePayload, Carbon $businessToday): array
+    /** @param array<string, mixed> $payload */
+    private function scheduleAttributes(array $payload, Carbon $businessToday): array
     {
-        $operationalFrom = $schedulePayload['operational_from'] ?? null;
+        $operationalFrom = Carbon::parse($payload['operational_from'])->startOfDay();
+        $window = $this->planningPeriodPolicy->planningWindow($businessToday, $operationalFrom);
 
-        if (! empty($operationalFrom)) {
-            $operationalFromDate = Carbon::parse($operationalFrom)->startOfDay();
-            $window = $this->planningPeriodPolicy->planningWindow($businessToday, $operationalFromDate);
-
-            return [
-                'start_date' => $operationalFromDate->toDateString(),
-                'generate_until' => $window['planning_end']->toDateString(),
-            ];
-        }
-
-        // Jalur legacy: gunakan start_date/generate_until dari payload.
         return [
-            'start_date' => $schedulePayload['start_date'] ?? null,
-            'generate_until' => $schedulePayload['generate_until'] ?? null,
+            'frequency_type' => $payload['frequency_type'],
+            'weekly_days' => $payload['frequency_type'] === 'weekly' ? array_values($payload['weekly_days'] ?? []) : null,
+            'monthly_day' => $payload['frequency_type'] === 'monthly' ? $payload['monthly_day'] : null,
+            'operational_from' => $operationalFrom->toDateString(),
+            'start_date' => $operationalFrom->toDateString(),
+            'generate_until' => $window['planning_end']->toDateString(),
         ];
     }
 
     /**
-     * Persist konfigurasi schedule ke database (upsert assignment + schedule).
+     * Simpan konfigurasi setelah plan Schedule existing lolos validasi.
+     * Era ended tidak boleh diganti; hanya Schedule baru yang perlu plan kedua.
      *
-     * Era current di-resolve eksplisit; assignment dengan hanya era ENDED
-     * dikembalikan sebagai hasil dormant (bukan exception) agar assignment
-     * sibling tetap dapat diproses.
-     *
-     * @param  array<string, mixed>  $schedulePayload
-     * @return list<array{assignment_id: int, status: string, reason: string, instruction: string}>
+     * @param  array<string, mixed>  $attributes
+     * @param  Collection<int, PmSchedule>  $lockedSchedules
+     * @param  Collection<int, Machine>  $machineSnapshots
+     * @param  Collection<int, int>  $endedAssignmentIds  ID assignment sebagai key.
+     * @return array{Collection<int, PmSchedule>, list<array<string, mixed>>}
      */
-    private function persistScheduleConfig(PmChecksheet $checksheet, array $schedulePayload, Carbon $businessToday): array
-    {
-        $selectedMachineIds = array_map('intval', $checksheet->machineAssignments()->pluck('machine_id')->all());
-        $window = $this->resolveWindow($schedulePayload, $businessToday);
-        $dormantAssignments = [];
+    private function persistScheduleConfig(
+        PmChecksheet $checksheet,
+        array $attributes,
+        Collection $lockedSchedules,
+        Collection $machineSnapshots,
+        Collection $endedAssignmentIds,
+    ): array {
+        $byAssignment = $lockedSchedules->keyBy('pm_checksheet_machine_id');
+        $assignments = $checksheet->machineAssignments()
+            ->orderBy('machine_id')
+            ->get();
+        $newSchedules = collect();
+        $dormant = [];
 
-        foreach ($selectedMachineIds as $machineId) {
-            $assignment = PmChecksheetMachine::query()->firstOrCreate(
-                [
-                    'pm_checksheet_id' => $checksheet->id,
-                    'machine_id' => $machineId,
-                ],
-                ['assigned_at' => now()],
-            );
+        foreach ($assignments as $assignment) {
+            $schedule = $byAssignment->get($assignment->id);
+            if ($schedule !== null) {
+                $schedule->fill($attributes)->save();
 
-            // Ambiguity tidak boleh diselesaikan dengan first(); current era
-            // harus eksplisit dan historical ENDED tidak boleh dimutasi.
-            $currentSchedules = PmSchedule::query()
-                ->where('pm_checksheet_machine_id', $assignment->id)
-                ->currentEra()
-                ->orderBy('id')
-                ->get();
-
-            if ($currentSchedules->count() > 1) {
-                throw ValidationException::withMessages([
-                    'schedule' => 'Integritas era Schedule ganda terdeteksi; update dibatalkan.',
-                ]);
+                continue;
             }
 
-            $existingSchedule = $currentSchedules->first();
-            if ($existingSchedule === null) {
-                $hasEndedHistory = PmSchedule::query()
-                    ->withTrashed()
-                    ->where('pm_checksheet_machine_id', $assignment->id)
-                    ->where('lifecycle_status', 'ended')
-                    ->exists();
+            if ($endedAssignmentIds->has($assignment->id)) {
+                $dormant[] = $this->dormantAssignment($assignment);
 
-                if ($hasEndedHistory) {
-                    $dormantAssignments[] = [
-                        'assignment_id' => $assignment->id,
-                        'status' => 'dormant_skipped',
-                        'reason' => 'Assignment hanya memiliki era Schedule berstatus ended.',
-                        'instruction' => 'Era operasional baru hanya dapat dibuat melalui recommission yang eksplisit.',
-                    ];
-
-                    continue;
-                }
+                continue;
             }
 
-            $attributes = [
-                'frequency_type' => $schedulePayload['frequency_type'],
-                'weekly_days' => $schedulePayload['frequency_type'] === 'weekly'
-                    ? array_values($schedulePayload['weekly_days'] ?? [])
-                    : null,
-                'monthly_day' => $schedulePayload['frequency_type'] === 'monthly'
-                    ? $schedulePayload['monthly_day']
-                    : null,
-                'operational_from' => $window['start_date'],
-                'start_date' => $window['start_date'],
-                'generate_until' => $window['generate_until'],
-            ];
-
-            if ($existingSchedule === null || $existingSchedule->lifecycle_status === 'active') {
-                $attributes = [...$attributes, ...$this->lifecyclePolicy->scheduleProjection(true)];
+            $machine = $machineSnapshots->get((int) $assignment->machine_id);
+            if ($machine === null || ! $this->lifecyclePolicy->isLive('machine', (string) $machine->lifecycle_status)) {
+                continue;
             }
-
-            // Mutasi konfigurasi saja: rekonsiliasi tanggal dimiliki oleh
-            // apply() sebagai satu-satunya pemilik hasil otoritatif, sehingga
-            // setiap schedule tidak pernah direkonsiliasi dua kali.
-            if ($existingSchedule === null) {
-                PmSchedule::query()->create([
-                    'pm_checksheet_machine_id' => $assignment->id,
-                    ...$attributes,
-                ]);
-            } else {
-                $existingSchedule->fill($attributes)->save();
-            }
+            $schedule = $assignment->schedules()->create([
+                ...$attributes,
+                ...$this->lifecyclePolicy->scheduleProjection(true),
+                'created_by' => $assignment->created_by,
+            ]);
+            $schedule->setRelation('checksheetMachine', $assignment);
+            $newSchedules->push($schedule);
         }
 
-        return $dormantAssignments;
+        return [$newSchedules, $dormant];
+    }
+
+    private function dormantAssignment(PmChecksheetMachine $assignment): array
+    {
+        return [
+            'assignment_id' => $assignment->id,
+            'status' => 'dormant_skipped',
+            'reason' => 'Assignment hanya memiliki era Schedule berstatus ended.',
+            'instruction' => 'Era operasional baru hanya dapat dibuat melalui recommission yang eksplisit.',
+        ];
     }
 }

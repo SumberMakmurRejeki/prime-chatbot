@@ -15,7 +15,7 @@ use PhpOffice\PhpSpreadsheet\Cell\DataType;
  */
 trait BindsLiteralTextCells
 {
-    public function bindValue(Cell $cell, $value): bool
+    public function bindValue(Cell $cell, mixed $value): bool
     {
         if (is_string($value) && strlen($value) > 1 && $value[0] === '=') {
             $cell->setValueExplicit($value, DataType::TYPE_STRING);

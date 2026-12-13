@@ -635,160 +635,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const machinePageRoot = document.querySelector('[data-machine-master-page]');
 
-    const userSettingsPageRoot = document.querySelector('[data-user-settings-page]');
-
-    if (userSettingsPageRoot) {
-        const createModal = document.getElementById('user-create-modal');
-        const editModal = document.getElementById('user-edit-modal');
-        const resetModal = document.getElementById('user-reset-modal');
-        const statusModal = document.getElementById('user-status-modal');
-        const deleteModal = document.getElementById('user-delete-modal');
-
-        const openModal = (modal) => {
-            if (! modal) {
-                return;
-            }
-
-            modal.classList.remove('hidden');
-            modal.classList.add('flex');
-        };
-
-        const setFieldValue = (selector, value) => {
-            const field = document.querySelector(selector);
-
-            if (! field) {
-                return;
-            }
-
-            field.value = value ?? '';
-        };
-
-        const loadingState = document.querySelector('[data-user-loading-state]');
-        if (loadingState) {
-            loadingState.classList.remove('hidden');
-            setTimeout(() => {
-                loadingState.classList.add('hidden');
-            }, 150);
-        }
-
-        document.querySelectorAll('[data-user-create-open]').forEach((button) => {
-            button.addEventListener('click', () => {
-                openModal(createModal);
-            });
-        });
-
-        document.querySelectorAll('[data-user-edit-open]').forEach((button) => {
-            button.addEventListener('click', () => {
-                const editForm = document.querySelector('[data-user-edit-form]');
-
-                if (editForm) {
-                    editForm.setAttribute('action', button.getAttribute('data-update-url') ?? '#');
-                }
-
-                setFieldValue('[data-user-edit-field="id"]', button.getAttribute('data-user-id') ?? '');
-                setFieldValue('[data-user-edit-field="name"]', button.getAttribute('data-user-name') ?? '');
-                setFieldValue('[data-user-edit-field="username"]', button.getAttribute('data-user-username') ?? '');
-                setFieldValue('[data-user-edit-field="role"]', button.getAttribute('data-user-role') ?? 'operator');
-                setFieldValue('[data-user-edit-field="active"]', button.getAttribute('data-user-active') ?? '1');
-
-                openModal(editModal);
-            });
-        });
-
-        document.querySelectorAll('[data-user-reset-open]').forEach((button) => {
-            button.addEventListener('click', () => {
-                const resetForm = document.querySelector('[data-user-reset-form]');
-                const labelNode = document.querySelector('[data-user-reset-label]');
-
-                if (resetForm) {
-                    resetForm.setAttribute('action', button.getAttribute('data-reset-url') ?? '#');
-                }
-
-                setFieldValue('[data-user-reset-field="id"]', button.getAttribute('data-user-id') ?? '');
-
-                if (labelNode) {
-                    const userName = button.getAttribute('data-user-name') ?? '-';
-                    const username = button.getAttribute('data-user-username') ?? '-';
-                    labelNode.textContent = `Ubah sandi untuk: ${userName} (@${username})`;
-                }
-
-                openModal(resetModal);
-            });
-        });
-
-        document.querySelectorAll('[data-user-status-open]').forEach((button) => {
-            button.addEventListener('click', () => {
-                const statusForm = document.querySelector('[data-user-status-form]');
-                const titleNode = document.querySelector('[data-user-status-title]');
-                const descriptionNode = document.querySelector('[data-user-status-description]');
-                const submitNode = document.querySelector('[data-user-status-submit]');
-                const iconWrapNode = document.querySelector('[data-user-status-icon-wrap]');
-                const iconNode = document.querySelector('[data-user-status-icon]');
-                const variant = button.getAttribute('data-status-variant') ?? 'warning';
-
-                statusForm?.setAttribute('action', button.getAttribute('data-status-url') ?? '#');
-                titleNode && (titleNode.textContent = button.getAttribute('data-status-label') ?? 'Ubah status user');
-                descriptionNode && (descriptionNode.textContent = button.getAttribute('data-status-description') ?? '');
-
-                if (submitNode) {
-                    submitNode.textContent = button.getAttribute('data-status-button') ?? 'Simpan';
-                    submitNode.classList.remove('bg-[var(--color-prime-warning)]', 'hover:bg-[#dd6504]', 'bg-[var(--color-prime-success)]', 'hover:bg-[#149847]');
-                    submitNode.classList.add(
-                        ...(variant === 'success'
-                            ? ['bg-[var(--color-prime-success)]', 'hover:bg-[#149847]']
-                            : ['bg-[var(--color-prime-warning)]', 'hover:bg-[#dd6504]']),
-                    );
-                }
-
-                if (iconWrapNode) {
-                    iconWrapNode.classList.remove('bg-[var(--color-prime-warning-soft)]', 'text-[var(--color-prime-warning)]', 'bg-[var(--color-prime-success-soft)]', 'text-[var(--color-prime-success)]');
-                    iconWrapNode.classList.add(
-                        ...(variant === 'success'
-                            ? ['bg-[var(--color-prime-success-soft)]', 'text-[var(--color-prime-success)]']
-                            : ['bg-[var(--color-prime-warning-soft)]', 'text-[var(--color-prime-warning)]']),
-                    );
-                }
-
-                if (iconNode) {
-                    iconNode.innerHTML = variant === 'success'
-                        ? '<path d=\"m8 6 10 6-10 6V6Z\"></path>'
-                        : '<path d=\"M12 2v8\"></path><path d=\"M7.8 4.8a8 8 0 1 0 8.4 0\"></path>';
-                }
-
-                openModal(statusModal);
-            });
-        });
-
-        document.querySelectorAll('[data-user-delete-open]').forEach((button) => {
-            button.addEventListener('click', () => {
-                const deleteForm = document.querySelector('[data-user-delete-form]');
-                const descriptionNode = document.querySelector('[data-user-delete-description]');
-
-                deleteForm?.setAttribute('action', button.getAttribute('data-delete-url') ?? '#');
-                if (descriptionNode) {
-                    descriptionNode.textContent = `User ${button.getAttribute('data-user-name') ?? '-'} akan dihapus dari sistem. History PM dan breakdown yang pernah dikerjakan user tetap tersimpan.`;
-                }
-
-                openModal(deleteModal);
-            });
-        });
-
-        const initialModal = userSettingsPageRoot.getAttribute('data-open-modal');
-
-        if (initialModal === 'create') {
-            openModal(createModal);
-        }
-
-        if (initialModal === 'edit') {
-            openModal(editModal);
-        }
-
-        if (initialModal === 'reset_password') {
-            openModal(resetModal);
-        }
-
-    }
-
     if (machinePageRoot) {
         const machineFormModal = document.getElementById('machine-form-modal');
         const machineQrModal = document.getElementById('machine-qr-modal');
@@ -1928,12 +1774,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 rowSelector: '[data-breakdown-review-row]',
             },
         },
-        users: {
-            desktop: {
-                containerSelector: '[data-user-settings-page] tbody',
-                rowSelector: '[data-user-row]',
-            },
-        },
     };
 
     const sortStateByGroup = {};
@@ -2084,6 +1924,8 @@ document.addEventListener('DOMContentLoaded', () => {
         };
 
         const masterActions = actionSeed.map((action) => ({ id: Number(action.id), action_label: action.action_label, is_active: Boolean(action.is_active) }));
+        // Pending melekat pada objek standard, sehingga tetap berlaku setelah tombol dirender ulang.
+        const pendingInlineActionCreates = new WeakSet();
 
         const state = {
             selectedMachineIds: payloadSeed.selected_machine_ids ?? [],
@@ -2188,7 +2030,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const partStandards = state.standards[part.id] ?? [{ name: '', input_type: '', action_options: [], is_required: true, is_active: true }];
                     state.standards[part.id] = partStandards;
 
-                    blocks.push(`<div class="rounded-xl border border-[var(--color-prime-border)] p-4"><div class="mb-3 flex items-center justify-between"><div><p class="text-sm text-[var(--color-prime-muted)]">${escapeHtml(machine?.code)}</p><h4 class="font-semibold">${escapeHtml(part.name || '(Part belum diisi)')}</h4></div><button type="button" class="text-sm font-semibold text-[var(--color-prime-primary)]" data-add-standard="${escapeHtml(part.id)}">+ Tambah Standard</button></div>${partStandards.map((standard, index) => `<div class="mb-3 rounded-lg border border-[var(--color-prime-border)] p-3"><div class="mb-2 grid gap-2 md:grid-cols-2"><input type="text" value="${escapeHtml(standard.name)}" placeholder="Nama Standard" class="rounded-lg border border-[var(--color-prime-border)] px-3 py-2" data-standard-name="${escapeHtml(part.id)}:${index}"><select class="rounded-lg border border-[var(--color-prime-border)] px-3 py-2" data-standard-type="${escapeHtml(part.id)}:${index}"><option value="">Pilih Tipe...</option><option value="action" ${standard.input_type === 'action' ? 'selected' : ''}>Action (Pilihan)</option><option value="number" ${standard.input_type === 'number' ? 'selected' : ''}>Number (Target)</option><option value="range" ${standard.input_type === 'range' ? 'selected' : ''}>Range (Min-Max)</option></select></div><div class="mb-2 flex items-center gap-3 text-sm"><label><input type="checkbox" ${standard.is_required ? 'checked' : ''} data-standard-required="${escapeHtml(part.id)}:${index}"> Wajib Diisi</label><label><input type="checkbox" ${standard.is_active ? 'checked' : ''} data-standard-active="${escapeHtml(part.id)}:${index}"> Aktif</label><button type="button" class="ml-auto text-[var(--color-prime-danger)]" data-remove-standard="${escapeHtml(part.id)}:${index}">Hapus</button></div>${standard.input_type === 'action' ? `<div><div class="mb-2 flex gap-2"><input type="search" class="flex-1 rounded-lg border border-[var(--color-prime-border)] px-3 py-2" placeholder="Cari Master Action" data-action-search="${escapeHtml(part.id)}:${index}"><select class="rounded-lg border border-[var(--color-prime-border)] px-3 py-2" data-action-picker="${escapeHtml(part.id)}:${index}"><option value="">Pilih Master Action...</option>${masterActions.filter((action) => action.is_active).map((action) => `<option value="${action.id}" ${(standard.action_ids ?? []).includes(action.id) ? 'disabled' : ''}>${escapeHtml(action.action_label)}</option>`).join('')}</select><button type="button" class="rounded-lg bg-[var(--color-prime-primary)] px-3 py-2 text-sm font-semibold text-white" data-add-master-action="${escapeHtml(part.id)}:${index}">Tambah</button></div><div class="mt-2 flex flex-wrap gap-2"><input type="text" maxlength="50" class="flex-1 rounded-lg border border-[var(--color-prime-border)] px-3 py-2" placeholder="Master Action baru (huruf besar otomatis)" data-new-action-label="${escapeHtml(part.id)}:${index}"><button type="button" class="rounded-lg border border-[var(--color-prime-border)] bg-white px-3 py-2 text-sm font-semibold" data-create-master-action="${escapeHtml(part.id)}:${index}">Simpan Master Action</button></div>${! Array.isArray(standard.action_ids) && standard.action_options?.length ? `<p class="mt-2 text-sm text-[var(--color-prime-muted)]">Opsi Legacy (tetap tersimpan): ${standard.action_options.map(escapeHtml).join(', ')}</p>` : ''}<div class="flex flex-wrap gap-2">${(standard.action_ids ?? []).map((actionId, actionIndex) => { const action = masterActions.find((item) => item.id === actionId); return `<button type="button" class="rounded-full bg-[var(--color-prime-primary-soft)] px-3 py-1 text-xs text-[var(--color-prime-primary)]" data-remove-master-action="${escapeHtml(part.id)}:${index}:${actionIndex}">${escapeHtml(action?.action_label ?? `#${actionId}`)}${action?.is_active === false ? ' — Tidak Aktif' : ''} x</button>`; }).join('')}</div></div>` : ''}${standard.input_type === 'number' ? `<div class="grid gap-2 md:grid-cols-2"><input type="number" step="0.01" value="${escapeHtml(standard.target_value)}" placeholder="Target Value" class="rounded-lg border border-[var(--color-prime-border)] px-3 py-2" data-standard-target="${escapeHtml(part.id)}:${index}"><input type="text" value="${escapeHtml(standard.unit)}" placeholder="Satuan" class="rounded-lg border border-[var(--color-prime-border)] px-3 py-2" data-standard-unit="${escapeHtml(part.id)}:${index}"></div>` : ''}${standard.input_type === 'range' ? `<div class="grid gap-2 md:grid-cols-3"><input type="number" step="0.01" value="${escapeHtml(standard.min_value)}" placeholder="Min Value" class="rounded-lg border border-[var(--color-prime-border)] px-3 py-2" data-standard-min="${escapeHtml(part.id)}:${index}"><input type="number" step="0.01" value="${escapeHtml(standard.max_value)}" placeholder="Max Value" class="rounded-lg border border-[var(--color-prime-border)] px-3 py-2" data-standard-max="${escapeHtml(part.id)}:${index}"><input type="text" value="${escapeHtml(standard.unit)}" placeholder="Satuan" class="rounded-lg border border-[var(--color-prime-border)] px-3 py-2" data-standard-unit="${escapeHtml(part.id)}:${index}"></div>` : ''}</div>`).join('')}</div>`);
+                    blocks.push(`<div class="rounded-xl border border-[var(--color-prime-border)] p-4"><div class="mb-3 flex items-center justify-between"><div><p class="text-sm text-[var(--color-prime-muted)]">${escapeHtml(machine?.code)}</p><h4 class="font-semibold">${escapeHtml(part.name || '(Part belum diisi)')}</h4></div><button type="button" class="text-sm font-semibold text-[var(--color-prime-primary)]" data-add-standard="${escapeHtml(part.id)}">+ Tambah Standard</button></div>${partStandards.map((standard, index) => `<div class="mb-3 rounded-lg border border-[var(--color-prime-border)] p-3"><div class="mb-2 grid gap-2 md:grid-cols-2"><input type="text" value="${escapeHtml(standard.name)}" placeholder="Nama Standard" class="rounded-lg border border-[var(--color-prime-border)] px-3 py-2" data-standard-name="${escapeHtml(part.id)}:${index}"><select class="rounded-lg border border-[var(--color-prime-border)] px-3 py-2" data-standard-type="${escapeHtml(part.id)}:${index}"><option value="">Pilih Tipe...</option><option value="action" ${standard.input_type === 'action' ? 'selected' : ''}>Action (Pilihan)</option><option value="number" ${standard.input_type === 'number' ? 'selected' : ''}>Number (Target)</option><option value="range" ${standard.input_type === 'range' ? 'selected' : ''}>Range (Min-Max)</option></select></div><div class="mb-2 flex items-center gap-3 text-sm"><label><input type="checkbox" ${standard.is_required ? 'checked' : ''} data-standard-required="${escapeHtml(part.id)}:${index}"> Wajib Diisi</label><label><input type="checkbox" ${standard.is_active ? 'checked' : ''} data-standard-active="${escapeHtml(part.id)}:${index}"> Aktif</label><button type="button" class="ml-auto text-[var(--color-prime-danger)]" data-remove-standard="${escapeHtml(part.id)}:${index}">Hapus</button></div>${standard.input_type === 'action' ? `<div><div class="mb-2 flex gap-2"><input type="search" class="flex-1 rounded-lg border border-[var(--color-prime-border)] px-3 py-2" placeholder="Cari Master Action" data-action-search="${escapeHtml(part.id)}:${index}"><select class="rounded-lg border border-[var(--color-prime-border)] px-3 py-2" data-action-picker="${escapeHtml(part.id)}:${index}"><option value="">Pilih Master Action...</option>${masterActions.filter((action) => action.is_active).map((action) => `<option value="${action.id}" ${(standard.action_ids ?? []).includes(action.id) ? 'disabled' : ''}>${escapeHtml(action.action_label)}</option>`).join('')}</select><button type="button" class="rounded-lg bg-[var(--color-prime-primary)] px-3 py-2 text-sm font-semibold text-white" data-add-master-action="${escapeHtml(part.id)}:${index}">Tambah</button></div><div class="mt-2 flex flex-wrap gap-2"><input type="text" maxlength="50" class="flex-1 rounded-lg border border-[var(--color-prime-border)] px-3 py-2" placeholder="Nama tindakan" aria-label="Nama tindakan" data-new-action-label="${escapeHtml(part.id)}:${index}"><button type="button" class="rounded-lg border border-[var(--color-prime-border)] bg-white px-3 py-2 text-sm font-semibold" data-create-master-action="${escapeHtml(part.id)}:${index}">Tambah Tindakan</button></div>${! Array.isArray(standard.action_ids) && standard.action_options?.length ? `<p class="mt-2 text-sm text-[var(--color-prime-muted)]">Opsi Legacy (tetap tersimpan): ${standard.action_options.map(escapeHtml).join(', ')}</p>` : ''}<div class="flex flex-wrap gap-2">${(standard.action_ids ?? []).map((actionId, actionIndex) => { const action = masterActions.find((item) => item.id === actionId); return `<button type="button" class="rounded-full bg-[var(--color-prime-primary-soft)] px-3 py-1 text-xs text-[var(--color-prime-primary)]" data-remove-master-action="${escapeHtml(part.id)}:${index}:${actionIndex}">${escapeHtml(action?.action_label ?? `#${actionId}`)}${action?.is_active === false ? ' — Tidak Aktif' : ''} x</button>`; }).join('')}</div></div>` : ''}${standard.input_type === 'number' ? `<div class="grid gap-2 md:grid-cols-2"><input type="number" step="0.01" value="${escapeHtml(standard.target_value)}" placeholder="Target Value" class="rounded-lg border border-[var(--color-prime-border)] px-3 py-2" data-standard-target="${escapeHtml(part.id)}:${index}"><input type="text" value="${escapeHtml(standard.unit)}" placeholder="Satuan" class="rounded-lg border border-[var(--color-prime-border)] px-3 py-2" data-standard-unit="${escapeHtml(part.id)}:${index}"></div>` : ''}${standard.input_type === 'range' ? `<div class="grid gap-2 md:grid-cols-3"><input type="number" step="0.01" value="${escapeHtml(standard.min_value)}" placeholder="Min Value" class="rounded-lg border border-[var(--color-prime-border)] px-3 py-2" data-standard-min="${escapeHtml(part.id)}:${index}"><input type="number" step="0.01" value="${escapeHtml(standard.max_value)}" placeholder="Max Value" class="rounded-lg border border-[var(--color-prime-border)] px-3 py-2" data-standard-max="${escapeHtml(part.id)}:${index}"><input type="text" value="${escapeHtml(standard.unit)}" placeholder="Satuan" class="rounded-lg border border-[var(--color-prime-border)] px-3 py-2" data-standard-unit="${escapeHtml(part.id)}:${index}"></div>` : ''}</div>`).join('')}</div>`);
                 });
             });
             standardsBuilder.innerHTML = blocks.join('');
@@ -2633,15 +2475,20 @@ document.addEventListener('DOMContentLoaded', () => {
             if (createMasterAction) {
                 const [partId, index] = createMasterAction.split(':');
                 const input = standardsBuilder.querySelector(`[data-new-action-label="${partId}:${index}"]`);
-                if (! (input instanceof HTMLInputElement) || input.value.trim() === '' || actionStoreUrl === '') {
+                const standard = state.standards[partId]?.[Number(index)];
+                if (! (input instanceof HTMLInputElement) || input.value.trim() === '' || actionStoreUrl === '' || ! standard || standard.input_type !== 'action') {
                     return;
                 }
+                if (pendingInlineActionCreates.has(standard)) {
+                    return;
+                }
+                pendingInlineActionCreates.add(standard);
                 const button = target;
                 button.disabled = true;
                 fetch(actionStoreUrl, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': csrfToken },
-                    body: JSON.stringify({ action_label: input.value }),
+                    body: JSON.stringify({ action_label: input.value.trim(), category: 'maintenance', semantic_code: null }),
                 }).then(async (response) => {
                     const data = await response.json();
                     const action = data.action ?? data.data ?? data;
@@ -2652,13 +2499,16 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (! masterActions.some((item) => item.id === created.id)) {
                         masterActions.push(created);
                     }
-                    const standard = state.standards[partId]?.[Number(index)];
-                    if (standard) {
+                    const currentStandards = state.standards[partId] ?? [];
+                    if (currentStandards.includes(standard) && standard.input_type === 'action') {
                         standard.action_ids ??= [];
-                        standard.action_ids.push(created.id);
+                        if (! standard.action_ids.includes(created.id)) {
+                            standard.action_ids.push(created.id);
+                        }
                     }
                     renderStandards();
                 }).catch((error) => window.alert(error.message)).finally(() => {
+                    pendingInlineActionCreates.delete(standard);
                     button.disabled = false;
                 });
                 return;

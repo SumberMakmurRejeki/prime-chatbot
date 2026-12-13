@@ -101,7 +101,7 @@ class ReportBreakdownTest extends TestCase
 
     public function test_admin_can_access_report_breakdown_page(): void
     {
-        $response = $this->actingAs($this->admin)->get('/report/breakdown');
+        $response = $this->actingAsPrime($this->admin)->get('/report/breakdown');
 
         $response->assertOk();
         $response->assertSee('Report Breakdown');
@@ -111,7 +111,7 @@ class ReportBreakdownTest extends TestCase
 
     public function test_operator_and_guest_cannot_access_report_breakdown_page(): void
     {
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get('/report/breakdown')
             ->assertRedirect('/403');
 
@@ -130,7 +130,7 @@ class ReportBreakdownTest extends TestCase
 
     public function test_report_breakdown_filter_by_location_status_and_search(): void
     {
-        $response = $this->actingAs($this->admin)->get('/report/breakdown?'.http_build_query([
+        $response = $this->actingAsPrime($this->admin)->get('/report/breakdown?'.http_build_query([
             'location_id' => $this->machineB->location_id,
             'status' => 'CLOSED',
             'search' => 'motor',
@@ -143,7 +143,7 @@ class ReportBreakdownTest extends TestCase
 
     public function test_report_breakdown_filter_by_breakdown_date_only_returns_matching_items(): void
     {
-        $response = $this->actingAs($this->admin)->get('/report/breakdown?'.http_build_query([
+        $response = $this->actingAsPrime($this->admin)->get('/report/breakdown?'.http_build_query([
             'start_date' => now()->subDay()->toDateString(),
             'end_date' => now()->toDateString(),
             'status' => 'CLOSED',
@@ -170,21 +170,21 @@ class ReportBreakdownTest extends TestCase
             );
         }
 
-        $response = $this->actingAs($this->admin)->get('/report/breakdown');
+        $response = $this->actingAsPrime($this->admin)->get('/report/breakdown');
         $response->assertOk();
         $response->assertSee('Menampilkan 1-10 dari total 13 data');
     }
 
     public function test_report_breakdown_invalid_date_range_shows_error_message(): void
     {
-        $response = $this->actingAs($this->admin)->get('/report/breakdown?start_date=2026-05-10&end_date=2026-05-01');
+        $response = $this->actingAsPrime($this->admin)->get('/report/breakdown?start_date=2026-05-10&end_date=2026-05-01');
 
         $response->assertSessionHasErrors('end_date');
     }
 
     public function test_report_breakdown_search_matches_part_and_problem_text(): void
     {
-        $response = $this->actingAs($this->admin)->get('/report/breakdown?search=gearbox');
+        $response = $this->actingAsPrime($this->admin)->get('/report/breakdown?search=gearbox');
 
         $response->assertOk();
         $response->assertSee('BRK-OPEN-001');
@@ -193,7 +193,7 @@ class ReportBreakdownTest extends TestCase
 
     public function test_report_breakdown_export_pdf_and_excel_create_report_export_rows(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->postJson('/report/breakdown/export/pdf', [
                 'start_date' => now()->subDays(7)->toDateString(),
                 'end_date' => now()->toDateString(),
@@ -209,7 +209,7 @@ class ReportBreakdownTest extends TestCase
             'requested_by' => $this->admin->id,
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->postJson('/report/breakdown/export/excel', [
                 'start_date' => now()->subDays(7)->toDateString(),
                 'end_date' => now()->toDateString(),
@@ -228,7 +228,7 @@ class ReportBreakdownTest extends TestCase
 
     public function test_report_breakdown_export_empty_returns_warning_response(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->postJson('/report/breakdown/export/pdf', [
                 'start_date' => now()->subYears(4)->toDateString(),
                 'end_date' => now()->subYears(4)->addDay()->toDateString(),
@@ -239,7 +239,7 @@ class ReportBreakdownTest extends TestCase
 
     public function test_report_breakdown_export_respects_active_filters(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->postJson('/report/breakdown/export/excel', [
                 'start_date' => now()->subDays(7)->toDateString(),
                 'end_date' => now()->toDateString(),
@@ -265,7 +265,7 @@ class ReportBreakdownTest extends TestCase
             ->once()
             ->andThrow(new \RuntimeException('PDF gagal'));
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->postJson('/report/breakdown/export/pdf', [
                 'start_date' => now()->subDays(7)->toDateString(),
                 'end_date' => now()->toDateString(),

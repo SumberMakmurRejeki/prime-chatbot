@@ -2,6 +2,9 @@
     @foreach ($parts as $part)
         <section class="rounded-lg border border-[rgba(0,0,0,0.08)] bg-white p-3">
             <h4 class="text-sm font-semibold text-[rgba(0,0,0,0.95)]">{{ $part['name'] }}</h4>
+            @if (! empty($part['note']))
+                <p class="mt-1 text-sm text-[#615d59]">{{ $part['note'] }}</p>
+            @endif
             <div class="mt-2 divide-y divide-[rgba(0,0,0,0.08)]">
                 @foreach ($part['items'] as $item)
                     <div class="py-2 first:pt-0 last:pb-0">

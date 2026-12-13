@@ -27,6 +27,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Inertia\Testing\AssertableInertia as Assert;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -57,6 +58,8 @@ class PmReviewTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // Suite legacy ini menguji renderer Blade; kunci gate agar .env runtime tidak mengubah target render.
+        config(['pm.review_v2_enabled' => false]);
         Storage::fake('public');
 
         $location = Location::query()->create([
@@ -230,7 +233,7 @@ class PmReviewTest extends TestCase
         ])->save();
         $this->part->forceFill(['part_name' => 'Sistem Mekanikal (master baru)'])->save();
 
-        $response = $this->actingAs($this->admin)->get("/pm/review/{$this->execution->id}/edit");
+        $response = $this->actingAsPrime($this->admin)->get("/pm/review/{$this->execution->id}/edit");
         $response->assertOk();
         $response->assertSee('Kondisi Gearbox', false);
         $response->assertSee('Suhu Bearing', false);
@@ -243,15 +246,41 @@ class PmReviewTest extends TestCase
         $this->actionStandard->delete();
         $this->numberStandard->delete();
 
-        $response = $this->actingAs($this->admin)->get("/pm/review/{$this->execution->id}/edit");
+        $response = $this->actingAsPrime($this->admin)->get("/pm/review/{$this->execution->id}/edit");
         $response->assertOk();
         $response->assertSee('Kondisi Gearbox', false);
         $response->assertSee('Suhu Bearing', false);
     }
 
+    public function test_review_detail_shows_item_bound_media_with_part_metadata(): void
+    {
+        Storage::disk('public')->put('pm-execution-media/item-bound.jpg', 'file-content');
+        PmExecutionMedia::query()->create([
+            'pm_execution_id' => $this->execution->id,
+            'pm_execution_item_id' => $this->actionItem->id,
+            'pm_checksheet_part_id' => $this->part->id,
+            'part_name_snapshot' => $this->actionItem->part_name_snapshot,
+            'file_type' => 'photo',
+            'file_path' => 'pm-execution-media/item-bound.jpg',
+            'original_file_path' => 'pm-execution-media/item-bound.jpg',
+            'file_name' => 'item-bound.jpg',
+            'mime_type' => 'image/jpeg',
+            'file_size' => 1000,
+            'original_file_size' => 1000,
+            'compressed_file_size' => 1000,
+            'uploaded_by' => $this->operator->id,
+            'uploaded_by_name_snapshot' => $this->operator->name,
+        ]);
+
+        $this->actingAsPrime($this->admin)
+            ->get("/pm/review/{$this->execution->id}")
+            ->assertOk()
+            ->assertSee('item-bound.jpg', false);
+    }
+
     public function test_only_admin_can_access_pm_review_pages(): void
     {
-        $this->actingAs($this->operator)->get('/pm/review')->assertRedirect('/403');
+        $this->actingAsPrime($this->operator)->get('/pm/review')->assertRedirect('/403');
 
         $guestSession = GuestSession::query()->create([
             'guest_name' => 'Guest PRIME',
@@ -289,7 +318,7 @@ class PmReviewTest extends TestCase
         $location->delete();
 
         // Identitas historis dibaca dari bundle snapshot, bukan master yang berubah.
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/review')
             ->assertOk()
             ->assertSee('MC-01-HIST')
@@ -299,7 +328,7 @@ class PmReviewTest extends TestCase
             ->assertDontSee('Filling Machine Live')
             ->assertDontSee('Line Live');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get("/pm/review/{$this->execution->id}")
             ->assertOk()
             ->assertSee('MC-01-HIST')
@@ -325,7 +354,7 @@ class PmReviewTest extends TestCase
         // yang diassert di bawah adalah baris untuk eksekusi yang sama.
         $this->execution->forceFill($bundle)->save();
 
-        $response = $this->actingAs($this->admin)->get('/pm/review');
+        $response = $this->actingAsPrime($this->admin)->get('/pm/review');
         $response->assertOk();
 
         $html = $response->getContent();
@@ -408,7 +437,7 @@ class PmReviewTest extends TestCase
             'location_name_snapshot' => $locationNameSnapshot,
         ])->save();
 
-        $response = $this->actingAs($this->admin)->get("/pm/review/{$this->execution->id}");
+        $response = $this->actingAsPrime($this->admin)->get("/pm/review/{$this->execution->id}");
         $response->assertOk();
 
         // Detail merender satu blok Identitas Mesin atomik: jika bundle tidak
@@ -619,13 +648,13 @@ class PmReviewTest extends TestCase
 
     public function test_admin_can_view_pm_review_list_and_detail(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/review')
             ->assertOk()
             ->assertSee('PM Review')
             ->assertSee('MC-01');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get("/pm/review/{$this->execution->id}")
             ->assertOk()
             ->assertSee('Kondisi Gearbox')
@@ -654,7 +683,7 @@ class PmReviewTest extends TestCase
         $liveAction = PmAction::query()->create(['action_label' => 'GANTI OLI', 'is_active' => true]);
         $this->actionStandard->actions()->attach($liveAction->id, ['position' => 3]);
 
-        $response = $this->actingAs($this->admin)->get("/pm/review/{$this->execution->id}/edit");
+        $response = $this->actingAsPrime($this->admin)->get("/pm/review/{$this->execution->id}/edit");
 
         $response->assertOk()
             ->assertSee('name="items['.$this->actionItem->id.'][action_value][]"', false)
@@ -680,7 +709,7 @@ class PmReviewTest extends TestCase
             'action_options_snapshot' => ['OK', 'LUBRIKASI'],
         ])->save();
 
-        $response = $this->actingAs($this->admin)->get("/pm/review/{$this->execution->id}/edit");
+        $response = $this->actingAsPrime($this->admin)->get("/pm/review/{$this->execution->id}/edit");
 
         $response->assertOk()
             ->assertSee('Hasil tersimpan (mode lama):')
@@ -711,7 +740,7 @@ class PmReviewTest extends TestCase
             ],
         ]);
 
-        $response = $this->actingAs($this->admin)->get("/pm/review/{$this->execution->id}");
+        $response = $this->actingAsPrime($this->admin)->get("/pm/review/{$this->execution->id}");
 
         $response->assertOk()
             ->assertSee('TAMBAH OLI')
@@ -728,7 +757,7 @@ class PmReviewTest extends TestCase
             'action_value' => 'LEGACY OK',
         ])->save();
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get("/pm/review/{$this->execution->id}")
             ->assertOk()
             ->assertSee('LEGACY OK');
@@ -736,7 +765,7 @@ class PmReviewTest extends TestCase
 
     public function test_review_single_action_and_number_inputs_remain_editable(): void
     {
-        $response = $this->actingAs($this->admin)->get("/pm/review/{$this->execution->id}/edit");
+        $response = $this->actingAsPrime($this->admin)->get("/pm/review/{$this->execution->id}/edit");
 
         $response->assertOk()
             ->assertSee('name="items['.$this->actionItem->id.'][action_value]"', false)
@@ -777,7 +806,7 @@ class PmReviewTest extends TestCase
         $submittedAt = $this->execution->submitted_at->format('Y-m-d\\TH:i');
 
         $response = $this->from("/pm/review/{$this->execution->id}/edit")
-            ->actingAs($this->admin)
+            ->actingAsPrime($this->admin)
             ->put("/pm/review/{$this->execution->id}", [
                 'expected_revision' => 0,
                 'items' => [$this->actionItem->id => ['action_value' => ['LUBRIKASI', 'TAMBAH OLI']]],
@@ -849,7 +878,7 @@ class PmReviewTest extends TestCase
         $submittedAt = $this->execution->submitted_at->format('Y-m-d\\TH:i');
 
         $response = $this->from("/pm/review/{$this->execution->id}/edit")
-            ->actingAs($this->admin)
+            ->actingAsPrime($this->admin)
             ->put("/pm/review/{$this->execution->id}", [
                 'expected_revision' => 0,
                 'items' => [],
@@ -892,7 +921,7 @@ class PmReviewTest extends TestCase
         ])->save();
         $submittedAt = $this->execution->submitted_at->format('Y-m-d\\TH:i');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->put("/pm/review/{$this->execution->id}", [
                 'expected_revision' => 0,
                 'items' => [$this->actionItem->id => ['action_value' => ['TAMBAH OLI', 'LUBRIKASI']]],
@@ -955,7 +984,7 @@ class PmReviewTest extends TestCase
             ->where('record_id', $this->execution->id)
             ->count();
 
-        $response = $this->actingAs($this->admin)->put("/pm/review/{$this->execution->id}", [
+        $response = $this->actingAsPrime($this->admin)->put("/pm/review/{$this->execution->id}", [
             'expected_revision' => 0,
             'items' => [$this->numberItem->id => ['number_value' => 45]],
             'submitted_at' => $submittedAt->format('Y-m-d\TH:i'),
@@ -993,6 +1022,38 @@ class PmReviewTest extends TestCase
         $this->assertSame(1, (int) $this->execution->fresh()->revision);
     }
 
+    public function test_review_accepts_decimal_comma_and_rejects_ambiguous_number_input(): void
+    {
+        $submittedAt = $this->execution->submitted_at->copy()->startOfMinute();
+
+        $this->actingAsPrime($this->admin)->put("/pm/review/{$this->execution->id}", [
+            'expected_revision' => 0,
+            'items' => [$this->numberItem->id => ['number_value' => '55,25']],
+            'submitted_at' => $submittedAt->format('Y-m-d\TH:i'),
+            'change_note' => 'Koreksi koma desimal',
+        ])->assertRedirect("/pm/review/{$this->execution->id}")->assertSessionHasNoErrors();
+
+        $this->assertSame('55.25', $this->numberItem->fresh()->number_value);
+
+        $this->actingAsPrime($this->admin)->put("/pm/review/{$this->execution->id}", [
+            'expected_revision' => $this->execution->fresh()->revision,
+            'items' => [$this->numberItem->id => ['number_value' => '1.234,56']],
+            'submitted_at' => $submittedAt->format('Y-m-d\TH:i'),
+            'change_note' => 'Input ambigu',
+        ])->assertSessionHasErrors("items.{$this->numberItem->id}.number_value");
+
+        $this->assertSame('55.25', $this->numberItem->fresh()->number_value);
+
+        $this->actingAsPrime($this->admin)->put("/pm/review/{$this->execution->id}", [
+            'expected_revision' => $this->execution->fresh()->revision,
+            'items' => [$this->numberItem->id => ['number_value' => 45.5]],
+            'submitted_at' => $submittedAt->format('Y-m-d\TH:i'),
+            'change_note' => 'Koreksi float',
+        ])->assertRedirect("/pm/review/{$this->execution->id}")->assertSessionHasNoErrors();
+
+        $this->assertSame('45.50', $this->numberItem->fresh()->number_value);
+    }
+
     public function test_admin_can_correct_part_note_without_item_payload_for_legacy_multiple_scalar(): void
     {
         $this->actionItem->forceFill([
@@ -1008,7 +1069,7 @@ class PmReviewTest extends TestCase
             ->where('record_id', $this->execution->id)
             ->count();
 
-        $response = $this->actingAs($this->admin)->put("/pm/review/{$this->execution->id}", [
+        $response = $this->actingAsPrime($this->admin)->put("/pm/review/{$this->execution->id}", [
             'expected_revision' => 0,
             'part_notes' => [$this->part->id => 'Catatan Review'],
             'submitted_at' => $submittedAt->format('Y-m-d\TH:i'),
@@ -1051,7 +1112,7 @@ class PmReviewTest extends TestCase
         $actionValue = $this->actionItem->fresh()->action_value;
         $numberValue = $this->numberItem->fresh()->number_value;
 
-        $response = $this->actingAs($this->admin)->put("/pm/review/{$this->execution->id}", [
+        $response = $this->actingAsPrime($this->admin)->put("/pm/review/{$this->execution->id}", [
             'expected_revision' => 0,
             'items' => [],
             'submitted_at' => '2026-10-04T14:30',
@@ -1090,7 +1151,7 @@ class PmReviewTest extends TestCase
             ->where('record_id', $this->execution->id)
             ->count();
 
-        $response = $this->actingAs($this->admin)->put("/pm/review/{$this->execution->id}", [
+        $response = $this->actingAsPrime($this->admin)->put("/pm/review/{$this->execution->id}", [
             'expected_revision' => 0,
             'items' => [],
             'submitted_at' => '2026-10-04T14:31',
@@ -1139,7 +1200,7 @@ class PmReviewTest extends TestCase
             ->submitted_at
             ->format('Y-m-d H:i:s.u');
 
-        $this->actingAs($this->admin)->put("/pm/review/{$this->execution->id}", [
+        $this->actingAsPrime($this->admin)->put("/pm/review/{$this->execution->id}", [
             'expected_revision' => 0,
             'items' => [
                 $this->numberItem->id => ['number_value' => 45],
@@ -1148,7 +1209,7 @@ class PmReviewTest extends TestCase
             'submitted_at' => now()->format('Y-m-d\TH:i'),
             'change_note' => 'Koreksi hasil',
         ])->assertSessionHasErrors([
-            "items.{$this->actionItem->id}.action_value" => 'Koreksi hasil Action multiple belum tersedia.',
+            "items.{$this->actionItem->id}.action_value" => 'Koreksi hasil Action multiple harus berupa daftar pilihan.',
         ]);
 
         $this->assertNull($this->actionItem->fresh()->action_value);
@@ -1197,7 +1258,7 @@ class PmReviewTest extends TestCase
             ->where('action', 'update')
             ->where('record_id', $this->execution->id)
             ->count();
-        $this->actingAs($this->admin)->put("/pm/review/{$this->execution->id}", [
+        $this->actingAsPrime($this->admin)->put("/pm/review/{$this->execution->id}", [
             'expected_revision' => 0,
             'items' => [
                 $this->actionItem->id => ['action_value' => ['TAMBAH OLI', 'LUBRIKASI']],
@@ -1279,7 +1340,7 @@ class PmReviewTest extends TestCase
 
         // execution_clear adalah satu-satunya sinyal CLEAR; payload sengaja tanpa
         // action_value pengganti karena omission tanpa marker harus tetap KEEP.
-        $this->actingAs($this->admin)->put("/pm/review/{$this->execution->id}", [
+        $this->actingAsPrime($this->admin)->put("/pm/review/{$this->execution->id}", [
             'expected_revision' => $revisionBefore,
             'items' => [],
             'execution_clear' => [$this->actionItem->id => 1],
@@ -1356,7 +1417,7 @@ class PmReviewTest extends TestCase
             ->where('record_id', $this->execution->id)
             ->count();
 
-        $this->actingAs($this->admin)->put("/pm/review/{$this->execution->id}", [
+        $this->actingAsPrime($this->admin)->put("/pm/review/{$this->execution->id}", [
             'expected_revision' => 0,
             'items' => [
                 $this->actionItem->id => ['action_value' => ['OK', 'GANTI OLI']],
@@ -1387,6 +1448,37 @@ class PmReviewTest extends TestCase
         );
     }
 
+    public function test_legacy_review_editor_rejects_frozen_contextual_item(): void
+    {
+        $this->actionItem->forceFill([
+            'selection_mode_snapshot' => 'contextual',
+            'definition_context_snapshot' => [
+                'version' => 'v2',
+                'actions' => [
+                    [
+                        'action_id' => 501,
+                        'label' => 'SEHAT',
+                        'category' => 'condition',
+                        'semantic_code' => 'ok',
+                        'position' => 1,
+                    ],
+                ],
+            ],
+        ])->save();
+
+        $this->actingAsPrime($this->admin)
+            ->put("/pm/review/{$this->execution->id}", [
+                'expected_revision' => 0,
+                'items' => [$this->actionItem->id => ['action_value' => 'LUBRIKASI']],
+                'submitted_at' => $this->execution->submitted_at->format('Y-m-d\\TH:i'),
+                'change_note' => 'Koreksi hasil.',
+            ])
+            ->assertSessionHasErrors("items.{$this->actionItem->id}");
+
+        $this->assertSame('OK', $this->actionItem->fresh()->action_value);
+        $this->assertSame(0, $this->execution->history()->count());
+    }
+
     public function test_admin_stale_multiple_correction_is_rejected_without_side_effects(): void
     {
         $this->actionItem->forceFill([
@@ -1411,7 +1503,7 @@ class PmReviewTest extends TestCase
 
         // Pembaruan sah memajukan revisi 0 -> 1 dan mengganti hasil menjadi
         // pilihan beku yang diketahui sebagai status terkini yang dilindungi.
-        $this->actingAs($this->admin)->put("/pm/review/{$this->execution->id}", [
+        $this->actingAsPrime($this->admin)->put("/pm/review/{$this->execution->id}", [
             'expected_revision' => 0,
             'items' => [
                 $this->actionItem->id => ['action_value' => ['TAMBAH OLI']],
@@ -1440,7 +1532,7 @@ class PmReviewTest extends TestCase
 
         // Kedua pilihan sah pada snapshot beku; satu-satunya sebab penolakan
         // adalah expected_revision yang sudah usang terhadap revisi terkini.
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->withHeader('Referer', route('pm-review.edit', $this->execution->id))
             ->put("/pm/review/{$this->execution->id}", [
                 'expected_revision' => 0,
@@ -1508,7 +1600,7 @@ class PmReviewTest extends TestCase
         $submittedAt = $this->execution->submitted_at->copy()->setDate(2026, 10, 4)->setTime(14, 30, 37);
         $this->execution->forceFill(['submitted_at' => $submittedAt])->save();
 
-        $this->actingAs($this->admin)->put("/pm/review/{$this->execution->id}", [
+        $this->actingAsPrime($this->admin)->put("/pm/review/{$this->execution->id}", [
             'expected_revision' => 0,
             'items' => [
                 $this->actionItem->id => ['action_value' => 'LUBRIKASI'],
@@ -1542,7 +1634,7 @@ class PmReviewTest extends TestCase
     {
         $updatedSubmittedAt = now()->subMinutes(10)->seconds(0);
 
-        $response = $this->actingAs($this->admin)->put("/pm/review/{$this->execution->id}", [
+        $response = $this->actingAsPrime($this->admin)->put("/pm/review/{$this->execution->id}", [
             'expected_revision' => 0,
             'items' => [
                 $this->actionItem->id => ['action_value' => 'LUBRIKASI'],
@@ -1591,7 +1683,7 @@ class PmReviewTest extends TestCase
         $this->execution->forceFill(['status' => 'in_progress', 'revision' => 0])->save();
         $this->scheduleDate->forceFill(['status' => 'in_progress'])->save();
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->post("/pm/executor/{$this->machine->machine_code}/draft", [
                 'expected_revision' => 0,
                 'execution_action' => [$this->actionStandard->id => 'OK'],
@@ -1610,7 +1702,7 @@ class PmReviewTest extends TestCase
             ->where('record_id', $this->execution->id)
             ->count();
 
-        $response = $this->actingAs($this->admin)
+        $response = $this->actingAsPrime($this->admin)
             ->withHeader('Referer', route('pm-review.edit', $this->execution->id))
             ->put("/pm/review/{$this->execution->id}", [
                 'expected_revision' => 0,
@@ -1769,7 +1861,7 @@ class PmReviewTest extends TestCase
         // Jalur HTTP memakai payload valid agar rejection berasal dari lifecycle
         // approved, bukan dari validasi field atau authorization.
         $response = $this->from("/pm/review/{$this->execution->id}")
-            ->actingAs($this->admin)
+            ->actingAsPrime($this->admin)
             ->put("/pm/review/{$this->execution->id}", [
                 'expected_revision' => 0,
                 'items' => [
@@ -1815,7 +1907,7 @@ class PmReviewTest extends TestCase
     {
         $updatedSubmittedAt = now()->subMinutes(5)->seconds(0);
 
-        $this->actingAs($this->admin)->put("/pm/review/{$this->execution->id}", [
+        $this->actingAsPrime($this->admin)->put("/pm/review/{$this->execution->id}", [
             'expected_revision' => 0,
             'items' => [
                 $this->actionItem->id => ['action_value' => 'OK'],
@@ -1829,15 +1921,19 @@ class PmReviewTest extends TestCase
             'review_note' => 'Tetap menunggu review',
         ])->assertRedirect("/pm/review/{$this->execution->id}");
 
-        $this->actingAs($this->operator)
+        // Profil Operator Inertia membawa tanggal ISO; format tampilan dihitung
+        // komponen, jadi kontrak yang diuji adalah nilai submittedDate.
+        $this->actingAsPrime($this->operator)
             ->get("/machines/{$this->machine->machine_code}")
             ->assertOk()
-            ->assertSee($updatedSubmittedAt->translatedFormat('d M Y'));
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Machine/Show')
+                ->where('lastPm.submittedDate', $updatedSubmittedAt->toDateString()));
     }
 
     public function test_admin_can_approve_pm_review(): void
     {
-        $response = $this->actingAs($this->admin)->patch("/pm/review/{$this->execution->id}/approve", [
+        $response = $this->actingAsPrime($this->admin)->patch("/pm/review/{$this->execution->id}/approve", [
             'expected_revision' => 0,
             'review_note' => 'Approve by admin',
         ]);
@@ -1866,7 +1962,7 @@ class PmReviewTest extends TestCase
         // Stale test updated: previous expectation was destructive delete.
         // Per ADR-003, protected executions (in_progress, waiting_review, approved) must be rejected.
         // setUp creates waiting_review execution, which is protected.
-        $response = $this->actingAs($this->admin)->delete("/pm/review/{$this->execution->id}");
+        $response = $this->actingAsPrime($this->admin)->delete("/pm/review/{$this->execution->id}");
 
         // Rejection redirects back to detail with business-facing error
         $response->assertRedirect("/pm/review/{$this->execution->id}");
@@ -1915,7 +2011,7 @@ class PmReviewTest extends TestCase
         $initialMediaCount = PmExecutionMedia::query()->where('pm_execution_id', $this->execution->id)->count();
         $initialHistoryCount = PmExecutionHistory::query()->where('pm_execution_id', $this->execution->id)->count();
 
-        $response = $this->actingAs($this->admin)->delete("/pm/review/{$this->execution->id}");
+        $response = $this->actingAsPrime($this->admin)->delete("/pm/review/{$this->execution->id}");
 
         // Rejection with business-facing message
         $response->assertRedirect("/pm/review/{$this->execution->id}");
@@ -1952,7 +2048,7 @@ class PmReviewTest extends TestCase
         $initialItemCount = PmExecutionItem::query()->where('pm_execution_id', $this->execution->id)->count();
         $initialMediaCount = PmExecutionMedia::query()->where('pm_execution_id', $this->execution->id)->count();
 
-        $response = $this->actingAs($this->admin)->delete("/pm/review/{$this->execution->id}");
+        $response = $this->actingAsPrime($this->admin)->delete("/pm/review/{$this->execution->id}");
 
         // Rejection with business-facing message
         $response->assertRedirect("/pm/review/{$this->execution->id}");
@@ -1992,7 +2088,7 @@ class PmReviewTest extends TestCase
         $initialItemCount = PmExecutionItem::query()->where('pm_execution_id', $this->execution->id)->count();
         $initialMediaCount = PmExecutionMedia::query()->where('pm_execution_id', $this->execution->id)->count();
 
-        $response = $this->actingAs($this->admin)->delete("/pm/review/{$this->execution->id}");
+        $response = $this->actingAsPrime($this->admin)->delete("/pm/review/{$this->execution->id}");
 
         // Rejection with business-facing message
         $response->assertRedirect("/pm/review/{$this->execution->id}");
@@ -2022,7 +2118,7 @@ class PmReviewTest extends TestCase
     public function test_non_admin_cannot_delete_pm_execution(): void
     {
         // Scenario D: authorization regression
-        $response = $this->actingAs($this->operator)->delete("/pm/review/{$this->execution->id}");
+        $response = $this->actingAsPrime($this->operator)->delete("/pm/review/{$this->execution->id}");
 
         // Authorization enforced
         $response->assertRedirect('/403');
@@ -2038,13 +2134,13 @@ class PmReviewTest extends TestCase
     {
         // Scenario E: valid PM Review workflow regression
         // View detail
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get("/pm/review/{$this->execution->id}")
             ->assertOk()
             ->assertSee('Kondisi Gearbox');
 
         // Edit workflow still works
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->put("/pm/review/{$this->execution->id}", [
                 'expected_revision' => 0,
                 'items' => [
@@ -2063,7 +2159,7 @@ class PmReviewTest extends TestCase
         ]);
 
         // Approve workflow still works
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch("/pm/review/{$this->execution->id}/approve", [
                 'expected_revision' => 1,
                 'review_note' => 'Approved',
@@ -2086,7 +2182,7 @@ class PmReviewTest extends TestCase
      */
     public function test_s1_approval_transitions_execution_and_occurrence_to_approved(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch("/pm/review/{$this->execution->id}/approve", [
                 'expected_revision' => 0,
                 'review_note' => 'Disetujui setelah canonical resolver.',
@@ -2143,7 +2239,7 @@ class PmReviewTest extends TestCase
     public function test_s1_adr003_protected_delete_tests_still_pass(): void
     {
         // Delete pada execution waiting_review (setUp default) tetap ditolak
-        $response = $this->actingAs($this->admin)->delete("/pm/review/{$this->execution->id}");
+        $response = $this->actingAsPrime($this->admin)->delete("/pm/review/{$this->execution->id}");
         $response->assertRedirect("/pm/review/{$this->execution->id}");
         $response->assertSessionHas('flash_error');
 

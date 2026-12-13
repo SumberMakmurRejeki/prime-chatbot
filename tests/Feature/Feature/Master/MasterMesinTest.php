@@ -75,7 +75,7 @@ class MasterMesinTest extends TestCase
     {
         $machine = $this->makeMachineRow('MSN-001', 'Genset Utama A', $this->activeLocation->id, 'active');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/master-mesin')
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Master/Mesin/Index')
@@ -97,7 +97,7 @@ class MasterMesinTest extends TestCase
         $this->makeMachineRow('MSN-Z', 'A Machine', $this->activeLocation->id, 'active');
         $this->makeMachineRow('MSN-A', 'Z Machine', $this->activeLocation->id, 'active');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/master-mesin?sort=machine_name&direction=desc&search=Machine&page=1')
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Master/Mesin/Index')
@@ -115,7 +115,7 @@ class MasterMesinTest extends TestCase
         $this->makeMachineRow('MSN-B', 'First by name', $this->activeLocation->id, 'active');
         $this->makeMachineRow('MSN-A', 'Second by name', $this->activeLocation->id, 'active');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/master-mesin?sort=qr_token&direction=sideways')
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Master/Mesin/Index')
@@ -132,7 +132,7 @@ class MasterMesinTest extends TestCase
             $this->makeMachineRow(sprintf('MSN-P-%02d', $index), "Press {$index}", $this->activeLocation->id, 'active');
         }
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/master-mesin?search=Press&status=active&location_id='.$this->activeLocation->id.'&sort=machine_name&direction=desc&page=2')
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Master/Mesin/Index')
@@ -155,7 +155,7 @@ class MasterMesinTest extends TestCase
             'login_at' => now(),
         ]);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->get('/pm/master-mesin')
             ->assertRedirect('/403');
 
@@ -167,7 +167,7 @@ class MasterMesinTest extends TestCase
 
     public function test_admin_can_create_machine_and_qr_file_is_generated(): void
     {
-        $response = $this->actingAs($this->admin)->post('/pm/master-mesin', [
+        $response = $this->actingAsPrime($this->admin)->post('/pm/master-mesin', [
             'location_id' => $this->activeLocation->id,
             'machine_code' => 'msn-001',
             'machine_name' => 'Genset Utama A',
@@ -210,7 +210,7 @@ class MasterMesinTest extends TestCase
             'is_active' => true,
         ]);
 
-        $response = $this->actingAs($this->admin)->put("/pm/master-mesin/{$machine->id}", [
+        $response = $this->actingAsPrime($this->admin)->put("/pm/master-mesin/{$machine->id}", [
             'location_id' => $newLocation->id,
             'machine_code' => 'MSN-001',
             'machine_name' => 'Genset Updated',
@@ -242,7 +242,7 @@ class MasterMesinTest extends TestCase
             'is_active' => true,
         ]);
 
-        $response = $this->actingAs($this->admin)
+        $response = $this->actingAsPrime($this->admin)
             ->from('/pm/master-mesin')
             ->put("/pm/master-mesin/{$machine->id}", [
                 'location_id' => $this->activeLocation->id,
@@ -285,7 +285,7 @@ class MasterMesinTest extends TestCase
             'lifecycle_status' => 'inactive',
         ]);
 
-        $response = $this->actingAs($this->admin)->get("/pm/master-mesin?search=Forklift&location_id={$secondLocation->id}&status=inactive");
+        $response = $this->actingAsPrime($this->admin)->get("/pm/master-mesin?search=Forklift&location_id={$secondLocation->id}&status=inactive");
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Master/Mesin/Index')
@@ -309,7 +309,7 @@ class MasterMesinTest extends TestCase
             ]);
         }
 
-        $response = $this->actingAs($this->admin)->get('/pm/master-mesin');
+        $response = $this->actingAsPrime($this->admin)->get('/pm/master-mesin');
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Master/Mesin/Index')
@@ -330,7 +330,7 @@ class MasterMesinTest extends TestCase
             'is_active' => true,
         ]);
 
-        $response = $this->actingAs($this->admin)->post("/pm/master-mesin/{$machine->id}/generate-qr");
+        $response = $this->actingAsPrime($this->admin)->post("/pm/master-mesin/{$machine->id}/generate-qr");
 
         $response->assertRedirect();
         $machine->refresh();
@@ -354,7 +354,7 @@ class MasterMesinTest extends TestCase
             'is_active' => true,
         ]);
 
-        $response = $this->actingAs($this->admin)->get('/pm/master-mesin');
+        $response = $this->actingAsPrime($this->admin)->get('/pm/master-mesin');
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Master/Mesin/Index')
@@ -375,7 +375,7 @@ class MasterMesinTest extends TestCase
             'is_active' => true,
         ]);
 
-        $response = $this->actingAs($this->admin)->get("/pm/master-mesin/{$machine->id}");
+        $response = $this->actingAsPrime($this->admin)->get("/pm/master-mesin/{$machine->id}");
 
         $response->assertStatus(405);
     }
@@ -390,7 +390,7 @@ class MasterMesinTest extends TestCase
             'is_active' => true,
         ]);
 
-        $response = $this->actingAs($this->operator)->get("/qr/{$machine->qr_token}");
+        $response = $this->actingAsPrime($this->operator)->get("/qr/{$machine->qr_token}");
 
         $response->assertRedirect("/machines/{$machine->machine_code}");
     }
@@ -405,17 +405,23 @@ class MasterMesinTest extends TestCase
             'is_active' => false,
         ]);
 
-        $response = $this->actingAs($this->operator)->get("/machines/{$machine->machine_code}");
+        $response = $this->actingAsPrime($this->operator)->get("/machines/{$machine->machine_code}");
 
-        $response->assertOk();
-        $response->assertSee('Mesin nonaktif tetap bisa dilihat, tetapi transaksi baru harus disabled.');
+        // Profil Operator Inertia: pesan legacy Blade pindah ke props, dan
+        // transaksi baru tetap nonaktif lewat alasan + input breakdown disabled.
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Machine/Show')
+            ->where('machine.isActive', false)
+            ->where('pmAction.type', 'unavailable')
+            ->where('pmAction.reason', 'Mesin nonaktif. PM baru tidak dapat dimulai.')
+            ->where('breakdown.enabled', false));
     }
 
     public function test_master_machine_lifecycle_dialog_has_confirmation_copy_without_reason_field(): void
     {
         $machine = $this->makeMachineRow('MSN-LIFECYCLE-COPY', 'Mesin Konfirmasi', $this->activeLocation->id, 'active');
 
-        $response = $this->actingAs($this->admin)->get('/pm/master-mesin');
+        $response = $this->actingAsPrime($this->admin)->get('/pm/master-mesin');
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Master/Mesin/Index')
@@ -439,7 +445,7 @@ class MasterMesinTest extends TestCase
 
         Storage::disk('public')->put('qr-codes/msn-001.svg', '<svg></svg>');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch("/pm/master-mesin/{$machine->id}/nonaktifkan")
             ->assertRedirect('/pm/master-mesin');
 
@@ -449,7 +455,7 @@ class MasterMesinTest extends TestCase
             'lifecycle_status' => 'inactive',
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch("/pm/master-mesin/{$machine->id}/aktifkan")
             ->assertRedirect('/pm/master-mesin');
 
@@ -459,7 +465,7 @@ class MasterMesinTest extends TestCase
             'lifecycle_status' => 'active',
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch("/pm/master-mesin/{$machine->id}/pensiunkan")
             ->assertRedirect('/pm/master-mesin');
 
@@ -486,7 +492,7 @@ class MasterMesinTest extends TestCase
             ['inactive', 'active', 'retired'],
             $lifecycleLogs->pluck('new_values.lifecycle_status')->all(),
         );
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin');
 
@@ -504,7 +510,7 @@ class MasterMesinTest extends TestCase
     {
         $retired = $this->makeMachineRow('MSN-ILL-ACT', 'Mesin Pensiun Ilegal', $this->activeLocation->id, 'retired');
 
-        $response = $this->actingAs($this->admin)
+        $response = $this->actingAsPrime($this->admin)
             ->patch("/pm/master-mesin/{$retired->id}/aktifkan");
 
         // Boundary mengembalikan admin ke halaman master mesin dengan error
@@ -533,12 +539,12 @@ class MasterMesinTest extends TestCase
     {
         $retired = $this->makeMachineRow('MSN-ILL-ALL', 'Mesin Pensiun Semua Aksi', $this->activeLocation->id, 'retired');
 
-        $deactivate = $this->actingAs($this->admin)
+        $deactivate = $this->actingAsPrime($this->admin)
             ->patch("/pm/master-mesin/{$retired->id}/nonaktifkan", ['reason' => 'Coba nonaktifkan mesin pensiun']);
         $deactivate->assertRedirect('/pm/master-mesin');
         $deactivate->assertSessionHas('flash_error');
 
-        $retire = $this->actingAs($this->admin)
+        $retire = $this->actingAsPrime($this->admin)
             ->patch("/pm/master-mesin/{$retired->id}/pensiunkan", ['reason' => 'Coba pensiunkan ulang mesin pensiun']);
         $retire->assertRedirect('/pm/master-mesin');
         $retire->assertSessionHas('flash_error');
@@ -561,11 +567,11 @@ class MasterMesinTest extends TestCase
     {
         $machine = $this->makeMachineRow('MSN-ILL-GUARD', 'Mesin Proteksi Aksi', $this->activeLocation->id, 'active');
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->patch("/pm/master-mesin/{$machine->id}/nonaktifkan", [])
             ->assertRedirect('/403');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->patch("/pm/master-mesin/{$machine->id}/nonaktifkan", [])
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionMissing('errors');
@@ -581,7 +587,7 @@ class MasterMesinTest extends TestCase
 
     public function test_inactive_location_cannot_be_used_when_creating_machine(): void
     {
-        $response = $this->actingAs($this->admin)->from('/pm/master-mesin')->post('/pm/master-mesin', [
+        $response = $this->actingAsPrime($this->admin)->from('/pm/master-mesin')->post('/pm/master-mesin', [
             'location_id' => $this->inactiveLocation->id,
             'machine_code' => 'MSN-001',
             'machine_name' => 'Mesin Salah Lokasi',
@@ -627,7 +633,7 @@ class MasterMesinTest extends TestCase
             'created_by' => $this->admin->id,
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_error', 'Mesin yang sudah memiliki transaksi atau riwayat maintenance tidak dapat dihapus.');
@@ -662,7 +668,7 @@ class MasterMesinTest extends TestCase
         ]);
         $breakdown->delete(); // soft delete
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_error', 'Mesin yang sudah memiliki transaksi atau riwayat maintenance tidak dapat dihapus.');
@@ -701,7 +707,7 @@ class MasterMesinTest extends TestCase
             'operator_id' => $this->operator->id,
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_error', 'Mesin yang sudah memiliki transaksi atau riwayat maintenance tidak dapat dihapus.');
@@ -737,7 +743,7 @@ class MasterMesinTest extends TestCase
         ]);
         $execution->delete(); // soft delete
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_error', 'Mesin yang sudah memiliki transaksi atau riwayat maintenance tidak dapat dihapus.');
@@ -752,7 +758,7 @@ class MasterMesinTest extends TestCase
     {
         $machine = $this->createMachineWithSchedule('MSN-OCC-001', 'in_progress');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_error', 'Mesin yang sudah memiliki transaksi atau riwayat maintenance tidak dapat dihapus.');
@@ -764,7 +770,7 @@ class MasterMesinTest extends TestCase
     {
         $machine = $this->createMachineWithSchedule('MSN-OCC-002', 'waiting_review');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_error', 'Mesin yang sudah memiliki transaksi atau riwayat maintenance tidak dapat dihapus.');
@@ -776,7 +782,7 @@ class MasterMesinTest extends TestCase
     {
         $machine = $this->createMachineWithSchedule('MSN-OCC-003', 'approved');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_error', 'Mesin yang sudah memiliki transaksi atau riwayat maintenance tidak dapat dihapus.');
@@ -806,7 +812,7 @@ class MasterMesinTest extends TestCase
             'operator_id' => $this->operator->id,
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_error', 'Mesin yang sudah memiliki transaksi atau riwayat maintenance tidak dapat dihapus.');
@@ -827,7 +833,7 @@ class MasterMesinTest extends TestCase
             ->firstOrFail();
         $scheduleDate->delete();
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_error', 'Mesin yang sudah memiliki transaksi atau riwayat maintenance tidak dapat dihapus.');
@@ -845,7 +851,7 @@ class MasterMesinTest extends TestCase
         // Verify no execution exists
         $this->assertDatabaseMissing('pm_executions', ['machine_id' => $machine->id]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_success');
@@ -857,7 +863,7 @@ class MasterMesinTest extends TestCase
     {
         $machine = $this->createMachineWithSchedule('MSN-MUT-002', 'overdue');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_success');
@@ -869,7 +875,7 @@ class MasterMesinTest extends TestCase
     {
         $machine = $this->createMachineWithSchedule('MSN-MUT-003', 'missed');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_success');
@@ -918,7 +924,7 @@ class MasterMesinTest extends TestCase
             'created_by' => $this->admin->id,
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_success');
@@ -967,7 +973,7 @@ class MasterMesinTest extends TestCase
             'created_by' => $this->admin->id,
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_error', 'Mesin yang sudah memiliki transaksi atau riwayat maintenance tidak dapat dihapus.');
@@ -1026,7 +1032,7 @@ class MasterMesinTest extends TestCase
         ]);
         $schedule->delete();
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_error', 'Mesin yang sudah memiliki transaksi atau riwayat maintenance tidak dapat dihapus.');
@@ -1073,7 +1079,7 @@ class MasterMesinTest extends TestCase
             $query->where('machine_id', $machine->id);
         })->count());
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_success');
@@ -1090,13 +1096,13 @@ class MasterMesinTest extends TestCase
         $machine = $this->createMachineWithSchedule('MSN-REP-001', 'approved');
 
         // First attempt
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_error');
 
         // Second attempt
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_error');
@@ -1119,7 +1125,7 @@ class MasterMesinTest extends TestCase
             'is_active' => true,
         ]);
 
-        $this->actingAs($this->operator)
+        $this->actingAsPrime($this->operator)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect();
 
@@ -1133,7 +1139,7 @@ class MasterMesinTest extends TestCase
     {
         $machine = $this->createMachineWithSchedule('MSN-QR-001', 'approved');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_error');
@@ -1155,7 +1161,7 @@ class MasterMesinTest extends TestCase
 
         Storage::disk('public')->put('qr-codes/msn-qr-002.svg', '<svg></svg>');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->delete("/pm/master-mesin/{$machine->id}")
             ->assertRedirect('/pm/master-mesin')
             ->assertSessionHas('flash_success');
@@ -1264,7 +1270,7 @@ class MasterMesinTest extends TestCase
 
         // Attempt delete - harus gagal karena exception
         try {
-            $this->actingAs($this->admin)
+            $this->actingAsPrime($this->admin)
                 ->delete("/pm/master-mesin/{$machine->id}");
         } catch (\Exception $e) {
             // Expected exception
@@ -1423,7 +1429,7 @@ class MasterMesinTest extends TestCase
         $this->makeMachineRow('MSN-CAN-ACT', 'Mesin Aktif', $this->activeLocation->id, 'active');
 
         // Inertia exposes canonical statuses as filter choices; filtering is server-side.
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/master-mesin')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
@@ -1432,14 +1438,14 @@ class MasterMesinTest extends TestCase
                 ->where('statusChoices.2.value', 'retired')
                 ->etc());
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/master-mesin?status=retired')
             ->assertInertia(fn (Assert $page) => $page
                 ->where('machines.total', 1)
                 ->where('machines.data.0.machine_code', $retired->machine_code)
                 ->etc());
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/master-mesin?status=inactive')
             ->assertInertia(fn (Assert $page) => $page
                 ->where('machines.total', 1)
@@ -1460,21 +1466,21 @@ class MasterMesinTest extends TestCase
         $this->makeMachineRow('MSN-LOC-B-RET', 'Mesin B Pensiun', $this->inactiveLocation->id, 'retired');
 
         // Lokasi saja: hanya mesin lokasi tersebut.
-        $byLocation = $this->actingAs($this->admin)->get("/pm/master-mesin?location_id={$this->activeLocation->id}");
+        $byLocation = $this->actingAsPrime($this->admin)->get("/pm/master-mesin?location_id={$this->activeLocation->id}");
         $byLocation->assertOk()->assertInertia(fn (Assert $page) => $page
             ->where('machines.total', 1)
             ->where('machines.data.0.machine_code', 'MSN-LOC-A-ACT')
             ->etc());
 
         // Lokasi + lifecycle: irisan keduanya.
-        $combined = $this->actingAs($this->admin)->get("/pm/master-mesin?location_id={$this->inactiveLocation->id}&status=active");
+        $combined = $this->actingAsPrime($this->admin)->get("/pm/master-mesin?location_id={$this->inactiveLocation->id}&status=active");
         $combined->assertOk()->assertInertia(fn (Assert $page) => $page
             ->where('machines.total', 1)
             ->where('machines.data.0.machine_code', 'MSN-LOC-B-ACT')
             ->etc());
 
         // Lokasi + lifecycle inactive.
-        $inactiveOnly = $this->actingAs($this->admin)->get("/pm/master-mesin?location_id={$this->inactiveLocation->id}&status=inactive");
+        $inactiveOnly = $this->actingAsPrime($this->admin)->get("/pm/master-mesin?location_id={$this->inactiveLocation->id}&status=inactive");
         $inactiveOnly->assertOk()->assertInertia(fn (Assert $page) => $page
             ->where('machines.total', 1)
             ->where('machines.data.0.machine_code', 'MSN-LOC-B-INA')
@@ -1491,7 +1497,7 @@ class MasterMesinTest extends TestCase
         }
         $this->makeMachineRow('MSN-PAGE-B-01', 'Mesin Lokasi Lain', $this->inactiveLocation->id, 'active');
 
-        $firstPage = $this->actingAs($this->admin)->get("/pm/master-mesin?location_id={$this->activeLocation->id}");
+        $firstPage = $this->actingAsPrime($this->admin)->get("/pm/master-mesin?location_id={$this->activeLocation->id}");
         $firstPage->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Master/Mesin/Index')
             ->where('machines.total', 11)
@@ -1499,7 +1505,7 @@ class MasterMesinTest extends TestCase
             ->where('machines.data', fn ($rows): bool => collect($rows)->every(fn (array $row): bool => str_starts_with($row['machine_code'], 'MSN-PAGE-A')))
             ->etc());
 
-        $secondPage = $this->actingAs($this->admin)->get("/pm/master-mesin?location_id={$this->activeLocation->id}&page=2");
+        $secondPage = $this->actingAsPrime($this->admin)->get("/pm/master-mesin?location_id={$this->activeLocation->id}&page=2");
         $secondPage->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Master/Mesin/Index')
             ->where('machines.current_page', 2)
@@ -1518,7 +1524,7 @@ class MasterMesinTest extends TestCase
         $this->makeMachineRow('MSN-DET-INA', 'Mesin Nonaktif Detail', $this->activeLocation->id, 'inactive');
         $this->makeMachineRow('MSN-DET-ACT', 'Mesin Aktif Detail', $this->activeLocation->id, 'active');
 
-        $this->actingAs($this->admin)
+        $this->actingAsPrime($this->admin)
             ->get('/pm/master-mesin')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page

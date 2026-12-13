@@ -14,6 +14,7 @@ class PmExecutionMedia extends Model
     protected $fillable = [
         'pm_execution_id',
         'pm_execution_item_id',
+        'pm_execution_part_id',
         'pm_checksheet_part_id',
         'part_name_snapshot',
         'file_type',
@@ -51,6 +52,11 @@ class PmExecutionMedia extends Model
     public function part(): BelongsTo
     {
         return $this->belongsTo(PmChecksheetPart::class, 'pm_checksheet_part_id');
+    }
+
+    public function executionPart(): BelongsTo
+    {
+        return $this->belongsTo(PmExecutionPart::class, 'pm_execution_part_id');
     }
 
     public function uploader(): BelongsTo

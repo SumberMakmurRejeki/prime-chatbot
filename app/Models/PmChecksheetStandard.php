@@ -48,13 +48,14 @@ class PmChecksheetStandard extends Model
     }
 
     /**
-     * Subset Master Action terpilih (V1). Urutan pivot adalah source of truth;
-     * kolom legacy action_options hanya proyeksi kompatibilitas untuk data lama.
+     * Subset Master Action terpilih. Pivot position adalah sumber urutan wizard
+     * dan snapshot; semantic_code menyimpan penilaian final Condition yang
+     * berlaku hanya pada Standard ini.
      */
     public function actions(): BelongsToMany
     {
         return $this->belongsToMany(PmAction::class, 'pm_checksheet_standard_actions', 'pm_checksheet_standard_id', 'pm_action_id')
-            ->withPivot('position')
+            ->withPivot(['position', 'semantic_code'])
             ->orderByPivot('position');
     }
 

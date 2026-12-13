@@ -7,7 +7,7 @@ use Illuminate\Validation\Rule;
 
 class UpdatePmChecksheetVueCandidateRequest extends UpdatePmChecksheetRequest
 {
-    protected $redirectRoute = 'master-checksheet.vue-candidate.edit';
+    protected $redirectRoute = 'master-checksheet.edit';
 
     public function rules(): array
     {
@@ -29,5 +29,12 @@ class UpdatePmChecksheetVueCandidateRequest extends UpdatePmChecksheetRequest
         ];
 
         return $rules;
+    }
+
+    // Apply juga mewarisi request ini; jalur kandidat wajib menerima ulang
+    // membership contextual secara atomik bersama jadwal.
+    protected function supportsContextualStandards(): bool
+    {
+        return in_array(config('app.env'), ['local', 'testing', 'qa'], true);
     }
 }

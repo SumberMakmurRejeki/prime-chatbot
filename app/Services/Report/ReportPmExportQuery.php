@@ -31,12 +31,19 @@ class ReportPmExportQuery
      */
     public function detailPage(int $executionId, ?int $lastItemId, int $limit): array
     {
-        return DB::table('pm_execution_items as pei')->where('pei.pm_execution_id', $executionId)
+        return DB::table('pm_execution_items as pei')
+            ->join('pm_executions as pe', 'pe.id', '=', 'pei.pm_execution_id')
+            ->leftJoin('pm_execution_parts as pep', function ($join): void {
+                $join->on('pep.id', '=', 'pei.pm_execution_part_id')
+                    ->whereColumn('pep.pm_execution_id', '=', 'pei.pm_execution_id');
+            })
+            ->where('pei.pm_execution_id', $executionId)
             ->when($lastItemId !== null, fn (Builder $query) => $query->where('pei.id', '>', $lastItemId))
             ->orderBy('pei.id')->limit($limit)->get([
                 'pei.id as execution_item_id', 'pei.part_name_snapshot', 'pei.standard_name_snapshot',
                 'pei.input_type_snapshot', 'pei.action_value', 'pei.number_value', 'pei.min_value_snapshot',
-                'pei.max_value_snapshot', 'pei.unit_snapshot', 'pei.is_warning', 'pei.note as operator_note',
+                'pei.max_value_snapshot', 'pei.unit_snapshot', 'pei.is_warning',
+                DB::raw("CASE WHEN pe.notes_contract = 'part_v1' THEN pep.note ELSE pei.note END as operator_note"),
             ])->all();
     }
 
