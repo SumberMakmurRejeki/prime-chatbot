@@ -86,8 +86,7 @@ class PmExecutionMediaService
                 // tidak boleh menempelkan media ke execution berikutnya.
                 if (($expectedExecutionId !== null && (int) $lockedExecution->id !== $expectedExecutionId)
                     || ($machineId !== null && (int) $lockedExecution->machine_id !== $machineId)
-                    || ($lockedExecution->hasV2Definition() && (! config('pm.executor_v2_enabled', false)
-                        || $expectedExecutionId === null
+                    || ($lockedExecution->hasV2Definition() && ($expectedExecutionId === null
                         || $expectedExecutionId !== (int) $lockedExecution->id))) {
                     throw ValidationException::withMessages([
                         'execution_id' => 'Identitas execution media tidak sesuai.',
@@ -311,8 +310,7 @@ class PmExecutionMediaService
             if (($expectedExecutionId !== null && (int) $execution->id !== $expectedExecutionId)
                 || ($machineId !== null && (int) $execution->machine_id !== $machineId)
                 || (int) $lockedMedia->pm_execution_id !== (int) $execution->id
-                || ($execution->hasV2Definition() && (! config('pm.executor_v2_enabled', false)
-                    || $expectedExecutionId === null))) {
+                || ($execution->hasV2Definition() && $expectedExecutionId === null)) {
                 throw ValidationException::withMessages([
                     'execution_id' => 'Media bukan milik execution canonical yang sedang dikerjakan.',
                 ]);

@@ -484,7 +484,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         $this->assertDatabaseCount('pm_execution_media', 2);
     }
 
-    public function test_v2_upload_and_delete_are_rejected_when_gate_disabled_or_after_submit(): void
+    public function test_v2_upload_and_delete_remain_available_when_gate_disabled_but_not_after_submit(): void
     {
         config(['pm.executor_v2_enabled' => true]);
         $execution = $this->startV2Execution();
@@ -500,14 +500,12 @@ class PmExecutorV2MediaGateTest extends TestCase
                 'execution_id' => $execution->id,
                 'execution_part_id' => $this->v2ExecutionPartId($execution),
                 'media_file' => UploadedFile::fake()->image('gate-disabled.jpg', 320, 240),
-            ])
-            ->assertStatus(422)
-            ->assertJsonPath('errors.machine.0', 'PM Executor V2 belum diaktifkan.');
+            ])->assertOk();
         $this->actingAsPrime($this->operator)
             ->deleteJson($deleteUrl, ['execution_id' => $execution->id])
-            ->assertStatus(422)
-            ->assertJsonPath('errors.machine.0', 'PM Executor V2 belum diaktifkan.');
-        $this->assertDatabaseCount('pm_execution_media', 1);
+            ->assertOk();
+        $media = PmExecutionMedia::query()->sole();
+        $deleteUrl = "/pm/executor/{$this->machine->machine_code}/media/{$media->id}";
 
         config(['pm.executor_v2_enabled' => true]);
         $this->actingAsPrime($this->operator)
@@ -674,7 +672,7 @@ class PmExecutorV2MediaGateTest extends TestCase
 
     public function test_show_does_not_create_execution_for_preview_when_gate_enabled(): void
     {
-        config(['pm.executor_v2_enabled' => true]);
+        config(['pm.executor_v2_enabled' => true, 'pm.review_v2_enabled' => true]);
         $this->configureContextualStandard();
 
         $this->actingAsPrime($this->operator)

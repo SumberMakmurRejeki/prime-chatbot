@@ -95,12 +95,6 @@ class PmExecutorController extends Controller
             ? (int) $request->validated('expected_occurrence_id')
             : null;
 
-        if ($expectedOccurrenceId !== null && ! $this->executorV2Enabled()) {
-            throw ValidationException::withMessages([
-                'machine' => 'PM Executor V2 belum diaktifkan.',
-            ]);
-        }
-
         try {
             $execution = $this->pmExecutionService->startExecutionOnly(
                 request: $request,

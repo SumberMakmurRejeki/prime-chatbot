@@ -47,6 +47,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['pm.review_v2_enabled' => true]);
 
         $location = Location::query()->create([
             'location_code' => 'LOC-V2-COMPAT',
@@ -176,6 +177,44 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
                 ->where('definitionSource', 'frozen_snapshot')
                 ->has('parts', 1)
                 ->has('parts.0.standards', 1));
+    }
+
+    public function test_new_contextual_start_requires_both_flags(): void
+    {
+        $this->makeContextualStandard();
+
+        foreach ([[false, false], [false, true], [true, false], [true, true]] as [$executor, $review]) {
+            config(['pm.executor_v2_enabled' => $executor, 'pm.review_v2_enabled' => $review]);
+            $response = $this->actingAsPrime($this->operator)
+                ->post("/pm/executor/{$this->machine->machine_code}/start", [
+                    'expected_occurrence_id' => $this->scheduleDate->id,
+                ]);
+
+            if ($executor && $review) {
+                $response->assertSessionHasNoErrors();
+                $this->assertDatabaseCount('pm_executions', 1);
+            } else {
+                $response->assertSessionHasErrors('machine');
+                $this->assertDatabaseCount('pm_executions', 0);
+                $this->assertSame('scheduled', $this->scheduleDate->fresh()->status);
+            }
+        }
+    }
+
+    public function test_existing_v2_start_retry_remains_idempotent_with_flags_off(): void
+    {
+        config(['pm.executor_v2_enabled' => true, 'pm.review_v2_enabled' => true]);
+        $this->makeContextualStandard();
+        $execution = $this->startV2Execution();
+        config(['pm.executor_v2_enabled' => false, 'pm.review_v2_enabled' => false]);
+
+        $this->actingAsPrime($this->operator)
+            ->post("/pm/executor/{$this->machine->machine_code}/start", [
+                'expected_occurrence_id' => $this->scheduleDate->id,
+            ])->assertSessionHasNoErrors();
+
+        $this->assertDatabaseCount('pm_executions', 1);
+        $this->assertSame('in_progress', $execution->fresh()->status);
     }
 
     /**
