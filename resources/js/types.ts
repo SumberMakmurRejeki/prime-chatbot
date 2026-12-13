@@ -10,6 +10,62 @@ export interface AuthProps {
     role: string | null;
 }
 
+/** Pesan flash bersama hasil redirect; null berarti tidak ada pesan. */
+export interface FlashProps {
+    success: string | null;
+    error: string | null;
+}
+
+/** Old input non-rahasia dari middleware agar field aman terisi ulang setelah validasi gagal. */
+export interface OldInputProps {
+    username: string | null;
+    guest_name: string | null;
+}
+
+/** Props global yang dibagikan HandleInertiaRequests ke semua halaman Inertia. */
+export interface SharedProps extends PageProps {
+    auth: AuthProps;
+    actorName: string | null;
+    role: string | null;
+    flash: FlashProps;
+    old: OldInputProps;
+}
+
+/** Baris user pada halaman Manajemen Pengguna; credential tidak pernah masuk kontrak ini. */
+export interface ManagedUser {
+    id: number;
+    name: string;
+    username: string;
+    role: string;
+    is_active: boolean;
+    last_login_at: string | null;
+}
+
+/** Paginator Laravel versi allowlist untuk halaman Manajemen Pengguna. */
+export interface ManagedUserPaginator {
+    data: ManagedUser[];
+    current_page: number;
+    last_page: number;
+    per_page: number;
+    total: number;
+    from: number | null;
+    to: number | null;
+}
+
+/** Filter halaman Manajemen Pengguna; nilai di luar allowlist backend dikembalikan apa adanya untuk ditampilkan. */
+export interface ManagedUserFilters {
+    search: string;
+    role: string;
+    status: string;
+}
+
+/** Kontrak props halaman Manajemen Pengguna Vue/Inertia. */
+export interface ManagedUsersProps extends PageProps {
+    users: ManagedUserPaginator;
+    filters: ManagedUserFilters;
+    loadingError: string | null;
+}
+
 export interface DashboardDateRange {
     start: string;
     end: string;

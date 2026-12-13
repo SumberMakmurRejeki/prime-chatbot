@@ -244,7 +244,7 @@ export function useMachineQrScanner(options: ScannerOptions) {
             }
 
             scanning.value = true;
-            setStatus('Arahkan QR code ke area kamera.');
+            setStatus('Kamera aktif. Menunggu QR Code…');
             frameId = window.requestAnimationFrame(scanFrame);
         } catch {
             // Gagal pada percobaan lama bukan urusan percobaan aktif.
