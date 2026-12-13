@@ -3,10 +3,16 @@
 namespace App\Services\Master;
 
 use App\Models\Machine;
+use BaconQrCode\Renderer\Image\SvgImageBackEnd;
+use BaconQrCode\Renderer\ImageRenderer;
+use BaconQrCode\Renderer\RendererStyle\RendererStyle;
+use BaconQrCode\Writer;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use SimpleSoftwareIO\QrCode\Facades\QrCode;
 
+/**
+ * Menghasilkan QR mesin langsung dengan bacon-qr-code 3.x.
+ */
 class QrCodeService
 {
     public function createUniqueToken(): string
@@ -31,10 +37,15 @@ class QrCodeService
     public function generateForMachine(Machine $machine): string
     {
         $path = $this->buildStoragePath($machine);
-        $qrMarkup = QrCode::format('svg')
-            ->size(320)
-            ->margin(1)
-            ->generate($this->buildTargetUrl($machine));
+
+        // Render langsung dengan bacon-qr-code 3.x karena simple-qrcode 4.2
+        // mengunci bacon 2.x yang tidak kompatibel dengan Laravel 13/Fortify.
+        // Kontrak output dipertahankan: SVG ukuran 320 dengan margin 1 modul.
+        $renderer = new ImageRenderer(
+            new RendererStyle(320, 1),
+            new SvgImageBackEnd,
+        );
+        $qrMarkup = (new Writer($renderer))->writeString($this->buildTargetUrl($machine));
 
         Storage::disk('public')->put($path, $qrMarkup);
 
