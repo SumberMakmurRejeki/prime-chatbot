@@ -4,9 +4,11 @@
     "scripts": {
         "build": "vite build",
         "dev": "vite",
-        "typecheck": "vue-tsc --noEmit"
+        "typecheck": "vue-tsc --noEmit",
+        "test:browser": "playwright test"
     },
     "devDependencies": {
+        "@playwright/test": "^1.66.0",
         "@tailwindcss/vite": "^4.0.0",
         "@vitejs/plugin-vue": "^6.0.10",
         "axios": "^1.7.4",
