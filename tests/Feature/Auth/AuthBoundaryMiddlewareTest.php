@@ -150,6 +150,66 @@ class AuthBoundaryMiddlewareTest extends TestCase
         $this->get('/machine-access')->assertOk();
     }
 
+    public function test_admin_is_blocked_from_pm_executor_and_session_stays_valid(): void
+    {
+        // Kontrak role: PM Executor hanya untuk Operator. Admin yang
+        // mengetahui URL executor tetap ditolak middleware role pada
+        // semua verb, dan penolakan ini tidak mencabut session Admin.
+        $this->beAs($this->admin)
+            ->get('/pm/executor/MCH-BOUNDARY')
+            ->assertRedirect('/403');
+
+        $this->beAs($this->admin)
+            ->post('/pm/executor/MCH-BOUNDARY/start')
+            ->assertRedirect('/403');
+
+        $this->beAs($this->admin)
+            ->post('/pm/executor/MCH-BOUNDARY/draft')
+            ->assertRedirect('/403');
+
+        $this->beAs($this->admin)
+            ->post('/pm/executor/MCH-BOUNDARY/submit')
+            ->assertRedirect('/403');
+
+        $this->beAs($this->admin)
+            ->post('/pm/executor/MCH-BOUNDARY/media/upload')
+            ->assertRedirect('/403');
+
+        $this->beAs($this->admin)
+            ->delete('/pm/executor/MCH-BOUNDARY/media/1')
+            ->assertRedirect('/403');
+
+        $this->assertAuthenticatedAs($this->admin);
+        $this->get('/machines/MCH-BOUNDARY')->assertOk();
+    }
+
+    public function test_guest_role_is_blocked_from_operator_and_admin_endpoints(): void
+    {
+        // Tamu hanya berhak Dashboard. Endpoint Operator dan Admin
+        // harus ditolak langsung oleh middleware role, dan sesi Tamu
+        // tetap sah setelah penolakan tersebut.
+        $guestSession = GuestSession::query()->create([
+            'guest_name' => 'Visitor Executor',
+            'session_id' => 'guest-executor-session',
+            'login_at' => now(),
+        ]);
+
+        $this->withSession([
+            'guest_session_id' => $guestSession->id,
+            'guest_name' => $guestSession->guest_name,
+        ]);
+
+        $this->get('/pm/executor/MCH-BOUNDARY')->assertRedirect('/403');
+        $this->post('/pm/executor/MCH-BOUNDARY/start')->assertRedirect('/403');
+        $this->get('/machine-access')->assertRedirect('/403');
+        $this->get('/pm/review')->assertRedirect('/403');
+        $this->get('/report/pm')->assertRedirect('/403');
+        $this->get('/settings/users')->assertRedirect('/403');
+
+        $this->assertSame($guestSession->id, session('guest_session_id'));
+        $this->get('/dashboard')->assertOk();
+    }
+
     public function test_guest_role_is_denied_without_revealing_missing_resource_and_guest_session_stays_valid(): void
     {
         // Sesi Tamu dari alur QR tetap sah setelah penolakan role, dan
