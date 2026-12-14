@@ -9,10 +9,12 @@ use App\Services\Auth\ActivityLogService;
 use App\Services\Auth\TemporaryPasswordIssuer;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Hash;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\NullOutput;
+use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
 /**
@@ -104,6 +106,10 @@ class QaAccountProvisioningTest extends TestCase
         $admin = User::query()->where('username', 'qa-admin')->firstOrFail();
         $operator = User::query()->where('username', 'qa-operator')->firstOrFail();
         $existingCredentialPayload = File::get($this->credentialFile);
+
+        // Credential yang sudah diserahkan tetap idempotent sebelum login pertama.
+        $this->artisan('qa:provision-accounts', $this->credentialFileOption())->assertExitCode(0);
+        $this->assertSame($existingCredentialPayload, File::get($this->credentialFile));
 
         // Tandai akun sebagai akun QA yang sudah menyelesaikan lifecycle.
         $admin->forceFill([
@@ -225,6 +231,127 @@ class QaAccountProvisioningTest extends TestCase
         }
     }
 
+    public function test_provisioning_creates_the_approved_directory_when_it_does_not_exist(): void
+    {
+        $home = sys_get_temp_dir().DIRECTORY_SEPARATOR.'prime-qa-home-'.bin2hex(random_bytes(8));
+        File::ensureDirectoryExists($home);
+        $oldProfile = getenv('USERPROFILE');
+        putenv('USERPROFILE='.$home);
+        $path = $home.DIRECTORY_SEPARATOR.'prime-google-qa'.DIRECTORY_SEPARATOR.'credentials.json';
+
+        $command = new class(app(ActivityLogService::class), app(TemporaryPasswordIssuer::class)) extends ProvisionQaAccounts
+        {
+            protected $signature = 'qa:provision-accounts {--credential-file=}';
+
+            protected function requiresApprovedCredentialDirectory(): bool
+            {
+                return true;
+            }
+        };
+        $command->setLaravel($this->app);
+
+        try {
+            $this->assertSame(0, $command->run(new ArrayInput(['--credential-file' => $path]), new NullOutput));
+            $this->assertFileExists($path);
+        } finally {
+            $oldProfile === false ? putenv('USERPROFILE') : putenv('USERPROFILE='.$oldProfile);
+            File::deleteDirectory($home);
+        }
+    }
+
+    public function test_provisioning_rejects_parent_traversal_before_creating_accounts(): void
+    {
+        $path = dirname(base_path()).DIRECTORY_SEPARATOR.'outside'.DIRECTORY_SEPARATOR.'..'
+            .DIRECTORY_SEPARATOR.basename(base_path()).DIRECTORY_SEPARATOR.'credentials.json';
+
+        $this->artisan('qa:provision-accounts', ['--credential-file' => $path])->assertExitCode(1);
+
+        $this->assertSame(0, User::withTrashed()->count());
+    }
+
+    public function test_provisioning_rejects_synchronized_directory_names(): void
+    {
+        foreach (['OneDrive', 'Dropbox', 'Google Drive'] as $directory) {
+            $path = dirname($this->credentialFile).DIRECTORY_SEPARATOR.$directory
+                .DIRECTORY_SEPARATOR.'credentials.json';
+
+            $this->artisan('qa:provision-accounts', ['--credential-file' => $path])->assertExitCode(1);
+        }
+
+        $this->assertSame(0, User::withTrashed()->count());
+    }
+
+    public function test_provisioning_rejects_case_variant_of_windows_repository_path(): void
+    {
+        if (DIRECTORY_SEPARATOR !== '\\') {
+            $this->markTestSkipped('Perbandingan case ini khusus Windows.');
+        }
+
+        $path = strtoupper(base_path()).DIRECTORY_SEPARATOR.'credentials.json';
+
+        $this->artisan('qa:provision-accounts', ['--credential-file' => $path])->assertExitCode(1);
+        $this->assertSame(0, User::withTrashed()->count());
+    }
+
+    public function test_provisioning_rejects_windows_device_and_unc_paths(): void
+    {
+        if (DIRECTORY_SEPARATOR !== '\\') {
+            $this->markTestSkipped('Path device dan UNC hanya berlaku pada Windows.');
+        }
+
+        foreach (['\\\\localhost\\c$\\credentials.json', '\\\\.\\C:\\credentials.json'] as $path) {
+            $this->artisan('qa:provision-accounts', ['--credential-file' => $path])->assertExitCode(1);
+        }
+
+        $this->assertSame(0, User::withTrashed()->count());
+    }
+
+    public function test_provisioning_rejects_directory_link_into_repository(): void
+    {
+        File::ensureDirectoryExists(dirname($this->credentialFile));
+        $link = dirname($this->credentialFile).DIRECTORY_SEPARATOR.'repository';
+
+        if (! @symlink(base_path(), $link)) {
+            $this->markTestSkipped('Pembuatan symbolic link tidak tersedia pada sistem ini.');
+        }
+
+        try {
+            $this->artisan('qa:provision-accounts', [
+                '--credential-file' => $link.DIRECTORY_SEPARATOR.'credentials.json',
+            ])->assertExitCode(1);
+
+            $this->assertSame(0, User::withTrashed()->count());
+        } finally {
+            unlink($link);
+        }
+    }
+
+    public function test_provisioning_rejects_windows_junction_into_repository(): void
+    {
+        if (DIRECTORY_SEPARATOR !== '\\') {
+            $this->markTestSkipped('Junction hanya berlaku pada Windows.');
+        }
+
+        File::ensureDirectoryExists(dirname($this->credentialFile));
+        $link = dirname($this->credentialFile).DIRECTORY_SEPARATOR.'repository-junction';
+        $process = new Process(['cmd', '/c', 'mklink', '/J', $link, base_path()]);
+        $process->run();
+
+        if (! $process->isSuccessful()) {
+            $this->markTestSkipped('Pembuatan junction tidak tersedia pada sistem ini.');
+        }
+
+        try {
+            $this->artisan('qa:provision-accounts', [
+                '--credential-file' => $link.DIRECTORY_SEPARATOR.'credentials.json',
+            ])->assertExitCode(1);
+
+            $this->assertSame(0, User::withTrashed()->count());
+        } finally {
+            rmdir($link);
+        }
+    }
+
     public function test_provisioning_does_not_print_passwords(): void
     {
         $exitCode = Artisan::call('qa:provision-accounts', $this->credentialFileOption());
@@ -255,6 +382,10 @@ class QaAccountProvisioningTest extends TestCase
 
         $admin = User::query()->where('username', 'qa-admin')->firstOrFail();
         $operator = User::query()->where('username', 'qa-operator')->firstOrFail();
+        $admin->forceFill([
+            'must_change_password' => false,
+            'temporary_password_expires_at' => null,
+        ])->save();
 
         // Sisakan qa-admin sebagai akun existing; qa-operator dihapus bersama
         // bukti auditnya agar run berikutnya membuat tepat satu akun baru.
@@ -285,6 +416,33 @@ class QaAccountProvisioningTest extends TestCase
         // Penulisan parsial tidak boleh meninggalkan file sementara berisi
         // plaintext credential di direktori tujuan.
         $this->assertSame([], glob(dirname($this->credentialFile).DIRECTORY_SEPARATOR.'.qa-provision-*.tmp') ?: []);
+    }
+
+    public function test_failed_compensation_rolls_back_account_and_audit_deletions(): void
+    {
+        if (DB::connection()->getDriverName() !== 'sqlite') {
+            $this->markTestSkipped('Skenario trigger kegagalan ini menggunakan SQLite terisolasi.');
+        }
+
+        File::ensureDirectoryExists(dirname($this->credentialFile));
+        File::makeDirectory($this->credentialFile);
+
+        DB::unprepared("CREATE TRIGGER reject_qa_user_delete BEFORE DELETE ON users WHEN OLD.username = 'qa-operator' BEGIN SELECT RAISE(ABORT, 'delete failed'); END");
+
+        try {
+            $this->artisan('qa:provision-accounts', $this->credentialFileOption())
+                ->expectsOutputToContain('kompensasi gagal')
+                ->assertExitCode(1);
+
+            $this->assertSame(2, User::withTrashed()->whereIn('username', ['qa-admin', 'qa-operator'])->count());
+            $this->assertSame(2, UserActivityLog::query()->where('action', 'qa_provision')->count());
+        } finally {
+            DB::unprepared('DROP TRIGGER IF EXISTS reject_qa_user_delete');
+        }
+
+        $this->artisan('qa:provision-accounts', $this->credentialFileOption())
+            ->expectsOutputToContain('masih memiliki password sementara')
+            ->assertExitCode(1);
     }
 
     public function test_advisory_lock_held_through_credential_delivery_on_success(): void

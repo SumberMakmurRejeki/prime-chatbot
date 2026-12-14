@@ -421,7 +421,7 @@ class ReportPmExportWorker
 
         if ($reportExport->file_type === 'excel') {
             // Disk non-throwing dapat mengembalikan false; completion wajib menunggu sukses.
-            if (! Excel::store(new ReportPmWorkerExport($spool, $this->reportPmService), $path, 'public')) {
+            if (! Excel::store(new ReportPmWorkerExport($spool, $this->reportPmService), $path, 'local')) {
                 throw new RuntimeException('Gagal menyimpan artifact export PM.');
             }
         } else {
@@ -433,7 +433,8 @@ class ReportPmExportWorker
                 'summary' => $this->reconstructSummary($parentGroups),
                 'printedBy' => $reportExport->requested_by_name_snapshot,
             ])->setPaper('a4', 'landscape');
-            if (! Storage::disk('public')->put($path, $pdf->output())) {
+            // Artefak antrean juga privat; download hanya melalui endpoint berizin.
+            if (! Storage::disk('local')->put($path, $pdf->output())) {
                 throw new RuntimeException('Gagal menyimpan artifact export PM.');
             }
         }

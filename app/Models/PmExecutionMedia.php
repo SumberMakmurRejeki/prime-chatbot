@@ -11,6 +11,18 @@ class PmExecutionMedia extends Model
 {
     use HasFactory;
 
+    /**
+     * URL preview media selalu memakai endpoint preview terautentikasi
+     * yang memeriksa izin terhadap execution pemilik media. File historis
+     * yang masih berada di disk publik tetap dibaca melalui endpoint ini
+     * tanpa dipindahkan, sehingga URL storage publik tidak lagi dibagikan
+     * kepada pengguna; penutupan akses statis dilakukan oleh web server.
+     */
+    public function previewUrl(): string
+    {
+        return route('media.pm.preview', $this);
+    }
+
     protected $fillable = [
         'pm_execution_id',
         'pm_execution_item_id',

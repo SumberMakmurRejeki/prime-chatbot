@@ -34,6 +34,7 @@ class BreakdownInputTest extends TestCase
     {
         parent::setUp();
         Storage::fake('public');
+        Storage::fake('local');
 
         $location = Location::query()->create([
             'location_code' => 'LOC-01',
@@ -326,13 +327,14 @@ class BreakdownInputTest extends TestCase
         $mediaId = (string) $uploadResponse->json('media.id');
         $mediaPath = (string) $uploadResponse->json('media.file_path');
 
-        Storage::disk('public')->assertExists($mediaPath);
+        Storage::disk('local')->assertExists($mediaPath);
+        Storage::disk('public')->assertMissing($mediaPath);
 
         $this->actingAsPrime($this->operator)->delete('/breakdown/media/'.$mediaId, [
             'machine_code' => $this->machine->machine_code,
         ])->assertOk();
 
-        Storage::disk('public')->assertMissing($mediaPath);
+        Storage::disk('local')->assertMissing($mediaPath);
     }
 
     public function test_store_breakdown_with_media_saves_breakdown_media_and_shows_on_machine_landing(): void
@@ -349,7 +351,8 @@ class BreakdownInputTest extends TestCase
         $breakdown = Breakdown::query()->firstOrFail();
         $media = BreakdownMedia::query()->firstOrFail();
         $this->assertSame($breakdown->id, $media->breakdown_id);
-        Storage::disk('public')->assertExists($media->file_path);
+        Storage::disk('local')->assertExists($media->file_path);
+        Storage::disk('public')->assertMissing($media->file_path);
 
         $this->actingAsPrime($this->operator)
             ->get("/machines/{$this->machine->machine_code}")

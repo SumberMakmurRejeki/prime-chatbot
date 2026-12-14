@@ -29,6 +29,42 @@ class PmExecutionMediaService
     ];
 
     /**
+     * Allowlist MIME untuk seluruh media baru; jalur V2 memakai allowlist yang
+     * lebih sempit di atas. GIF lama dan format video lama tetap diterima agar
+     * kontrak kompatibilitas historis tidak berubah.
+     *
+     * @var array<int, string>
+     */
+    private const MEDIA_MIME_ALLOWLIST = [
+        'image/jpeg',
+        'image/png',
+        'image/webp',
+        'image/gif',
+        'video/mp4',
+        'video/webm',
+        'video/quicktime',
+        'video/x-msvideo',
+        'video/x-matroska',
+    ];
+
+    /**
+     * Disk penyimpanan media baru. File baru selalu masuk disk privat
+     * (`local`) agar tidak dapat diakses langsung; file historis yang masih
+     * berada di disk publik tetap dibaca dan dihapus dari disk asalnya.
+     */
+    public const PRIVATE_DISK = 'local';
+
+    /**
+     * Disk tempat file path berada. Path yang ada di disk publik adalah file
+     * historis sebelum hardening dan harus tetap terbaca/dihapus dari sana;
+     * path lain dianggap berada di disk privat.
+     */
+    public static function diskForPath(string $path): string
+    {
+        return Storage::disk('public')->exists($path) ? 'public' : self::PRIVATE_DISK;
+    }
+
+    /**
      * Menyimpan media untuk execution canonical dan memvalidasi identitas V2.
      *
      * @param  string|null  $storedPath  Path hasil storage; diisi agar pemanggil
@@ -159,7 +195,7 @@ class PmExecutionMediaService
                         : null;
                     $partNameSnapshot = (string) $frozenItem->part_name_snapshot;
                 } else {
-                    if ($fileType === null) {
+                    if ($fileType === null || ! in_array($mimeType, self::MEDIA_MIME_ALLOWLIST, true)) {
                         throw ValidationException::withMessages([
                             'media_files' => 'File harus berupa foto atau video.',
                         ]);
@@ -186,7 +222,9 @@ class PmExecutionMediaService
                     }
                 }
 
-                $storedPath = $file->store('pm-execution-media', 'public');
+                // Media baru disimpan di disk privat agar tidak dapat diakses langsung
+                // melalui URL publik; preview memakai endpoint terautentikasi.
+                $storedPath = $file->store('pm-execution-media', self::PRIVATE_DISK);
                 if (! is_string($storedPath) || $storedPath === '') {
                     $storedPath = null;
                     throw ValidationException::withMessages([
@@ -241,7 +279,9 @@ class PmExecutionMediaService
                 return;
             }
 
-            if (Storage::disk('public')->delete($path) === false) {
+            // File lama berada di disk publik, file baru di disk privat; cleanup
+            // wajib menghapus dari disk yang benar-benar menyimpan path tersebut.
+            if (Storage::disk(self::diskForPath($path))->delete($path) === false) {
                 Log::warning('Media PM upload cleanup failed: Storage::delete() returned false', [
                     'pm_execution_id' => $executionId,
                     'path' => $path,
@@ -266,7 +306,7 @@ class PmExecutionMediaService
     {
         foreach (array_values(array_unique($paths)) as $path) {
             try {
-                if (Storage::disk('public')->delete($path) === false) {
+                if (Storage::disk(self::diskForPath($path))->delete($path) === false) {
                     Log::warning('Media PM cleanup failed: Storage::delete() returned false', [
                         'pm_execution_id' => $executionId,
                         'pm_execution_media_id' => $mediaId,

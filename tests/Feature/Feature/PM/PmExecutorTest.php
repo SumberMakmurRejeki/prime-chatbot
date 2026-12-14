@@ -77,6 +77,7 @@ class PmExecutorTest extends TestCase
         parent::setUp();
         config(['pm.executor_v2_enabled' => true, 'pm.review_v2_enabled' => true]);
         Storage::fake('public');
+        Storage::fake('local');
 
         $location = Location::query()->create([
             'location_code' => 'LOC-01',
@@ -803,7 +804,7 @@ class PmExecutorTest extends TestCase
 
     public function test_media_upload_without_execution_is_rejected_without_persisting_file(): void
     {
-        $filesBefore = Storage::disk('public')->files('pm-execution-media');
+        $filesBefore = Storage::disk('local')->files('pm-execution-media');
 
         $this->actingAsPrime($this->operator)
             ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
@@ -815,7 +816,7 @@ class PmExecutorTest extends TestCase
 
         $this->assertDatabaseCount('pm_executions', 0);
         $this->assertDatabaseCount('pm_execution_media', 0);
-        $this->assertSame($filesBefore, Storage::disk('public')->files('pm-execution-media'));
+        $this->assertSame($filesBefore, Storage::disk('local')->files('pm-execution-media'));
         $this->assertDatabaseHas('pm_schedule_dates', [
             'id' => $this->scheduleDate->id,
             'status' => 'scheduled',
@@ -1664,7 +1665,7 @@ class PmExecutorTest extends TestCase
             'is_active' => true,
         ]);
         $uploadUrl = "/pm/executor/{$this->machine->machine_code}/media/upload";
-        $filesBefore = Storage::disk('public')->files('pm-execution-media');
+        $filesBefore = Storage::disk('local')->files('pm-execution-media');
 
         // Kontrak part_v1: media Start V2 baru wajib membawa execution_part_id beku.
         $this->actingAsPrime($this->operator)
@@ -1675,7 +1676,7 @@ class PmExecutorTest extends TestCase
             ])
             ->assertStatus(422)
             ->assertJsonPath('errors.execution_part_id.0', 'Pilih bagian mesin yang sesuai.');
-        $this->assertSame($filesBefore, Storage::disk('public')->files('pm-execution-media'));
+        $this->assertSame($filesBefore, Storage::disk('local')->files('pm-execution-media'));
 
         $this->actingAsPrime($this->operator)
             ->postJson($uploadUrl, [
@@ -1685,7 +1686,7 @@ class PmExecutorTest extends TestCase
             ])
             ->assertStatus(422)
             ->assertJsonPath('errors.execution_part_id.0', 'Bagian mesin tidak sesuai dengan pemeriksaan ini.');
-        $this->assertSame($filesBefore, Storage::disk('public')->files('pm-execution-media'));
+        $this->assertSame($filesBefore, Storage::disk('local')->files('pm-execution-media'));
 
         $this->actingAsPrime($this->operator)
             ->postJson($uploadUrl, [
@@ -1765,8 +1766,8 @@ class PmExecutorTest extends TestCase
 
         $this->assertDatabaseMissing('pm_execution_media', ['id' => $deleted->id]);
         $this->assertDatabaseHas('pm_execution_media', ['id' => $sibling->id, 'pm_execution_part_id' => $executionPartId]);
-        Storage::disk('public')->assertMissing($deleted->file_path);
-        Storage::disk('public')->assertExists($sibling->file_path);
+        Storage::disk('local')->assertMissing($deleted->file_path);
+        Storage::disk('local')->assertExists($sibling->file_path);
     }
 
     public function test_v2_media_survives_draft_and_submit(): void
@@ -2237,7 +2238,8 @@ class PmExecutorTest extends TestCase
         $uploadResponse->assertRedirect("/pm/executor/{$this->machine->machine_code}");
 
         $media = PmExecutionMedia::query()->firstOrFail();
-        Storage::disk('public')->assertExists($media->file_path);
+        Storage::disk('local')->assertExists($media->file_path);
+        Storage::disk('public')->assertMissing($media->file_path);
         $this->assertNull($media->pm_execution_item_id);
 
         $deleteResponse = $this->actingAsPrime($this->operator)->delete("/pm/executor/{$this->machine->machine_code}/media/{$media->id}");
@@ -3037,7 +3039,7 @@ class PmExecutorTest extends TestCase
             'part_name' => 'Part Occurrence Lain',
             'is_active' => true,
         ]);
-        $filesBefore = Storage::disk('public')->files('pm-execution-media');
+        $filesBefore = Storage::disk('local')->files('pm-execution-media');
 
         try {
             app(PmExecutionMediaService::class)->storeForExecution(
@@ -3060,7 +3062,7 @@ class PmExecutorTest extends TestCase
             'pm_execution_id' => $execution->id,
             'pm_checksheet_part_id' => $otherPart->id,
         ]);
-        $this->assertSame($filesBefore, Storage::disk('public')->files('pm-execution-media'));
+        $this->assertSame($filesBefore, Storage::disk('local')->files('pm-execution-media'));
     }
 
     /**
@@ -3076,7 +3078,7 @@ class PmExecutorTest extends TestCase
         PmScheduleDate::query()->whereKey($this->scheduleDate->id)->update(['status' => 'waiting_review']);
 
         $mediaCount = PmExecutionMedia::query()->where('pm_execution_id', $staleExecution->id)->count();
-        $filesBefore = Storage::disk('public')->files('pm-execution-media');
+        $filesBefore = Storage::disk('local')->files('pm-execution-media');
 
         try {
             app(PmExecutionMediaService::class)->storeForExecution(
@@ -3098,7 +3100,7 @@ class PmExecutorTest extends TestCase
             $mediaCount,
             PmExecutionMedia::query()->where('pm_execution_id', $staleExecution->id)->count(),
         );
-        $this->assertSame($filesBefore, Storage::disk('public')->files('pm-execution-media'));
+        $this->assertSame($filesBefore, Storage::disk('local')->files('pm-execution-media'));
         $this->assertDatabaseHas('pm_executions', ['id' => $staleExecution->id, 'status' => 'waiting_review']);
     }
 
@@ -3149,6 +3151,9 @@ class PmExecutorTest extends TestCase
 
         // Mock disk: file_path mengembalikan false, original_file_path melempar exception.
         $diskMock = \Mockery::mock();
+        $diskMock->shouldReceive('exists')
+            ->twice()
+            ->andReturnTrue();
         $diskMock->shouldReceive('delete')
             ->once()
             ->with($filePath)
@@ -3158,9 +3163,9 @@ class PmExecutorTest extends TestCase
             ->with($originalFilePath)
             ->andThrow(new \RuntimeException('Disk I/O gagal pada cleanup.'));
 
-        // Paksa Storage::disk('public') mengembalikan mock, sesuai konvensi MachineService.
+        // Paksa Storage::disk('public') mengembalikan mock untuk fixture historis helper, sesuai konvensi MachineService.
         Storage::shouldReceive('disk')
-            ->twice()
+            ->times(4)
             ->with('public')
             ->andReturn($diskMock);
 
@@ -5082,7 +5087,8 @@ class PmExecutorTest extends TestCase
         $execution = PmExecution::query()->findOrFail($media->pm_execution_id);
         $execution->loadMissing('scheduleDate.schedule');
         $this->assertSame((int) $execution->scheduleDate->schedule->pm_checksheet_machine_id, (int) $this->part->pm_checksheet_machine_id);
-        Storage::disk('public')->assertExists($media->file_path);
+        Storage::disk('local')->assertExists($media->file_path);
+        Storage::disk('public')->assertMissing($media->file_path);
     }
 
     /**
@@ -5108,7 +5114,7 @@ class PmExecutorTest extends TestCase
             'part_name' => 'Part Route Occurrence Lain',
             'is_active' => true,
         ]);
-        $filesBefore = Storage::disk('public')->files('pm-execution-media');
+        $filesBefore = Storage::disk('local')->files('pm-execution-media');
 
         $this->actingAsPrime($this->operator)->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
             'part_id' => $otherPart->id,
@@ -5117,7 +5123,7 @@ class PmExecutorTest extends TestCase
         ])->assertStatus(422)->assertJsonPath('errors.part_id.0', 'Part media tidak sesuai dengan checksheet occurrence PM.');
 
         $this->assertSame(0, PmExecutionMedia::query()->count());
-        $this->assertSame($filesBefore, Storage::disk('public')->files('pm-execution-media'));
+        $this->assertSame($filesBefore, Storage::disk('local')->files('pm-execution-media'));
     }
 
     /**
@@ -5128,7 +5134,7 @@ class PmExecutorTest extends TestCase
         $this->startCanonicalExecution();
 
         $missingPartId = (int) PmChecksheetPart::query()->max('id') + 999;
-        $filesBefore = Storage::disk('public')->files('pm-execution-media');
+        $filesBefore = Storage::disk('local')->files('pm-execution-media');
 
         $this->actingAsPrime($this->operator)->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
             'part_id' => $missingPartId,
@@ -5137,7 +5143,7 @@ class PmExecutorTest extends TestCase
         ])->assertStatus(422)->assertJsonPath('errors.part_id.0', 'Part media tidak sesuai dengan checksheet occurrence PM.');
 
         $this->assertSame(0, PmExecutionMedia::query()->count());
-        $this->assertSame($filesBefore, Storage::disk('public')->files('pm-execution-media'));
+        $this->assertSame($filesBefore, Storage::disk('local')->files('pm-execution-media'));
     }
 
     /**

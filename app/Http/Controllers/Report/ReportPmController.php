@@ -142,6 +142,12 @@ class ReportPmController extends Controller
 
     public function download(Request $request, ReportExport $reportExport)
     {
+        // Endpoint PM hanya boleh melayani artefak PM; artefak breakdown
+        // harus melalui endpoint breakdown-nya sendiri.
+        if ($reportExport->report_type !== 'pm') {
+            abort(404);
+        }
+
         $path = $this->reportExportService->downloadPath($reportExport);
         if (! $path) {
             return redirect()
@@ -151,7 +157,7 @@ class ReportPmController extends Controller
 
         $filename = $reportExport->file_name ?: basename($path);
 
-        return Response::download($path, $filename);
+        return Response::download($path, $filename, ['Cache-Control' => 'private, no-store'])->setPrivate();
     }
 
     protected function exportEmptyResponse(ReportPmRequest $request): JsonResponse|RedirectResponse

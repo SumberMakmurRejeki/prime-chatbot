@@ -52,7 +52,8 @@ class ReportExportService
                 'printedBy' => $admin->name,
             ])->setPaper('a4', 'landscape');
 
-            Storage::disk('public')->put($path, $pdf->output());
+            // Artefak export privat; download hanya melalui endpoint berizin.
+            Storage::disk('local')->put($path, $pdf->output());
         } catch (Throwable $exception) {
             $this->markAsFailed($reportExport, $exception->getMessage());
             throw $exception;
@@ -135,7 +136,7 @@ class ReportExportService
             Excel::store(
                 new ReportPmExport($rows, $this->reportPmService),
                 $path,
-                'public',
+                'local',
             );
         } catch (Throwable $exception) {
             $this->markAsFailed($reportExport, $exception->getMessage());
@@ -196,7 +197,8 @@ class ReportExportService
                 'printedBy' => $admin->name,
             ])->setPaper('a4', 'landscape');
 
-            Storage::disk('public')->put($path, $pdf->output());
+            // Artefak export privat; download hanya melalui endpoint berizin.
+            Storage::disk('local')->put($path, $pdf->output());
         } catch (Throwable $exception) {
             $this->markAsFailed($reportExport, $exception->getMessage());
             throw $exception;
@@ -235,7 +237,7 @@ class ReportExportService
             Excel::store(
                 new ReportBreakdownExport($rows, $this->reportBreakdownService),
                 $path,
-                'public',
+                'local',
             );
         } catch (Throwable $exception) {
             $this->markAsFailed($reportExport, $exception->getMessage());
@@ -256,6 +258,12 @@ class ReportExportService
     {
         if ($reportExport->status !== 'completed' || ! $reportExport->file_path) {
             return null;
+        }
+
+        // Artefak lama berada di disk publik, artefak baru di disk privat;
+        // download tetap dilayani dari disk tempat file benar-benar berada.
+        if (Storage::disk('local')->exists($reportExport->file_path)) {
+            return Storage::disk('local')->path($reportExport->file_path);
         }
 
         if (! Storage::disk('public')->exists($reportExport->file_path)) {

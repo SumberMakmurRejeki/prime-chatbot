@@ -11,6 +11,18 @@ class BreakdownMedia extends Model
 {
     use HasFactory;
 
+    /**
+     * URL preview media selalu memakai endpoint preview terautentikasi
+     * yang memeriksa izin terhadap breakdown pemilik media. File historis
+     * yang masih berada di disk publik tetap dibaca melalui endpoint ini
+     * tanpa dipindahkan, sehingga URL storage publik tidak lagi dibagikan
+     * kepada pengguna; penutupan akses statis dilakukan oleh web server.
+     */
+    public function previewUrl(): string
+    {
+        return route('media.breakdown.preview', $this);
+    }
+
     protected $fillable = [
         'breakdown_id',
         'file_type',

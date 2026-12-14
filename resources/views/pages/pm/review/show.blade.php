@@ -153,7 +153,7 @@
                                 <div class="mt-2 grid gap-3">
                                     @forelse ($partMedia as $media)
                                         @php
-                                            $mediaUrl = Storage::url($media->file_path);
+                                            $mediaUrl = $media->previewUrl();
                                         @endphp
                                         <div class="max-w-[360px] rounded-lg border border-[var(--color-prime-border)] bg-white p-2">
                                             @if ($media->file_type === 'photo')
