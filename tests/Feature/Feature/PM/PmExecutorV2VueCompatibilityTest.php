@@ -405,6 +405,7 @@ class PmExecutorV2VueCompatibilityTest extends TestCase
         $execution = $this->startLegacyExecution();
         $uploadUrl = "/pm/executor/{$this->machine->machine_code}/media/upload";
         Storage::fake('public');
+        Storage::fake('local');
 
         $this->actingAsPrime($this->operator)
             ->postJson($uploadUrl, [

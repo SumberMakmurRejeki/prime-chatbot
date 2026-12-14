@@ -33,7 +33,17 @@ class UploadPmMediaRequest extends FormRequest
             'execution_part_id' => ['nullable', 'integer', 'min:1'],
             'part_id' => ['nullable', 'integer'],
             'part_note' => ['nullable', 'string'],
-            'media_file' => ['required', 'file'],
+            'media_file' => [
+                'required',
+                'file',
+                // Validasi memakai MIME konten aktual server (bukan ekstensi atau
+                // MIME deklarasi klien) agar file berbahaya yang menyamar dengan
+                // ekstensi gambar/video tetap ditolak sebelum disimpan.
+                'mimetypes:image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm',
+                // Batas request 50 MB mengikuti batas video terbesar di service;
+                // foto tetap dibatasi 5 MB oleh service media.
+                'max:51200',
+            ],
         ];
     }
 }

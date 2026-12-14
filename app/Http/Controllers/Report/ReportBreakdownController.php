@@ -135,6 +135,12 @@ class ReportBreakdownController extends Controller
 
     public function download(Request $request, ReportExport $reportExport): RedirectResponse|BinaryFileResponse
     {
+        // Endpoint breakdown hanya boleh melayani artefak breakdown;
+        // artefak PM harus melalui endpoint PM-nya sendiri.
+        if ($reportExport->report_type !== 'breakdown') {
+            abort(404);
+        }
+
         $path = $this->reportExportService->downloadPath($reportExport);
         if (! $path) {
             return redirect()
@@ -144,7 +150,7 @@ class ReportBreakdownController extends Controller
 
         $filename = $reportExport->file_name ?: basename($path);
 
-        return Response::download($path, $filename);
+        return Response::download($path, $filename, ['Cache-Control' => 'private, no-store'])->setPrivate();
     }
 
     protected function exportEmptyResponse(ReportBreakdownRequest $request): JsonResponse|RedirectResponse

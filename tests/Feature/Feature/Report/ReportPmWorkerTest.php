@@ -62,6 +62,7 @@ class ReportPmWorkerTest extends TestCase
     public function test_registered_processing_export_writes_bounded_excel_rows_without_dispatching(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
         Queue::fake();
         config([
             'report.pm_export_parent_page_size' => 1,
@@ -85,8 +86,9 @@ class ReportPmWorkerTest extends TestCase
         $this->assertSame('completed', $export->status);
         $this->assertNotNull($export->completed_at);
         $this->assertNotNull($export->file_path);
-        Storage::disk('public')->assertExists($export->file_path);
-        $sheet = IOFactory::load(Storage::disk('public')->path($export->file_path))->getActiveSheet();
+        Storage::disk('local')->assertExists($export->file_path);
+        Storage::disk('public')->assertMissing($export->file_path);
+        $sheet = IOFactory::load(Storage::disk('local')->path($export->file_path))->getActiveSheet();
         $rows = $sheet->toArray();
         $this->assertSame(17, count($rows[0]));
         $this->assertSame('Hasil Action', $rows[0][7]);
@@ -107,6 +109,7 @@ class ReportPmWorkerTest extends TestCase
     {
         $this->travelTo('2026-10-08 12:34:56');
         Storage::fake('public');
+        Storage::fake('local');
         $fixture = $this->createFixture(scheduleOnly: false);
         $registration = app(ReportPmExportRegistrationService::class);
         $filters = ['start_date' => '2026-10-01', 'end_date' => '2026-10-31'];
@@ -121,13 +124,16 @@ class ReportPmWorkerTest extends TestCase
         $this->assertNotSame($first->file_path, $second->file_path);
         $this->assertStringContainsString((string) $first->id, $first->file_name);
         $this->assertStringContainsString((string) $second->id, $second->file_name);
-        Storage::disk('public')->assertExists($first->file_path);
-        Storage::disk('public')->assertExists($second->file_path);
+        Storage::disk('local')->assertExists($first->file_path);
+        Storage::disk('local')->assertExists($second->file_path);
+        Storage::disk('public')->assertMissing($first->file_path);
+        Storage::disk('public')->assertMissing($second->file_path);
     }
 
     public function test_schedule_only_parent_reaches_pdf_without_fabricated_detail(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
         $fixture = $this->createFixture(scheduleOnly: false, withExecution: false);
         $export = app(ReportPmExportRegistrationService::class)->register($fixture['admin'], 'pdf', [
             'start_date' => '2026-10-01',
@@ -157,6 +163,7 @@ class ReportPmWorkerTest extends TestCase
     {
         $this->travelTo('2026-10-06 12:00:00');
         Storage::fake('public');
+        Storage::fake('local');
         $fixture = $this->createFixture();
         config([
             'report.pm_export_parent_page_size' => 1,
@@ -203,6 +210,7 @@ class ReportPmWorkerTest extends TestCase
     {
         $this->travelTo('2026-10-06 12:00:00');
         Storage::fake('public');
+        Storage::fake('local');
         $fixture = $this->createFixture(scheduleOnly: false);
         $fixture['execution']->update(['status' => 'waiting_review']);
         $outside = PmScheduleDate::query()->create([
@@ -244,6 +252,7 @@ class ReportPmWorkerTest extends TestCase
     public function test_schedule_only_export_has_headings_without_detail_rows(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
         $fixture = $this->createFixture(scheduleOnly: false, withExecution: false);
         $export = app(ReportPmExportRegistrationService::class)->register($fixture['admin'], 'excel', [
             'start_date' => '2026-10-01',
@@ -252,7 +261,7 @@ class ReportPmWorkerTest extends TestCase
 
         app(ReportPmExportWorker::class)->generate((int) $export->id);
 
-        $sheet = IOFactory::load(Storage::disk('public')->path($export->fresh()->file_path))->getActiveSheet();
+        $sheet = IOFactory::load(Storage::disk('local')->path($export->fresh()->file_path))->getActiveSheet();
         $this->assertCount(1, $sheet->toArray());
         $this->assertSame(17, count($sheet->toArray()[0]));
     }
@@ -260,6 +269,7 @@ class ReportPmWorkerTest extends TestCase
     public function test_zero_matching_parents_produces_a_valid_pdf_with_zero_summary(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
         $fixture = $this->createFixture(scheduleOnly: false, withExecution: false);
         $export = app(ReportPmExportRegistrationService::class)->register($fixture['admin'], 'pdf', [
             'start_date' => '2026-12-01',
@@ -270,7 +280,7 @@ class ReportPmWorkerTest extends TestCase
 
         $export->refresh();
         $this->assertSame('completed', $export->status);
-        $this->assertStringStartsWith('%PDF-', Storage::disk('public')->get($export->file_path));
+        $this->assertStringStartsWith('%PDF-', Storage::disk('local')->get($export->file_path));
         $this->view('pages.report.pm.pdf', [
             'parentGroups' => collect(),
             'reportPmService' => app(ReportPmService::class),
@@ -283,6 +293,7 @@ class ReportPmWorkerTest extends TestCase
     public function test_ready_excel_consumer_does_not_query_pm_tables(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
         $spool = ReportPmExportSpool::open(910001, ['report_export_id' => 910001]);
         $spool->writeParent([
             'schedule_date_id' => 1, 'scheduled_date' => '2026-10-04', 'schedule_status' => 'approved',
@@ -318,6 +329,7 @@ class ReportPmWorkerTest extends TestCase
     public function test_invalid_export_shape_does_not_mutate_other_export_rows(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
         $fixture = $this->createFixture(scheduleOnly: false, withExecution: false);
         $sentinel = ReportExport::query()->create([
             'report_type' => 'breakdown',
@@ -336,6 +348,7 @@ class ReportPmWorkerTest extends TestCase
             $this->assertSame('processing', $sentinel->fresh()->status);
             $this->assertSame(1, ReportExport::query()->count());
             $this->assertSame([], Storage::disk('public')->allFiles());
+            $this->assertSame([], Storage::disk('local')->allFiles());
         }
 
         $malformed = ReportExport::query()->create([
@@ -354,12 +367,14 @@ class ReportPmWorkerTest extends TestCase
             $this->assertSame('processing', $malformed->fresh()->status);
             $this->assertSame(2, ReportExport::query()->count());
             $this->assertSame([], Storage::disk('public')->allFiles());
+            $this->assertSame([], Storage::disk('local')->allFiles());
         }
     }
 
     public function test_retrieval_failure_marks_export_failed_and_removes_spool(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
         $fixture = $this->createFixture(scheduleOnly: false);
         $export = app(ReportPmExportRegistrationService::class)->register($fixture['admin'], 'excel', [
             'start_date' => '2026-10-01',
@@ -383,6 +398,7 @@ class ReportPmWorkerTest extends TestCase
     public function test_artifact_failure_does_not_mark_export_completed(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
         $fixture = $this->createFixture(scheduleOnly: false);
         $export = app(ReportPmExportRegistrationService::class)->register($fixture['admin'], 'excel', [
             'start_date' => '2026-10-01',
@@ -405,6 +421,7 @@ class ReportPmWorkerTest extends TestCase
     public function test_excel_storage_false_fails_without_completed_metadata(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
         $fixture = $this->createFixture(scheduleOnly: false);
         $export = app(ReportPmExportRegistrationService::class)->register($fixture['admin'], 'excel', [
             'start_date' => '2026-10-01',
@@ -426,12 +443,15 @@ class ReportPmWorkerTest extends TestCase
         $this->assertNull($export->file_path);
         $this->assertNull($export->file_name);
         $this->assertSame([], Storage::disk('public')->allFiles());
+        $this->assertSame([], Storage::disk('local')->allFiles());
         $this->assertSame([], glob(storage_path('framework/report-pm-spool/'.$export->id.'-*')) ?: []);
     }
 
     public function test_pdf_storage_false_fails_without_completed_metadata(): void
     {
-        $disk = Storage::fake('public');
+        Storage::fake('public');
+        Storage::fake('local');
+        $disk = Storage::fake('local');
         $fixture = $this->createFixture(scheduleOnly: false);
         $export = app(ReportPmExportRegistrationService::class)->register($fixture['admin'], 'pdf', [
             'start_date' => '2026-10-01',
@@ -439,7 +459,7 @@ class ReportPmWorkerTest extends TestCase
         ]);
         $failedDisk = \Mockery::mock($disk)->makePartial();
         $failedDisk->shouldReceive('put')->once()->andReturn(false);
-        Storage::set('public', $failedDisk);
+        Storage::set('local', $failedDisk);
 
         try {
             app(ReportPmExportWorker::class)->generate((int) $export->id);
@@ -530,6 +550,7 @@ class ReportPmWorkerTest extends TestCase
     public function test_worker_rejects_unsupported_snapshot_table_before_retrieval(string $table, ?string $engine): void
     {
         Storage::fake('public');
+        Storage::fake('local');
         $fixture = $this->createFixture(scheduleOnly: false);
         $export = app(ReportPmExportRegistrationService::class)->register($fixture['admin'], 'excel', [
             'start_date' => '2026-10-01', 'end_date' => '2026-10-31',
@@ -559,6 +580,7 @@ class ReportPmWorkerTest extends TestCase
         $this->assertSame('failed', $export->fresh()->status);
         $this->assertNull($export->fresh()->file_path);
         $this->assertSame([], Storage::disk('public')->allFiles());
+        $this->assertSame([], Storage::disk('local')->allFiles());
         $this->assertSame([], glob(storage_path('framework/report-pm-spool/'.$export->id.'-*')) ?: []);
     }
 
@@ -576,6 +598,7 @@ class ReportPmWorkerTest extends TestCase
     {
         $this->travelTo('2026-10-06 12:00:00');
         Storage::fake('public');
+        Storage::fake('local');
         $fixture = $this->createFixture(scheduleOnly: false);
         $export = app(ReportPmExportRegistrationService::class)->register($fixture['admin'], 'excel', []);
         $outside = PmScheduleDate::query()->create([
@@ -596,7 +619,7 @@ class ReportPmWorkerTest extends TestCase
         $export->refresh();
         $this->assertSame('2026-10-01', $export->filter_data['scope']['resolved_start_date']);
         $this->assertSame('2026-10-31', $export->filter_data['scope']['resolved_end_date']);
-        $rows = IOFactory::load(Storage::disk('public')->path($export->file_path))->getActiveSheet()->toArray();
+        $rows = IOFactory::load(Storage::disk('local')->path($export->file_path))->getActiveSheet()->toArray();
         $this->assertSame(array_fill(0, 7, '2026-10-04'), array_column(array_slice($rows, 1), 0));
         $this->assertNotContains('November Only', array_column($rows, 4));
     }
@@ -604,6 +627,7 @@ class ReportPmWorkerTest extends TestCase
     public function test_worker_range_outputs_stored_actual_value_in_excel_and_pdf(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
         $fixture = $this->createFixture(scheduleOnly: false);
         $fixture['execution']->items()->create([
             'part_name_snapshot' => 'Frozen Range Part', 'standard_name_snapshot' => 'Frozen Range Standard',
@@ -614,7 +638,7 @@ class ReportPmWorkerTest extends TestCase
         $registration = app(ReportPmExportRegistrationService::class);
         $excel = $registration->register($fixture['admin'], 'excel', $filters);
         app(ReportPmExportWorker::class)->generate((int) $excel->id);
-        $rows = IOFactory::load(Storage::disk('public')->path($excel->fresh()->file_path))->getActiveSheet()->toArray();
+        $rows = IOFactory::load(Storage::disk('local')->path($excel->fresh()->file_path))->getActiveSheet()->toArray();
         $range = collect(array_slice($rows, 1))->first(fn (array $row): bool => $row[4] === 'Frozen Range Part');
         $this->assertSame('Frozen Range Standard', $range[5]);
         $this->assertSame('RANGE', $range[6]);
@@ -639,6 +663,7 @@ class ReportPmWorkerTest extends TestCase
     public function test_parent_continuation_preserves_equal_date_machine_and_id_order_without_skips(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
         config(['report.pm_export_parent_page_size' => 1]);
         $fixture = $this->createFixture(scheduleOnly: false, withExecution: false);
         $secondMachine = $fixture['machine']->replicate();

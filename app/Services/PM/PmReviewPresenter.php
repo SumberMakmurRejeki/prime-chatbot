@@ -5,7 +5,6 @@ namespace App\Services\PM;
 use App\Models\PmExecution;
 use App\Models\PmExecutionItem;
 use App\Models\PmExecutionMedia;
-use Illuminate\Support\Facades\Storage;
 
 /**
  * Proyeksi DTO PM Review V2 untuk halaman Index, Show dan Edit.
@@ -557,7 +556,7 @@ class PmReviewPresenter
             'fileType' => (string) $media->file_type,
             'mimeType' => $media->mime_type !== null ? (string) $media->mime_type : null,
             'fileSize' => (int) $media->file_size,
-            'url' => Storage::disk('public')->url((string) $media->file_path),
+            'url' => $media->previewUrl(),
             'partNameSnapshot' => $media->part_name_snapshot !== null ? (string) $media->part_name_snapshot : null,
         ];
     }

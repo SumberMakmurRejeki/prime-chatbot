@@ -922,11 +922,10 @@ class PmReviewService
 
             $mediaList = PmExecutionMedia::query()->where('pm_execution_id', $lockedExecution->id)->get();
             foreach ($mediaList as $media) {
-                if ($media->file_path) {
-                    Storage::disk('public')->delete($media->file_path);
-                }
-                if ($media->original_file_path) {
-                    Storage::disk('public')->delete($media->original_file_path);
+                // File dapat berada di disk publik (historis) atau privat (baru);
+                // hapus dari disk yang benar-benar menyimpan path tersebut.
+                foreach (array_filter([$media->file_path, $media->original_file_path]) as $path) {
+                    Storage::disk(PmExecutionMediaService::diskForPath((string) $path))->delete($path);
                 }
             }
 

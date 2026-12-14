@@ -15,6 +15,7 @@ use App\Models\PmExecutionMedia;
 use App\Models\PmSchedule;
 use App\Models\PmScheduleDate;
 use App\Models\User;
+use App\Services\PM\PmExecutionMediaService;
 use App\Services\PM\PmExecutionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -42,6 +43,7 @@ class PmExecutorV2MediaGateTest extends TestCase
     {
         parent::setUp();
         Storage::fake('public');
+        Storage::fake('local');
 
         $location = Location::query()->create([
             'location_code' => 'LOC-V2-MEDIA',
@@ -129,7 +131,7 @@ class PmExecutorV2MediaGateTest extends TestCase
 
         $diskMock = \Mockery::mock();
         $diskMock->shouldReceive('putFileAs')->once()->andReturnFalse();
-        Storage::shouldReceive('disk')->andReturn($diskMock);
+        Storage::shouldReceive('disk')->with(PmExecutionMediaService::PRIVATE_DISK)->andReturn($diskMock);
 
         $this->actingAsPrime($this->operator)
             ->postJson("/pm/executor/{$this->machine->machine_code}/media/upload", [
@@ -147,7 +149,7 @@ class PmExecutorV2MediaGateTest extends TestCase
     {
         config(['pm.executor_v2_enabled' => true]);
         $execution = $this->startV2Execution();
-        Storage::disk('public')->put('pm-execution-media/unrelated.jpg', 'existing');
+        Storage::disk('local')->put('pm-execution-media/unrelated.jpg', 'existing');
         PmExecutionMedia::creating(function (): void {
             throw new \RuntimeException('Simulasi kegagalan persistence media.');
         });
@@ -167,7 +169,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         $this->assertDatabaseCount('pm_execution_media', 0);
         $this->assertSame(
             ['pm-execution-media/unrelated.jpg'],
-            Storage::disk('public')->files('pm-execution-media'),
+            Storage::disk('local')->files('pm-execution-media'),
         );
     }
 
@@ -175,7 +177,7 @@ class PmExecutorV2MediaGateTest extends TestCase
     {
         config(['pm.executor_v2_enabled' => true]);
         $execution = $this->startV2Execution();
-        Storage::disk('public')->put('pm-execution-media/unrelated-outer.jpg', 'existing');
+        Storage::disk('local')->put('pm-execution-media/unrelated-outer.jpg', 'existing');
         $realService = app(PmExecutionService::class);
 
         $service = \Mockery::mock(PmExecutionService::class)->makePartial();
@@ -200,7 +202,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         $this->assertDatabaseCount('pm_execution_media', 0);
         $this->assertSame(
             ['pm-execution-media/unrelated-outer.jpg'],
-            Storage::disk('public')->files('pm-execution-media'),
+            Storage::disk('local')->files('pm-execution-media'),
         );
     }
 
@@ -308,7 +310,7 @@ class PmExecutorV2MediaGateTest extends TestCase
             ->assertOk();
 
         $this->assertDatabaseMissing('pm_execution_media', ['id' => $media->id]);
-        Storage::disk('public')->assertMissing($media->file_path);
+        Storage::disk('local')->assertMissing($media->file_path);
     }
 
     public function test_legacy_media_contract_still_works_without_execution_id(): void
@@ -370,7 +372,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         }
 
         $this->assertDatabaseCount('pm_execution_media', 0);
-        $this->assertSame([], Storage::disk('public')->files('pm-execution-media'));
+        $this->assertSame([], Storage::disk('local')->files('pm-execution-media'));
     }
 
     public function test_v2_rejects_fake_extension_files_using_detected_content(): void
@@ -407,7 +409,7 @@ class PmExecutorV2MediaGateTest extends TestCase
         }
 
         $this->assertDatabaseCount('pm_execution_media', 0);
-        $this->assertSame([], Storage::disk('public')->files('pm-execution-media'));
+        $this->assertSame([], Storage::disk('local')->files('pm-execution-media'));
     }
 
     public function test_v2_mime_allowlist_rejects_svg_executable_and_gif_and_truncates_file_name(): void
@@ -467,10 +469,12 @@ class PmExecutorV2MediaGateTest extends TestCase
                 ->assertJsonPath('media.fileType', $fileType);
         }
 
+        // Foto di atas 5 MB ditolak service dengan kunci media_files;
+        // video di atas 50 MB ditolak form request dengan kunci media_file.
         foreach ([
-            ['photo-over.jpg', 5121, 'image/jpeg'],
-            ['video-over.mp4', 51201, 'video/mp4'],
-        ] as [$name, $kilobytes, $mimeType]) {
+            ['photo-over.jpg', 5121, 'image/jpeg', 'media_files'],
+            ['video-over.mp4', 51201, 'video/mp4', 'media_file'],
+        ] as [$name, $kilobytes, $mimeType, $errorKey]) {
             $this->actingAsPrime($this->operator)
                 ->postJson($uploadUrl, [
                     'execution_id' => $execution->id,
@@ -478,7 +482,7 @@ class PmExecutorV2MediaGateTest extends TestCase
                     'media_file' => UploadedFile::fake()->create($name, $kilobytes, $mimeType),
                 ])
                 ->assertStatus(422)
-                ->assertJsonValidationErrors('media_files');
+                ->assertJsonValidationErrors($errorKey);
         }
 
         $this->assertDatabaseCount('pm_execution_media', 2);
@@ -528,7 +532,8 @@ class PmExecutorV2MediaGateTest extends TestCase
             ->assertStatus(422);
 
         $this->assertDatabaseHas('pm_execution_media', ['id' => $media->id]);
-        Storage::disk('public')->assertExists($media->file_path);
+        Storage::disk('local')->assertExists($media->file_path);
+        Storage::disk('public')->assertMissing($media->file_path);
     }
 
     public function test_show_groups_item_historical_and_unassigned_media(): void

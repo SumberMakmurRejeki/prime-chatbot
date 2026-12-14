@@ -22,6 +22,7 @@ use App\Http\Controllers\Master\MasterPmActionController;
 use App\Http\Controllers\Master\MasterPmChecksheetController;
 use App\Http\Controllers\Master\MasterPmChecksheetVueCandidateController;
 use App\Http\Controllers\Master\PmActionPresetController;
+use App\Http\Controllers\Media\PrivateMediaPreviewController;
 use App\Http\Controllers\Notification\AdminNotificationController;
 use App\Http\Controllers\PM\MachineLandingController;
 use App\Http\Controllers\PM\PmExecutorController;
@@ -60,6 +61,11 @@ Route::view('/machine-not-found', 'pages.machine.not-found')->name('machine-not-
 Route::get('/403', ForbiddenController::class)->name('forbidden');
 
 Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): void {
+    Route::middleware('prime.role:admin,operator')->group(function (): void {
+        Route::get('/media/pm/{media}/preview', [PrivateMediaPreviewController::class, 'showPmMedia'])->name('media.pm.preview');
+        Route::get('/media/breakdown/{media}/preview', [PrivateMediaPreviewController::class, 'showBreakdownMedia'])->name('media.breakdown.preview');
+    });
+
     Route::post('/logout', LogoutController::class)->name('logout');
     // Ganti password wajib berada di dalam prime.auth agar akun temporary
     // tetap tunduk pada pemeriksaan versi session, status aktif, expiry,

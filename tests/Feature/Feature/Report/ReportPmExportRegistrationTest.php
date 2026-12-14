@@ -155,6 +155,7 @@ class ReportPmExportRegistrationTest extends TestCase
     {
         $admin = User::factory()->create(['role' => 'admin']);
         Storage::fake('public');
+        Storage::fake('local');
         DB::flushQueryLog();
         DB::enableQueryLog();
 
@@ -172,5 +173,6 @@ class ReportPmExportRegistrationTest extends TestCase
         $this->assertNull($export->file_path);
         $this->assertNull($export->completed_at);
         $this->assertSame([], Storage::disk('public')->allFiles());
+        $this->assertSame([], Storage::disk('local')->allFiles());
     }
 }

@@ -68,10 +68,10 @@
                 @forelse ($breakdown->media as $media)
                     <div class="rounded-xl border border-[var(--color-prime-border)] p-3">
                         @if ($media->file_type === 'photo')
-                            <img src="{{ asset('storage/' . $media->file_path) }}" alt="{{ $media->file_name }}" class="h-40 w-full rounded-lg object-cover">
+                            <img src="{{ $media->previewUrl() }}" alt="{{ $media->file_name }}" class="h-40 w-full rounded-lg object-cover">
                         @else
                             <video controls class="h-40 w-full rounded-lg object-cover">
-                                <source src="{{ asset('storage/' . $media->file_path) }}" type="{{ $media->mime_type }}">
+                                <source src="{{ $media->previewUrl() }}" type="{{ $media->mime_type }}">
                             </video>
                         @endif
                         <p class="mt-2 text-sm font-semibold">{{ $media->file_name }}</p>

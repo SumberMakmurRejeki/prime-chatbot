@@ -72,6 +72,7 @@ class PmExecutionPartDocumentationTest extends TestCase
         config(['pm.executor_v2_enabled' => true]);
         config(['pm.review_v2_enabled' => true]);
         Storage::fake('public');
+        Storage::fake('local');
 
         $location = Location::query()->create([
             'location_code' => 'LOC-PART',

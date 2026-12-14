@@ -12,6 +12,37 @@ use Illuminate\Validation\ValidationException;
 class BreakdownMediaService
 {
     /**
+     * Disk privat untuk media breakdown baru. File historis yang sudah berada
+     * di disk publik tetap dibaca dan dipindah di dalam disk asalnya; file
+     * historis tidak dihapus sebagai efek samping runtime.
+     */
+    public const PRIVATE_DISK = 'local';
+
+    /**
+     * @var array<int, string>
+     */
+    private const MEDIA_MIME_ALLOWLIST = [
+        'image/jpeg',
+        'image/png',
+        'image/webp',
+        'image/gif',
+        'video/mp4',
+        'video/quicktime',
+        'video/x-msvideo',
+        'video/x-matroska',
+        'video/webm',
+    ];
+
+    /**
+     * Disk tempat file path berada; path historis di disk publik tetap
+     * diperlakukan sebagai file publik, sisanya dianggap privat.
+     */
+    public static function diskForPath(string $path): string
+    {
+        return Storage::disk('public')->exists($path) ? 'public' : self::PRIVATE_DISK;
+    }
+
+    /**
      * @return array{id:string,file_type:string,file_path:string,file_name:string,mime_type:string,file_size:int,original_file_path:string,original_file_size:int,compressed_file_size:int}
      */
     public function storeTemporary(UploadedFile $file): array
@@ -31,8 +62,13 @@ class BreakdownMediaService
             $sourcePath = (string) $media['file_path'];
             $targetPath = str_replace('breakdown-media-temp/', 'breakdown-media/', $sourcePath);
 
-            if (Storage::disk('public')->exists($sourcePath)) {
-                Storage::disk('public')->move($sourcePath, $targetPath);
+            // Temp baru berada di disk privat; temp historis yang sudah berada
+            // di disk publik tetap dipindahkan di dalam disk asalnya. Sumber
+            // historis tidak pernah disalin lalu dihapus sebagai efek samping
+            // runtime, dan Flysystem tidak mendukung move lintas disk.
+            $sourceDisk = self::diskForPath($sourcePath);
+            if (Storage::disk($sourceDisk)->exists($sourcePath)) {
+                Storage::disk($sourceDisk)->move($sourcePath, $targetPath);
             }
 
             BreakdownMedia::query()->create([
@@ -81,7 +117,7 @@ class BreakdownMediaService
 
             $path = (string) ($media['file_path'] ?? '');
             if ($path !== '') {
-                Storage::disk('public')->delete($path);
+                Storage::disk(self::diskForPath($path))->delete($path);
             }
 
             unset($sessionMedia[$index]);
@@ -98,16 +134,20 @@ class BreakdownMediaService
         $mimeType = (string) $file->getMimeType();
         $fileSize = (int) $file->getSize();
 
-        if (str_starts_with($mimeType, 'image/')) {
-            $fileType = 'photo';
-            $maxSize = 5 * 1024 * 1024;
-        } elseif (str_starts_with($mimeType, 'video/')) {
-            $fileType = 'video';
-            $maxSize = 50 * 1024 * 1024;
-        } else {
+        // Allowlist MIME konten aktual; prefix image/video saja tidak cukup
+        // karena format berbahaya seperti SVG dapat menyamar sebagai gambar.
+        if (! in_array($mimeType, self::MEDIA_MIME_ALLOWLIST, true)) {
             throw ValidationException::withMessages([
                 'media_file' => 'File harus berupa foto atau video.',
             ]);
+        }
+
+        if (str_starts_with($mimeType, 'image/')) {
+            $fileType = 'photo';
+            $maxSize = 5 * 1024 * 1024;
+        } else {
+            $fileType = 'video';
+            $maxSize = 50 * 1024 * 1024;
         }
 
         if ($fileSize > $maxSize) {
@@ -116,7 +156,9 @@ class BreakdownMediaService
             ]);
         }
 
-        $storedPath = $file->store($directory, 'public');
+        // Media baru disimpan di disk privat agar tidak dapat diakses langsung
+        // melalui URL publik; preview persisten memakai endpoint terautentikasi.
+        $storedPath = $file->store($directory, self::PRIVATE_DISK);
 
         return [
             'file_type' => $fileType,

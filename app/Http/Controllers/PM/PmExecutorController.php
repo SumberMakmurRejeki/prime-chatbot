@@ -17,7 +17,6 @@ use App\Services\PM\StalePmExecutionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Inertia\Inertia;
@@ -323,7 +322,7 @@ class PmExecutorController extends Controller
                     'file_name' => $media->file_name,
                     'file_type' => $media->file_type,
                     'file_size' => (int) $media->file_size,
-                    'url' => Storage::disk('public')->url($media->file_path),
+                    'url' => $media->previewUrl(),
                 ],
             ]);
         }
@@ -740,7 +739,7 @@ class PmExecutorController extends Controller
             'fileName' => (string) $media->file_name,
             'fileType' => (string) $media->file_type,
             'fileSize' => (int) $media->file_size,
-            'url' => Storage::disk('public')->url($media->file_path),
+            'url' => $media->previewUrl(),
         ];
     }
 
