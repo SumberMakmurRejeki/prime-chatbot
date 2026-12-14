@@ -126,15 +126,50 @@ class ProvisionQaAccounts extends Command
 
             // Credential plaintext hanya ditulis setelah transaksi provisioning
             // commit berhasil. Probe tulis sebelum transaksi membuat kegagalan
-            // ini nyaris tidak terjadi; bila tetap gagal, akun yang dibuat pada
-            // run ini dihapus berdasarkan ID hasil transaksi agar akun existing
-            // tidak pernah tersentuh dan tidak ada akun unusable yang tertinggal.
+            // ini nyaris tidak terjadi; bila tetap gagal, kompensasi menghapus
+            // akun berdasarkan ID hasil transaksi tanpa menyentuh akun existing.
+            // Kegagalan kompensasi dilaporkan untuk penanganan manual.
             if ($createdCredentials !== [] && ! $this->writeCredentialFile($credentialFile, $createdCredentials)) {
-                $this->compensateFailedDelivery($createdUsers);
+                try {
+                    $this->compensateFailedDelivery($createdUsers);
+                } catch (Throwable $exception) {
+                    Log::error('Kompensasi provisioning akun QA gagal.', [
+                        'exception' => $exception::class,
+                        'code' => $exception->getCode(),
+                    ]);
+                    $this->error('Provisioning akun QA gagal: credential tidak tersimpan dan kompensasi gagal; akun baru memerlukan penanganan.');
+
+                    return self::FAILURE;
+                }
 
                 $this->error('Provisioning akun QA gagal: credential privat tidak dapat disimpan; akun baru yang dibuat pada run ini telah dihapus.');
 
                 return self::FAILURE;
+            }
+
+            if ($createdUsers !== []) {
+                try {
+                    DB::transaction(function () use ($createdUsers): void {
+                        foreach ($createdUsers as $createdUser) {
+                            $this->activityLog->log(
+                                request: $this->consoleRequest(),
+                                moduleName: 'pengaturan_user',
+                                action: 'qa_provision_delivered',
+                                description: 'Credential sementara akun QA telah diserahkan melalui file privat.',
+                                tableName: 'users',
+                                recordId: $createdUser['id'],
+                            );
+                        }
+                    });
+                } catch (Throwable $exception) {
+                    Log::error('Pencatatan penyerahan credential QA gagal.', [
+                        'exception' => $exception::class,
+                        'code' => $exception->getCode(),
+                    ]);
+                    $this->error('Credential telah ditulis, tetapi bukti penyerahan gagal dicatat; penanganan manual diperlukan.');
+
+                    return self::FAILURE;
+                }
             }
 
             $createdUsernames = array_column($createdUsers, 'username');
@@ -248,6 +283,21 @@ class ProvisionQaAccounts extends Command
                 ));
             }
 
+            // Audit pembuatan bukan bukti credential telah terserahkan.
+            if (($existing->must_change_password || $existing->temporary_password_expires_at !== null)
+                && ! UserActivityLog::query()
+                    ->where('actor_type', 'system')
+                    ->where('module_name', 'pengaturan_user')
+                    ->where('action', 'qa_provision_delivered')
+                    ->where('table_name', 'users')
+                    ->where('record_id', $existing->id)
+                    ->exists()) {
+                throw new RuntimeException(sprintf(
+                    'Akun QA %s masih memiliki password sementara; verifikasi penyerahan credential atau lakukan reset manual.',
+                    $account['username'],
+                ));
+            }
+
             return null;
         }
 
@@ -296,20 +346,23 @@ class ProvisionQaAccounts extends Command
      */
     private function compensateFailedDelivery(array $createdUsers): void
     {
-        foreach ($createdUsers as $createdUser) {
-            UserActivityLog::query()
-                ->where('actor_type', 'system')
-                ->where('module_name', 'pengaturan_user')
-                ->where('action', 'qa_provision')
-                ->where('table_name', 'users')
-                ->where('record_id', $createdUser['id'])
-                ->delete();
+        // Audit dan akun harus dibatalkan bersama bila salah satu penghapusan gagal.
+        DB::transaction(function () use ($createdUsers): void {
+            foreach ($createdUsers as $createdUser) {
+                UserActivityLog::query()
+                    ->where('actor_type', 'system')
+                    ->where('module_name', 'pengaturan_user')
+                    ->where('action', 'qa_provision')
+                    ->where('table_name', 'users')
+                    ->where('record_id', $createdUser['id'])
+                    ->delete();
 
-            User::withTrashed()
-                ->whereKey($createdUser['id'])
-                ->where('username', $createdUser['username'])
-                ->forceDelete();
-        }
+                User::withTrashed()
+                    ->whereKey($createdUser['id'])
+                    ->where('username', $createdUser['username'])
+                    ->forceDelete();
+            }
+        });
     }
 
     /**
@@ -382,20 +435,72 @@ class ProvisionQaAccounts extends Command
             $path = getcwd().DIRECTORY_SEPARATOR.$path;
         }
 
-        $normalized = $this->normalizePath($path);
-        $repository = $this->normalizePath((string) getcwd());
-        $repositoryPrefix = rtrim($repository, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR;
+        if (DIRECTORY_SEPARATOR === '\\' && (str_starts_with($path, '\\\\') || str_starts_with($path, '//'))) {
+            throw new RuntimeException('Path credential privat tidak valid.');
+        }
 
-        if (str_starts_with($normalized, $repositoryPrefix) || $normalized === $repository) {
-            throw new RuntimeException(
-                'Provisioning akun QA memerlukan --credential-file di luar repository.'
-            );
+        $normalized = $this->normalizePath($path);
+
+        $pathSegments = array_map('strtolower', explode(DIRECTORY_SEPARATOR, $normalized));
+
+        if (in_array('..', $pathSegments, true)
+            || array_intersect($pathSegments, ['onedrive', 'dropbox', 'google drive', 'googledrive'])
+            || is_link($normalized)) {
+            throw new RuntimeException('Path credential privat tidak valid.');
         }
 
         $directory = dirname($normalized);
+        $approvedDirectory = null;
+
+        if ($this->requiresApprovedCredentialDirectory()) {
+            $home = getenv('USERPROFILE') ?: getenv('HOME');
+            $canonicalHome = $home ? realpath($home) : false;
+            $approvedDirectory = $canonicalHome === false ? false : $this->normalizePath($canonicalHome.DIRECTORY_SEPARATOR.'prime-google-qa');
+            $candidateDirectory = $this->normalizePath($directory);
+
+            if (DIRECTORY_SEPARATOR === '\\') {
+                $approvedDirectory = $approvedDirectory === false ? false : strtolower($approvedDirectory);
+                $candidateDirectory = strtolower($candidateDirectory);
+            }
+
+            if ($approvedDirectory === false || $candidateDirectory !== $approvedDirectory) {
+                throw new RuntimeException('Credential QA hanya dapat disimpan langsung di direktori privat prime-google-qa.');
+            }
+        }
+
+        $existingDirectory = $directory;
+
+        while (! is_dir($existingDirectory)) {
+            $parent = dirname($existingDirectory);
+
+            if ($parent === $existingDirectory) {
+                throw new RuntimeException('Direktori credential privat tidak valid.');
+            }
+
+            $existingDirectory = $parent;
+        }
+
+        // Periksa parent kanonis sebelum membuat direktori agar traversal link
+        // tidak membuat file atau direktori di dalam repository.
+        $this->assertOutsideRepository($existingDirectory);
 
         if (! File::isDirectory($directory)) {
             File::ensureDirectoryExists($directory);
+        }
+
+        $this->assertOutsideRepository($directory);
+
+        if ($approvedDirectory !== null) {
+            $canonicalDirectory = realpath($directory);
+            $canonicalDirectory = $canonicalDirectory === false ? false : $this->normalizePath($canonicalDirectory);
+
+            if (DIRECTORY_SEPARATOR === '\\' && $canonicalDirectory !== false) {
+                $canonicalDirectory = strtolower($canonicalDirectory);
+            }
+
+            if ($canonicalDirectory !== $approvedDirectory) {
+                throw new RuntimeException('Direktori credential privat tidak valid.');
+            }
         }
 
         // Probe tulis nyata membuktikan direktori dapat ditulis sebelum
@@ -419,6 +524,42 @@ class ProvisionQaAccounts extends Command
         }
 
         return $normalized;
+    }
+
+    protected function requiresApprovedCredentialDirectory(): bool
+    {
+        return ! app()->environment('testing');
+    }
+
+    /**
+     * Bandingkan direktori kanonis dengan root repository, termasuk case Windows.
+     */
+    private function assertOutsideRepository(string $directory): void
+    {
+        $canonicalDirectory = realpath($directory);
+        $canonicalRepository = realpath(base_path());
+
+        if ($canonicalDirectory === false || $canonicalRepository === false) {
+            throw new RuntimeException('Direktori credential privat tidak valid.');
+        }
+
+        $directoryPath = $this->normalizePath($canonicalDirectory);
+        $repositoryPath = $this->normalizePath($canonicalRepository);
+        $directorySegments = array_map('strtolower', explode(DIRECTORY_SEPARATOR, $directoryPath));
+
+        if (array_intersect($directorySegments, ['onedrive', 'dropbox', 'google drive', 'googledrive'])) {
+            throw new RuntimeException('Direktori credential privat tidak boleh tersinkronisasi.');
+        }
+
+        if (DIRECTORY_SEPARATOR === '\\') {
+            $directoryPath = strtolower($directoryPath);
+            $repositoryPath = strtolower($repositoryPath);
+        }
+
+        if ($directoryPath === $repositoryPath
+            || str_starts_with($directoryPath, rtrim($repositoryPath, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR)) {
+            throw new RuntimeException('Provisioning akun QA memerlukan --credential-file di luar repository.');
+        }
     }
 
     /**
@@ -452,8 +593,26 @@ class ProvisionQaAccounts extends Command
                 'accounts' => array_values($createdCredentials),
             ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
 
-            if ($payload === false || File::put($temporaryPath, $payload) === false) {
+            if ($payload === false) {
                 return false;
+            }
+
+            $stream = fopen($temporaryPath, 'x');
+
+            if ($stream === false) {
+                return false;
+            }
+
+            try {
+                if (DIRECTORY_SEPARATOR !== '\\' && ! chmod($temporaryPath, 0600)) {
+                    return false;
+                }
+
+                if (fwrite($stream, $payload) !== strlen($payload)) {
+                    return false;
+                }
+            } finally {
+                fclose($stream);
             }
 
             return File::move($temporaryPath, $path);
