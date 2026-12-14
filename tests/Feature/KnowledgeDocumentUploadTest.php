@@ -77,6 +77,34 @@ class KnowledgeDocumentUploadTest extends TestCase
         Queue::assertNothingPushed();
     }
 
+    public function test_ordinary_admin_cannot_publish_or_retry_knowledge_document(): void
+    {
+        Queue::fake();
+        $manager = User::factory()->create(['role' => 'admin', 'is_active' => true, 'manage_ai' => true]);
+        $admin = User::factory()->create(['role' => 'admin', 'is_active' => true, 'manage_ai' => false]);
+        $ready = KnowledgeDocument::factory()->create([
+            'status' => 'ready',
+            'is_published' => false,
+            'uploaded_by' => $manager->id,
+        ]);
+        $failed = KnowledgeDocument::factory()->create([
+            'status' => 'failed',
+            'is_published' => false,
+            'uploaded_by' => $manager->id,
+        ]);
+
+        $this->actingAsPrime($admin)
+            ->post(route('knowledge-documents.publish', $ready))
+            ->assertForbidden();
+        $this->actingAsPrime($admin)
+            ->post(route('knowledge-documents.retry', $failed))
+            ->assertForbidden();
+
+        $this->assertFalse($ready->fresh()->is_published);
+        $this->assertSame('failed', $failed->fresh()->status);
+        Queue::assertNothingPushed();
+    }
+
     public function test_non_pdf_and_oversized_upload_are_rejected(): void
     {
         Storage::fake('local');

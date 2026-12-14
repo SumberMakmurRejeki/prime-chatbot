@@ -580,6 +580,25 @@ class AiProviderLifecycleTest extends TestCase
         $this->assertSame($first->id, $configuration->fresh()->previous_known_good_revision_id);
     }
 
+    public function test_ordinary_admin_cannot_test_or_activate_provider_revision(): void
+    {
+        $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
+        $configuration = AiProviderConfiguration::query()->firstOrFail();
+        $revision = $configuration->revisions()->firstOrFail();
+        $admin = User::factory()->create(['role' => 'admin', 'is_active' => true, 'manage_ai' => false]);
+
+        $this->actingAsPrime($admin)
+            ->post('/settings/ai/providers/'.$configuration->id.'/revisions/'.$revision->id.'/test')
+            ->assertForbidden();
+        $this->actingAsPrime($admin)
+            ->post('/settings/ai/providers/'.$configuration->id.'/revisions/'.$revision->id.'/activate')
+            ->assertForbidden();
+
+        $this->assertSame('untested', $revision->fresh()->test_state);
+        $this->assertNull($configuration->fresh()->active_revision_id);
+        $this->assertNull($configuration->fresh()->previous_known_good_revision_id);
+    }
+
     public function test_guest_and_operator_cannot_drive_lifecycle_actions(): void
     {
         $this->actingAsPrime($this->manager)->post('/settings/ai/providers', $this->payload())->assertRedirect();
