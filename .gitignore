@@ -51,6 +51,13 @@ yarn-error.log
 /.pi/
 /.playwright-mcp/
 
+# Playwright browser test output; authentication state default berada di
+# luar repository, tetapi output lokal tetap tidak boleh masuk Git.
+/playwright-report/
+/playwright/.cache/
+/test-results/
+**/auth-state/
+
 # Generated analysis artifacts
 /graphify-out/
 /test-output*.txt
