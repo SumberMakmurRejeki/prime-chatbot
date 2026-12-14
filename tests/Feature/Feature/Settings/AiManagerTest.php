@@ -60,7 +60,12 @@ class AiManagerTest extends TestCase
         $this->actingAsPrime($this->operator)->get('/settings/ai/managers')->assertRedirect('/403');
         $this->actingAsPrime($this->admin)->get('/settings/ai/managers')->assertForbidden();
         $this->actingAsPrime($this->operator)->post('/settings/ai/managers', ['target_user_id' => $this->manager->id, 'current_password' => 'password'])->assertRedirect('/403');
+        $this->actingAsPrime($this->admin)->post('/settings/ai/managers', [
+            'target_user_id' => $this->operator->id,
+            'current_password' => 'password',
+        ])->assertForbidden();
         $this->actingAsPrime($this->admin)->delete('/settings/ai/managers/'.$this->manager->id, ['current_password' => 'password'])->assertForbidden();
+        $this->assertFalse($this->operator->fresh()->manage_ai);
         $this->assertTrue($this->manager->fresh()->manage_ai);
         $managerPage = $this->actingAsPrime($this->manager)->get('/settings/ai/managers');
         $managerPage->assertOk()
