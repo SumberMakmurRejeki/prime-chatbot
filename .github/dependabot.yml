@@ -1,0 +1,52 @@
+version: 2
+updates:
+  - package-ecosystem: composer
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '09:17'
+      timezone: Asia/Jakarta
+    open-pull-requests-limit: 2
+    groups:
+      composer-patch-minor:
+        applies-to: version-updates
+        patterns:
+          - '*'
+        update-types:
+          - patch
+          - minor
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '09:17'
+      timezone: Asia/Jakarta
+    open-pull-requests-limit: 2
+    groups:
+      npm-patch-minor:
+        applies-to: version-updates
+        patterns:
+          - '*'
+        update-types:
+          - patch
+          - minor
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '09:17'
+      timezone: Asia/Jakarta
+    open-pull-requests-limit: 2
+    groups:
+      github-actions-patch-minor:
+        applies-to: version-updates
+        patterns:
+          - '*'
+        update-types:
+          - patch
+          - minor

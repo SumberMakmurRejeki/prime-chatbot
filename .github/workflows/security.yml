@@ -1,0 +1,63 @@
+name: Continuous security checks
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  schedule:
+    # Senin 09.17 WIB (UTC+7) = 02.17 UTC.
+    - cron: '17 2 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  composer-audit:
+    name: Composer audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@d52fc211a0436f8839a587b3b5b8efddab4744ea # v2
+        with:
+          php-version: '8.5'
+          tools: composer:v2
+          coverage: none
+
+      # Audit menggunakan exit code native Composer. Temuan advisory
+      # atau kegagalan registry tidak disamarkan sebagai PASS.
+      - name: Audit locked Composer dependencies
+        run: composer audit --locked
+
+  npm-audit:
+    name: npm audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+
+      - name: Install locked npm dependencies
+        run: npm ci
+
+      # HIGH dan CRITICAL memblokir gate. LOW dan MODERATE tetap
+      # terlihat pada output audit tanpa mengubah threshold ini.
+      - name: Audit locked npm dependencies
+        run: npm audit --audit-level=high
+
+# APPROVAL_REQUIRED: Dependency Review belum dipasang sebagai job aktif
+# karena Dependency Graph repository belum terkonfirmasi aktif (endpoint
+# dependency-graph/sbom publik mengembalikan 404) dan brief melarang
+# memasang workflow pada fitur yang belum tersedia. Setelah Dependency
+# Graph diaktifkan dengan approval tersendiri, tambahkan job terpisah
+# khusus pull_request dengan fail-on-severity: high serta permission
+# minimum contents: read dan pull-requests: read.
