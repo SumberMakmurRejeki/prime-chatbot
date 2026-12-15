@@ -12,6 +12,7 @@ use App\Services\Settings\UserSettingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
@@ -62,6 +63,10 @@ class UserSettingController extends Controller
         return Inertia::render('Settings/Users/Index', [
             'actorName' => $this->primeAuth->name($request),
             'role' => $this->primeAuth->role($request),
+            // Hanya pemegang izin yang sama dengan endpoint grant/revoke
+            // existing yang boleh mengubah status Kelola AI; status tetap
+            // terlihat oleh seluruh Admin yang membuka halaman ini.
+            'canManageAi' => (bool) ($request->user()?->can('manage_ai') ?? false),
             'users' => $this->allowlistedPaginator($users),
             'filters' => [
                 'search' => $search,
@@ -109,7 +114,7 @@ class UserSettingController extends Controller
      * Credential seperti password hash dan remember token tidak pernah
      * masuk props, meskipun model user menyimpannya.
      *
-     * @return array{id: int, name: string, username: string, role: string, is_active: bool, last_login_at: string|null}
+     * @return array{id: int, name: string, username: string, role: string, is_active: bool, manage_ai: bool, last_login_at: string|null}
      */
     protected function allowlistedUser(User $user): array
     {
@@ -119,6 +124,7 @@ class UserSettingController extends Controller
             'username' => (string) $user->username,
             'role' => (string) $user->role,
             'is_active' => (bool) $user->is_active,
+            'manage_ai' => $user->role === 'admin' && $user->manage_ai,
             'last_login_at' => $user->last_login_at?->toIso8601String(),
         ];
     }
@@ -127,7 +133,7 @@ class UserSettingController extends Controller
      * Proyeksikan paginator Laravel menjadi array allowlist sesuai kontrak
      * halaman: data, current_page, last_page, per_page, total, from, to.
      *
-     * @return array{data: array<int, array{id: int, name: string, username: string, role: string, is_active: bool, last_login_at: string|null}>, current_page: int, last_page: int, per_page: int, total: int, from: int|null, to: int|null}
+     * @return array{data: array<int, array{id: int, name: string, username: string, role: string, is_active: bool, manage_ai: bool, last_login_at: string|null}>, current_page: int, last_page: int, per_page: int, total: int, from: int|null, to: int|null}
      */
     protected function allowlistedPaginator(object $paginator): array
     {
@@ -160,6 +166,17 @@ class UserSettingController extends Controller
 
         if (! $result['found']) {
             return redirect()->route('settings-users.index')->with('flash_error', 'User tidak ditemukan.');
+        }
+
+        // Cabut kapabilitas sendiri melalui Pengaturan User mengikuti
+        // alur endpoint revoke existing: sesi aktor diakhiri dan pengguna
+        // diarahkan ke login, bukan kembali ke daftar user.
+        if ($result['self_revoked'] ?? false) {
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return redirect()->route('login');
         }
 
         return redirect()

@@ -58,6 +58,7 @@ function managedUser(overrides = {}) {
         username: 'operator.tujuh',
         role: 'operator',
         is_active: true,
+        manage_ai: false,
         last_login_at: null,
         ...overrides,
     };
@@ -72,6 +73,7 @@ function pageProps(overrides = {}) {
         old: { username: null, guest_name: null },
         errors: {},
         manageAi: false,
+        canManageAi: false,
         notificationEndpoints: null,
         users: {
             data: [managedUser()],
@@ -210,6 +212,7 @@ function createStubs() {
                     slots['item.username']?.(slotProps),
                     slots['item.role']?.(slotProps),
                     slots['item.is_active']?.(slotProps),
+                    slots['item.manage_ai']?.(slotProps),
                     slots['item.last_login_at']?.(slotProps),
                     slots['item.actions']?.(slotProps),
                 ];
@@ -237,7 +240,19 @@ function createStubs() {
         ]),
     };
 
-    return { passSlots, textField, select, button, dialog, dataTable, form, alert };
+    const checkbox = {
+        props: ['modelValue', 'label', 'disabled'],
+        emits: ['update:modelValue'],
+        setup: (field, { emit }) => () => h('input', {
+            type: 'checkbox',
+            checked: Boolean(field.modelValue),
+            disabled: Boolean(field.disabled),
+            'aria-label': field.label,
+            onChange: ({ target }) => emit('update:modelValue', target.checked),
+        }),
+    };
+
+    return { passSlots, textField, select, button, dialog, dataTable, form, alert, checkbox };
 }
 
 /** Kompilasi satu SFC produksi dengan require stub hanya untuk boundary luar. */
@@ -297,7 +312,7 @@ function mountUsersPage(t, { props = pageProps(), fetchImpl = null } = {}) {
     };
 
     const pageUrl = new URL('https://prime-google.test/settings/users');
-    const { passSlots, textField, select, button, dialog, dataTable, form, alert } = createStubs();
+    const { passSlots, textField, select, button, dialog, dataTable, form, alert, checkbox } = createStubs();
 
     const fileFor = (relative) => fileURLToPath(new URL(relative, import.meta.url));
     const dialogPaths = {
@@ -351,6 +366,7 @@ function mountUsersPage(t, { props = pageProps(), fetchImpl = null } = {}) {
         VCardActions: passSlots,
         VCardText: passSlots,
         VCardTitle: passSlots,
+        VCheckbox: checkbox,
         VChip: passSlots,
         VDataTableServer: dataTable,
         VDialog: dialog,
@@ -378,6 +394,42 @@ function mountUsersPage(t, { props = pageProps(), fetchImpl = null } = {}) {
         input.dispatchEvent(new window.Event('input', { bubbles: true }));
         await nextTick();
     };
+    // Filter daftar dan form dialog sama-sama merender select berlabel
+    // "Role" serta "Status"; querySelector pertama selalu filter halaman.
+    // Helper dialog wajib dibatasi ke elemen di dalam form dialog yang
+    // sedang terbuka agar test tidak menggerakkan filter alih-alih field
+    // role/status milik dialog.
+    const dialogForm = () => [...root.querySelectorAll('form')]
+        .find((element) => element.closest('.v-dialog'));
+    const selectWithLabel = (label, { inDialog = false } = {}) => {
+        const scope = inDialog ? dialogForm() : root;
+        if (!scope) {
+            return undefined;
+        }
+        return [...scope.querySelectorAll('select')]
+            .find((element) => element.getAttribute('aria-label') === label);
+    };
+    // Ubah select seperti pengguna nyata: pilih option, picu event change
+    // dari elemen select itu sendiri, lalu tunggu render Vue selesai.
+    const setSelect = async (select, value) => {
+        assert.ok(select, 'select target harus dirender');
+        select.selectedIndex = [...select.options]
+            .findIndex((option) => option.value === String(value));
+        select.dispatchEvent(new window.Event('change', { bubbles: true }));
+        await nextTick();
+    };
+    const checkboxWithLabel = (label) => {
+        // Checkbox Kelola AI hanya ada di dialog; helper tetap membatasi
+        // pencarian ke form dialog yang terbuka.
+        const scope = dialogForm() ?? root;
+        return [...scope.querySelectorAll('input[type="checkbox"]')]
+            .find((element) => element.getAttribute('aria-label') === label);
+    };
+    const setCheckbox = async (checkbox, checked) => {
+        checkbox.checked = checked;
+        checkbox.dispatchEvent(new window.Event('change', { bubbles: true }));
+        await nextTick();
+    };
     const submitFormContaining = async (input) => {
         const formElement = input.closest('form');
         assert.ok(formElement, 'input harus berada di dalam form');
@@ -386,7 +438,7 @@ function mountUsersPage(t, { props = pageProps(), fetchImpl = null } = {}) {
         await nextTick();
     };
 
-    return { root, fetchCalls, routerCalls, buttonWithLabel, inputWithLabel, setInput, submitFormContaining, flush };
+    return { root, fetchCalls, routerCalls, buttonWithLabel, inputWithLabel, setInput, selectWithLabel, setSelect, checkboxWithLabel, setCheckbox, submitFormContaining, flush };
 }
 
 test('create user mengirim payload tanpa field password ke POST /settings/users', async (t) => {
@@ -394,7 +446,7 @@ test('create user mengirim payload tanpa field password ke POST /settings/users'
         status: 201,
         json: async () => ({ temporary_password: 'Ab3xY7kLm9Qz', expires_at: '2026-12-13T05:00:00+00:00' }),
     });
-    const { root, buttonWithLabel, inputWithLabel, setInput, submitFormContaining } = mountUsersPage(t, { fetchImpl });
+    const { root, buttonWithLabel, inputWithLabel, setInput, selectWithLabel, setSelect, submitFormContaining } = mountUsersPage(t, { fetchImpl });
 
     buttonWithLabel('Tambah User').click();
     await nextTick();
@@ -403,10 +455,7 @@ test('create user mengirim payload tanpa field password ke POST /settings/users'
     await setInput(nameInput, 'Budi Santoso');
     await setInput(inputWithLabel('Username'), 'BUDI.OPS');
 
-    const roleSelect = root.querySelector('select[aria-label="Role"]');
-    roleSelect.selectedIndex = [...roleSelect.options].findIndex((option) => option.value === 'operator');
-    roleSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
-    await nextTick();
+    await setSelect(selectWithLabel('Role', { inDialog: true }), 'operator');
 
     await submitFormContaining(nameInput);
 
@@ -422,17 +471,14 @@ test('payload create tidak memuat password dan memakai header no-store', async (
             json: async () => ({ temporary_password: 'Ab3xY7kLm9Qz', expires_at: null }),
         };
     };
-    const { root, buttonWithLabel, inputWithLabel, setInput, submitFormContaining, fetchCalls } = mountUsersPage(t, { fetchImpl });
+    const { buttonWithLabel, inputWithLabel, setInput, selectWithLabel, setSelect, submitFormContaining, fetchCalls } = mountUsersPage(t, { fetchImpl });
 
     buttonWithLabel('Tambah User').click();
     await nextTick();
     const nameInput = inputWithLabel('Nama');
     await setInput(nameInput, 'Sari');
     await setInput(inputWithLabel('Username'), 'sari.ops');
-    const roleSelect = root.querySelector('select[aria-label="Role"]');
-    roleSelect.selectedIndex = [...roleSelect.options].findIndex((option) => option.value === 'operator');
-    roleSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
-    await nextTick();
+    await setSelect(selectWithLabel('Role', { inDialog: true }), 'operator');
     await submitFormContaining(nameInput);
 
     assert.equal(fetchCalls.length, 1);
@@ -463,6 +509,136 @@ test('edit user memakai router.put dan submit ganda selama edit diabaikan', asyn
     assert.equal(payload.name, 'Operator Tujuh Baru');
     assert.equal('password' in payload, false);
     assert.equal(root.textContent.includes('Edit User'), true);
+});
+
+test('kegagalan perubahan izin menampilkan persyaratan sesi tanpa menutup dialog', async (t) => {
+    const { root, buttonWithLabel, routerCalls, inputWithLabel, submitFormContaining } = mountUsersPage(t);
+
+    buttonWithLabel('Edit user Operator Tujuh').click();
+    await nextTick();
+    await submitFormContaining(inputWithLabel('Nama'));
+
+    routerCalls.put[0][2].onError({ session: 'Perubahan akses AI memerlukan session driver database agar sesi lama dapat dicabut.' });
+    await nextTick();
+
+    assert.match(root.textContent, /Perubahan akses AI memerlukan session driver database/);
+    assert.equal(root.textContent.includes('Edit User'), true);
+});
+
+test('Admin biasa melihat status Kelola AI tetapi tidak dapat mengubahnya dari dialog edit', async (t) => {
+    const { root, buttonWithLabel, routerCalls, inputWithLabel, checkboxWithLabel, submitFormContaining } = mountUsersPage(t, {
+        props: pageProps({
+            canManageAi: false,
+            users: {
+                data: [managedUser({ id: 8, name: 'Admin Delapan', username: 'admin.delapan', role: 'admin', manage_ai: true })],
+                current_page: 1,
+                last_page: 1,
+                per_page: 10,
+                total: 1,
+                from: 1,
+                to: 1,
+            },
+        }),
+    });
+
+    // Assert: kolom Kelola AI menampilkan status pada daftar.
+    assert.equal(root.textContent.includes('Diizinkan'), true);
+
+    buttonWithLabel('Edit user Admin Delapan').click();
+    await nextTick();
+
+    // Assert: checkbox tampak tercentang sesuai status, tetapi nonaktif
+    // karena Admin biasa tidak memiliki hak grant/revoke; field password
+    // tidak muncul selama tidak ada perubahan.
+    const checkbox = checkboxWithLabel('Izinkan mengelola AI');
+    assert.ok(checkbox, 'checkbox Kelola AI harus dirender pada mode edit');
+    assert.equal(checkbox.checked, true);
+    assert.equal(checkbox.disabled, true);
+    assert.equal(inputWithLabel('Password saat ini'), undefined);
+
+    await submitFormContaining(inputWithLabel('Nama'));
+
+    assert.equal(routerCalls.put.length, 1);
+    const [, payload] = routerCalls.put[0];
+    assert.equal('manage_ai' in payload, false);
+    assert.equal('current_password' in payload, false);
+});
+
+test('Pengelola AI menyertakan manage_ai dan current_password hanya saat checkbox berubah', async (t) => {
+    const { buttonWithLabel, routerCalls, inputWithLabel, setInput, selectWithLabel, setSelect, checkboxWithLabel, setCheckbox, submitFormContaining } = mountUsersPage(t, {
+        props: pageProps({ canManageAi: true }),
+    });
+
+    buttonWithLabel('Edit user Operator Tujuh').click();
+    await nextTick();
+
+    // Arrange: target masih Operator sehingga checkbox Kelola AI nonaktif.
+    let checkbox = checkboxWithLabel('Izinkan mengelola AI');
+    assert.ok(checkbox, 'checkbox Kelola AI harus dirender pada mode edit');
+    assert.equal(checkbox.disabled, true);
+
+    await setSelect(selectWithLabel('Role', { inDialog: true }), 'admin');
+
+    // Assert: setelah role menjadi Admin, Pengelola AI boleh mengubah
+    // checkbox; field password muncul hanya setelah checkbox berubah.
+    checkbox = checkboxWithLabel('Izinkan mengelola AI');
+    assert.equal(checkbox.disabled, false);
+    assert.equal(inputWithLabel('Password saat ini'), undefined);
+
+    await setCheckbox(checkbox, true);
+
+    const passwordInput = inputWithLabel('Password saat ini');
+    assert.ok(passwordInput, 'field password harus muncul ketika checkbox berubah');
+    await setInput(passwordInput, 'password-rahasia');
+    await submitFormContaining(passwordInput);
+
+    assert.equal(routerCalls.put.length, 1);
+    const [, payload] = routerCalls.put[0];
+    assert.equal(payload.role, 'admin');
+    assert.equal(payload.manage_ai, true);
+    assert.equal(payload.current_password, 'password-rahasia');
+});
+
+test('Pengelola AI yang menurunkan role Pengelola AI lain mengirim revoke efektif dan password', async (t) => {
+    const { buttonWithLabel, routerCalls, inputWithLabel, setInput, selectWithLabel, setSelect, checkboxWithLabel, submitFormContaining } = mountUsersPage(t, {
+        props: pageProps({
+            canManageAi: true,
+            users: {
+                data: [managedUser({ id: 9, name: 'Admin Sembilan', username: 'admin.sembilan', role: 'admin', manage_ai: true })],
+                current_page: 1,
+                last_page: 1,
+                per_page: 10,
+                total: 1,
+                from: 1,
+                to: 1,
+            },
+        }),
+    });
+
+    buttonWithLabel('Edit user Admin Sembilan').click();
+    await nextTick();
+
+    // Arrange: tanpa perubahan role, checkbox tercentang dari status awal
+    // dan field password belum muncul.
+    const checkbox = checkboxWithLabel('Izinkan mengelola AI');
+    assert.ok(checkbox, 'checkbox Kelola AI harus dirender pada mode edit');
+    assert.equal(checkbox.checked, true);
+    assert.equal(inputWithLabel('Password saat ini'), undefined);
+
+    await setSelect(selectWithLabel('Role', { inDialog: true }), 'operator');
+
+    // Assert: penurunan role menyelesaikan kapabilitas menjadi false,
+    // sehingga field password autentikasi muncul untuk revoke efektif.
+    const passwordInput = inputWithLabel('Password saat ini');
+    assert.ok(passwordInput, 'field password harus muncul pada penurunan role Pengelola AI');
+    await setInput(passwordInput, 'password-rahasia');
+    await submitFormContaining(passwordInput);
+
+    assert.equal(routerCalls.put.length, 1);
+    const [, payload] = routerCalls.put[0];
+    assert.equal(payload.role, 'operator');
+    assert.equal(payload.manage_ai, false);
+    assert.equal(payload.current_password, 'password-rahasia');
 });
 
 test('konfirmasi status memakai endpoint nonaktifkan dan delete memakai router.delete', async (t) => {

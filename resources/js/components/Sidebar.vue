@@ -63,10 +63,10 @@ const navigationGroups = computed<NavigationGroup[]>(() => {
             ],
         },
         { label: 'Pengaturan User', icon: null, items: [{ label: 'Pengaturan User', icon: 'user', href: '/settings/users' }] },
+        ...(props.auth.role === 'admin' ? [{ label: 'Riwayat Aktivitas', icon: null, items: [{ label: 'Riwayat Aktivitas', icon: 'clock', href: '/settings/activity-logs' }] }] : []),
         { label: 'Assistant', icon: null, items: [{ label: 'Assistant', icon: 'support', href: '/assistant' }] },
         ...(props.manageAi ? [{
             label: 'AI Settings', icon: 'shield', items: [
-                { label: 'Pengelola AI', icon: 'user', href: '/settings/ai/managers' },
                 { label: 'Provider Configuration', icon: 'cpu', href: '/settings/ai/providers' },
                 { label: 'Knowledge Documents', icon: 'document', href: '/settings/ai/knowledge-documents' },
             ],

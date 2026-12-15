@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Http\Requests\Auth\LoginRequest;
 use App\Http\Responses\Auth\LoginResponse as PrimeLoginResponse;
+use App\Services\Auth\ActivityLogService;
 use Closure;
 use Illuminate\Contracts\Auth\StatefulGuard;
 use Illuminate\Http\Request;
@@ -96,8 +97,21 @@ class FortifyServiceProvider extends ServiceProvider
                 );
 
                 if (! $authenticated) {
-                    $this->app->make(LoginRateLimiter::class)->increment($request);
+                    // Catat satu event login gagal anonim dengan teks tetap.
+                    // Tidak ada identifier akun, password, credential, atau
+                    // raw request yang direkam; rate limiter dan respons
+                    // existing tetap persis sama.
+                    try {
+                        // Jalur anonim eksplisit: actor selalu guest dengan
+                        // user_id/guest_session_id/snapshot null, tidak
+                        // pernah menyimpulkan identitas dari request.
+                        $this->app->make(ActivityLogService::class)->logAnonymousLoginFailure($request);
+                    } catch (\Throwable) {
+                        // Kegagalan penulisan log tidak boleh mengubah
+                        // respons login atau melewati throttle existing.
+                    }
 
+                    $this->app->make(LoginRateLimiter::class)->increment($request);
                     throw ValidationException::withMessages([
                         Fortify::username() => [trans('auth.failed')],
                     ]);

@@ -17,7 +17,6 @@ import type { ManagedUser, ManagedUsersProps, NotificationEndpoints, SharedProps
 // redirect validasi Inertia: index menggemakan target dari old input agar
 // dialog yang benar terbuka kembali; credential tidak pernah ikut di sini.
 type UsersPageProps = ManagedUsersProps & SharedProps & {
-    manageAi?: boolean;
     notificationEndpoints?: NotificationEndpoints | null;
     modalState?: { action: string | null; user_id: string | number | null };
     editingUser?: ManagedUser | null;
@@ -92,6 +91,7 @@ const headers = [
     { title: 'Username', key: 'username', sortable: false },
     { title: 'Role', key: 'role', sortable: false },
     { title: 'Status', key: 'is_active', sortable: false },
+    { title: 'Kelola AI', key: 'manage_ai', sortable: false },
     { title: 'Last Login', key: 'last_login_at', sortable: false },
     { title: 'Aksi', key: 'actions', sortable: false, align: 'end' as const },
 ];
@@ -118,6 +118,16 @@ const emptyText = computed(() => (isFilterActive.value
 
 function roleLabel(role: string): string {
     return role === 'admin' ? 'Admin' : 'Operator';
+}
+
+// Status Kelola AI bersifat informatif untuk seluruh Admin: kapabilitas
+// hanya berlaku bagi Admin, sedangkan Operator selalu tidak berlaku.
+function manageAiLabel(user: ManagedUser): string {
+    if (user.role !== 'admin') {
+        return 'Tidak berlaku';
+    }
+
+    return user.manage_ai ? 'Diizinkan' : 'Tidak diizinkan';
 }
 
 function formatLastLogin(value: string | null): string {
@@ -161,7 +171,7 @@ function normalizeErrors(raw: unknown): Record<string, string> {
 }
 
 function firstErrorMessage(errors: Record<string, string>, fallback: string): string {
-    return errors.user ?? errors.error ?? errors.message ?? fallback;
+    return errors.user ?? errors.session ?? errors.error ?? errors.message ?? fallback;
 }
 
 function csrfToken(): string {
@@ -773,7 +783,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <AppShell :auth="props.auth" :manage-ai="props.manageAi" :notification-endpoints="props.notificationEndpoints">
+    <AppShell :auth="props.auth" :manage-ai="props.canManageAi" :notification-endpoints="props.notificationEndpoints">
         <Head title="Pengaturan User PRIME" />
 
         <section class="mx-auto max-w-[1440px] space-y-6 text-sm" aria-labelledby="users-title">
@@ -869,6 +879,9 @@ onBeforeUnmount(() => {
                                 {{ item.is_active ? 'Aktif' : 'Nonaktif' }}
                             </VChip>
                         </template>
+                        <template #item.manage_ai="{ item }">
+                            <span>{{ manageAiLabel(item) }}</span>
+                        </template>
                         <template #item.last_login_at="{ item }">
                             {{ formatLastLogin(item.last_login_at) }}
                         </template>
@@ -921,6 +934,7 @@ onBeforeUnmount(() => {
                                 <div class="min-w-0">
                                     <h2 class="break-words text-base font-semibold text-on-surface">{{ user.name }}</h2>
                                     <p class="mt-1 text-sm text-medium-emphasis">@{{ user.username }}</p>
+                                    <p class="mt-1 text-sm text-medium-emphasis">Kelola AI: {{ manageAiLabel(user) }}</p>
                                     <p class="mt-1 text-sm text-medium-emphasis">Last Login: {{ formatLastLogin(user.last_login_at) }}</p>
                                 </div>
                                 <div class="flex shrink-0 flex-wrap justify-end gap-1">
@@ -970,6 +984,7 @@ onBeforeUnmount(() => {
             :errors="formErrors"
             :submitting="formSubmitting"
             :summary-error="formSummaryError"
+            :can-manage-ai="props.canManageAi"
             @update:model-value="!$event && closeForm()"
             @save="handleFormSave"
         />

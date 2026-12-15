@@ -38,6 +38,7 @@ export interface ManagedUser {
     username: string;
     role: string;
     is_active: boolean;
+    manage_ai: boolean;
     last_login_at: string | null;
 }
 
@@ -64,6 +65,96 @@ export interface ManagedUsersProps extends PageProps {
     users: ManagedUserPaginator;
     filters: ManagedUserFilters;
     loadingError: string | null;
+    canManageAi: boolean;
+}
+
+/** Hasil aktivitas dari mapping eksplisit backend berdasarkan pasangan modul dan aksi. */
+export type ActivityOutcome = 'success' | 'failed' | 'denied' | 'unknown';
+
+/** Identitas aktor dinyatakan sebagai akun terkini, bukan snapshot historis. */
+export interface ActivityActor {
+    type: 'user' | 'guest' | 'system';
+    name: string;
+    role_label: string | null;
+    identity_kind: 'current_account' | 'deleted_account' | 'unauthenticated' | 'guest' | 'system';
+}
+
+/** Ringkasan satu baris daftar; detail before/after tidak ikut di daftar. */
+export interface ActivitySummary {
+    id: number;
+    occurred_at: string | null;
+    actor: ActivityActor;
+    affected: {
+        type: 'user';
+        id: number;
+        name: string;
+        role_label: string | null;
+        identity_kind: 'current_account' | 'deleted_account';
+    } | null;
+    module: { code: string; label: string };
+    action: { code: string; label: string };
+    outcome: ActivityOutcome;
+}
+
+/** Satu perubahan field pada detail; nilai selalu skalar agar tidak menampilkan JSON mentah. */
+export interface ActivityChange {
+    field: string;
+    label: string;
+    before: string | number | boolean | null;
+    after: string | number | boolean | null;
+}
+
+/** Detail aktivitas yang dimuat terpisah saat dialog dibuka. */
+export interface ActivityDetail extends ActivitySummary {
+    description: string | null;
+    changes: ActivityChange[];
+}
+
+/** Paginator Laravel khusus Riwayat Aktivitas dengan ukuran halaman tetap 25. */
+export interface ActivityPage {
+    data: ActivitySummary[];
+    current_page: number;
+    last_page: number;
+    per_page: 25;
+    total: number;
+    from: number | null;
+    to: number | null;
+}
+
+export type ActivityPeriod = 'today' | 'custom';
+
+/**
+ * Filter Riwayat Aktivitas. user_id kosong berarti semua pengguna, nilai desimal
+ * adalah ID akun existing, sedangkan 'deleted', 'guest', dan 'system' adalah
+ * kategori aktor khusus yang diterjemahkan backend.
+ */
+export interface ActivityFilters {
+    period: ActivityPeriod;
+    date_from: string;
+    date_to: string;
+    user_id: string;
+    module: string;
+    outcome: string;
+    search: string;
+}
+
+export interface ActivityFilterOption {
+    title: string;
+    value: string;
+}
+
+export interface ActivityFilterOptions {
+    users: ActivityFilterOption[];
+    modules: ActivityFilterOption[];
+}
+
+/** Kontrak props halaman Riwayat Aktivitas Vue/Inertia. */
+export interface ActivityLogsProps extends PageProps {
+    activities: ActivityPage;
+    filters: ActivityFilters;
+    filterOptions: ActivityFilterOptions;
+    /** Zona waktu bisnis tampilan aktivitas (IANA); backend selalu mengirimnya dan frontend tidak menebak zona browser. */
+    activityTimeZone: string;
 }
 
 export interface DashboardDateRange {

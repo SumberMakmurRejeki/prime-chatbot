@@ -8,7 +8,9 @@ use App\Services\AI\DocumentIngestion\DocumentMetadata;
 use App\Services\AI\DocumentIngestion\PdfIngestionException;
 use App\Services\AI\DocumentIngestion\PdfIngestionService;
 use App\Services\AI\VectorStore\VectorStore;
+use App\Services\Auth\ActivityLogService;
 use DomainException;
+use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -32,6 +34,7 @@ final class KnowledgeDocumentService
         private readonly DocumentEmbeddingIndexingService $indexing,
         private readonly EmbeddingRevisionResolver $revisions,
         private readonly VectorStore $vectorStore,
+        private readonly ?ActivityLogService $activityLog = null,
     ) {}
 
     /**
@@ -191,6 +194,40 @@ final class KnowledgeDocumentService
             $this->vectorStore->setRetrievalActive($space, $document->document_code, $document->version, true);
 
             $document->forceFill(['is_published' => true, 'published_at' => now(), 'published_by' => $publisherId])->save();
+
+            // Activity Log publikasi SOP ditulis di dalam transaksi yang
+            // sama setelah save: atomik dengan publikasi (rollback ikut
+            // membuang log; commit menyimpan keduanya tepat satu kali) dan
+            // langsung terlihat oleh pembaca di dalam transaksi. Logger
+            // diselesaikan dari container agar konstruksi manual lama yang
+            // tanpa ActivityLogService tetap kompatibel.
+            $activityLog = $this->activityLog ?? app(ActivityLogService::class);
+            // Request HTTP dipakai apa adanya; pada konteks non-HTTP
+            // (job/console/test langsung) dibuat request baru dengan
+            // session kosong yang valid agar logger tidak gagal hanya
+            // karena session store tidak terpasang pada request capture.
+            $logRequest = app()->bound('request') && request() instanceof Request
+                ? request()
+                : Request::create('/', 'GET');
+            if (! $logRequest->hasSession()) {
+                $logRequest->setLaravelSession(app('session.store'));
+            }
+
+            $activityLog->log(
+                request: $logRequest,
+                moduleName: 'knowledge_document_publication',
+                action: 'publish',
+                description: 'Dokumen SOP berhasil dipublikasikan.',
+                tableName: 'knowledge_documents',
+                recordId: $document->id,
+                newValues: [
+                    'document_code' => $document->document_code,
+                    'version' => $document->version,
+                    'status' => $document->status,
+                    'is_published' => true,
+                    'published_by' => $publisherId,
+                ],
+            );
 
             return $document;
         });

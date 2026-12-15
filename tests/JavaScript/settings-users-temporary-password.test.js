@@ -28,17 +28,14 @@ import { mountUsersPageForTests, flush, managedUser } from './settings-users-vue
  * Mengembalikan helper yang sama seperti fixture legacy.
  */
 async function openCreateAndSubmit(mounted) {
-    const { root, buttonWithLabel, inputWithLabel, setInput, submitFormContaining } = mounted;
+    const { buttonWithLabel, inputWithLabel, setInput, selectWithLabel, setSelect, submitFormContaining } = mounted;
     buttonWithLabel('Tambah User').click();
     await flush();
 
     const nameInput = inputWithLabel('Nama');
     await setInput(nameInput, 'Budi');
     await setInput(inputWithLabel('Username'), 'budi');
-    const roleSelect = root.querySelector('select[aria-label="Role"]');
-    roleSelect.value = 'operator';
-    roleSelect.selectedIndex = [...roleSelect.options].findIndex((option) => option.value === 'operator');
-    roleSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await setSelect(selectWithLabel('Role', { inDialog: true }), 'operator');
     await flush();
 
     await submitFormContaining(nameInput);
@@ -89,16 +86,13 @@ test('submit ganda selama request berjalan hanya mengirim satu request', async (
         },
     });
 
-    const { root, buttonWithLabel, inputWithLabel, setInput, submitFormContaining } = mounted;
+    const { root, buttonWithLabel, inputWithLabel, setInput, selectWithLabel, setSelect, submitFormContaining } = mounted;
     buttonWithLabel('Tambah User').click();
     await flush();
     const nameInput = inputWithLabel('Nama');
     await setInput(nameInput, 'Budi');
     await setInput(inputWithLabel('Username'), 'budi');
-    const roleSelect = root.querySelector('select[aria-label="Role"]');
-    roleSelect.value = 'operator';
-    roleSelect.selectedIndex = [...roleSelect.options].findIndex((option) => option.value === 'operator');
-    roleSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await setSelect(selectWithLabel('Role', { inDialog: true }), 'operator');
     await flush();
 
     await submitFormContaining(nameInput);

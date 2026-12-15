@@ -68,6 +68,15 @@
                 : []),
             ...($role === 'admin'
                 ? [[
+                    'label' => 'Riwayat Aktivitas',
+                    'open' => false,
+                    'items' => [
+                        ['label' => 'Riwayat Aktivitas', 'icon' => 'clock', 'route' => 'settings-activity-logs.index', 'routePatterns' => ['settings-activity-logs.*']],
+                    ],
+                ]]
+                : []),
+            ...($role === 'admin'
+                ? [[
                     'label' => 'Assistant',
                     'icon' => 'support',
                     'open' => false,
@@ -82,9 +91,8 @@
         $menuGroups[] = [
             'label' => 'AI Settings',
             'icon' => 'shield-check',
-            'open' => request()->routeIs('settings-ai-managers.*', 'settings-ai-providers.*', 'knowledge-documents.*'),
+            'open' => request()->routeIs('settings-ai-providers.*', 'knowledge-documents.*'),
             'items' => [
-                ['label' => 'Pengelola AI', 'icon' => 'user-circle', 'route' => 'settings-ai-managers.index', 'routePatterns' => ['settings-ai-managers.*']],
                 ['label' => 'Provider Configuration', 'icon' => 'cpu', 'route' => 'settings-ai-providers.index', 'routePatterns' => ['settings-ai-providers.*']],
                 ['label' => 'Knowledge Documents', 'icon' => 'document-text', 'route' => 'knowledge-documents.index', 'routePatterns' => ['knowledge-documents.*']],
             ],
