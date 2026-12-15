@@ -67,13 +67,10 @@ class AiManagerTest extends TestCase
         $this->actingAsPrime($this->admin)->delete('/settings/ai/managers/'.$this->manager->id, ['current_password' => 'password'])->assertForbidden();
         $this->assertFalse($this->operator->fresh()->manage_ai);
         $this->assertTrue($this->manager->fresh()->manage_ai);
-        $managerPage = $this->actingAsPrime($this->manager)->get('/settings/ai/managers');
-        $managerPage->assertOk()
-            ->assertSee('Pengelola AI')
-            ->assertSee('Tambah Pengelola')
-            ->assertSee('Admin aktif')
-            ->assertSee('Password Anda saat ini')
-            ->assertSee('Cabut Akses AI');
+        // Jalur lama khusus Pengelola AI kini diarahkan ke halaman
+        // Pengaturan User; pengelolaan kapabilitas hidup di sana.
+        $this->actingAsPrime($this->manager)->get('/settings/ai/managers')
+            ->assertRedirect(route('settings-users.index'));
         $this->actingAsPrime($this->manager)->get('/dashboard')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
             ->component('Dashboard')
             ->where('manageAi', true));
@@ -242,6 +239,285 @@ class AiManagerTest extends TestCase
         ])->assertRedirect();
 
         $this->assertSame('Manager display name updated', $this->manager->fresh()->name);
+    }
+
+    public function test_user_setting_lists_ai_status_and_manager_flag_for_every_admin(): void
+    {
+        // Urutan daftar per nama: manager, operator, ordinary-admin
+        // (orderBy name pada controller).
+        $this->actingAsPrime($this->admin)->get('/settings/users')
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Settings/Users/Index')
+                // Admin biasa tetap melihat status Kelola AI seluruh
+                // akun tanpa memperoleh hak mengubahnya.
+                ->where('canManageAi', false)
+                ->where('users.data.0.username', 'manager')
+                ->where('users.data.0.manage_ai', true)
+                ->where('users.data.1.username', 'operator')
+                ->where('users.data.1.manage_ai', false)
+                ->where('users.data.2.username', 'ordinary-admin')
+                ->where('users.data.2.manage_ai', false));
+
+        $this->actingAsPrime($this->manager)->get('/settings/users')
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Settings/Users/Index')
+                ->where('canManageAi', true));
+    }
+
+    public function test_demoting_manager_without_manage_ai_field_still_requires_manager_permission_and_password(): void
+    {
+        $other = $this->makeUser('demote-target', 'admin', true, true);
+
+        // Arrange: revoke tersirat melalui penurunan role tanpa mengirim
+        // field manage_ai sama sekali; Admin biasa tetap tidak boleh.
+        $this->actingAsPrime($this->admin)->put('/settings/users/'.$other->id, [
+            'name' => 'demote-target', 'username' => 'demote-target', 'role' => 'operator', 'is_active' => 1,
+        ])->assertSessionHasErrors('manage_ai');
+        $this->actingAsPrime($this->manager)->put('/settings/users/'.$other->id, [
+            'name' => 'demote-target', 'username' => 'demote-target', 'role' => 'operator', 'is_active' => 1,
+        ])->assertSessionHasErrors('current_password');
+        $this->actingAsPrime($this->manager)->put('/settings/users/'.$other->id, [
+            'name' => 'demote-target', 'username' => 'demote-target', 'role' => 'operator', 'is_active' => 1,
+            'current_password' => 'wrong',
+        ])->assertSessionHasErrors('current_password');
+
+        // Assert: tidak ada penurunan role, revoke, maupun audit revoke.
+        $fresh = $other->fresh();
+        $this->assertSame('admin', $fresh->role);
+        $this->assertTrue($fresh->manage_ai);
+        $this->assertDatabaseMissing('user_activity_logs', ['module_name' => 'ai_manager', 'action' => 'revoke']);
+    }
+
+    public function test_ordinary_admin_cannot_explicitly_change_ai_capability_for_self_or_others(): void
+    {
+        $target = $this->makeUser('cap-target', 'admin');
+
+        // Arrange: Admin biasa mengirim perubahan kapabilitas eksplisit
+        // kepada dirinya sendiri maupun Admin lain.
+        $this->actingAsPrime($this->admin)->put('/settings/users/'.$this->admin->id, [
+            'name' => 'ordinary-admin', 'username' => 'ordinary-admin', 'role' => 'admin', 'is_active' => 1,
+            'manage_ai' => true, 'current_password' => 'password',
+        ])->assertSessionHasErrors('manage_ai');
+        $this->actingAsPrime($this->admin)->put('/settings/users/'.$target->id, [
+            'name' => 'Renamed Target', 'username' => 'cap-target', 'role' => 'admin', 'is_active' => 1,
+            'manage_ai' => true, 'current_password' => 'password',
+        ])->assertSessionHasErrors('manage_ai');
+
+        // Assert: penolakan tidak menulis perubahan akun maupun audit grant.
+        $this->assertFalse($this->admin->fresh()->manage_ai);
+        $this->assertFalse($target->fresh()->manage_ai);
+        $this->assertSame('cap-target', $target->fresh()->name);
+        $this->assertDatabaseMissing('user_activity_logs', ['module_name' => 'ai_manager', 'action' => 'grant']);
+    }
+
+    public function test_user_setting_omitting_manage_ai_or_sending_unchanged_value_needs_no_reauthentication(): void
+    {
+        $target = $this->makeUser('plain-target', 'admin');
+
+        // Arrange: edit akun tanpa field manage_ai sama sekali (jalur
+        // payload lama) dan edit dengan nilai yang tidak berubah.
+        $this->actingAsPrime($this->admin)->put('/settings/users/'.$target->id, [
+            'name' => 'Plain Renamed', 'username' => 'plain-target', 'role' => 'admin', 'is_active' => 1,
+        ])->assertRedirect('/settings/users');
+        $this->actingAsPrime($this->admin)->put('/settings/users/'.$target->id, [
+            'name' => 'Plain Renamed Again', 'username' => 'plain-target', 'role' => 'admin', 'is_active' => 1,
+            'manage_ai' => false,
+        ])->assertRedirect('/settings/users');
+
+        // Assert: akun berubah normal dan tidak ada audit grant/revoke.
+        $this->assertSame('Plain Renamed Again', $target->fresh()->name);
+        $this->assertFalse($target->fresh()->manage_ai);
+        $this->assertDatabaseMissing('user_activity_logs', ['module_name' => 'ai_manager', 'action' => 'grant']);
+        $this->assertDatabaseMissing('user_activity_logs', ['module_name' => 'ai_manager', 'action' => 'revoke']);
+    }
+
+    public function test_manager_grant_via_user_setting_requires_password_and_is_atomic_with_account_change(): void
+    {
+        $target = $this->makeUser('grant-target', 'admin');
+        $this->insertSessions($target, ['grant-s1']);
+
+        $base = [
+            'username' => 'grant-target', 'role' => 'admin', 'is_active' => 1,
+            'manage_ai' => true,
+        ];
+
+        // Arrange: password hilang dan password salah harus menolak grant
+        // sekaligus membatalkan perubahan nama yang menyertainya.
+        $this->actingAsPrime($this->manager)->put('/settings/users/'.$target->id, [
+            ...$base, 'name' => 'Should Not Persist',
+        ])->assertSessionHasErrors('current_password');
+        $this->actingAsPrime($this->manager)->put('/settings/users/'.$target->id, [
+            ...$base, 'name' => 'Should Not Persist', 'current_password' => 'wrong',
+        ])->assertSessionHasErrors('current_password');
+        $this->assertSame('grant-target', $target->fresh()->name);
+        $this->assertFalse($target->fresh()->manage_ai);
+        $this->assertDatabaseHas('sessions', ['id' => 'grant-s1']);
+
+        // Act: grant dengan password benar bersamaan perubahan nama.
+        $this->actingAsPrime($this->manager)->put('/settings/users/'.$target->id, [
+            ...$base, 'name' => 'Grant Renamed', 'current_password' => 'password',
+        ])->assertRedirect('/settings/users')
+            ->assertSessionHas('flash_success', 'Data user berhasil diperbarui.');
+
+        // Assert: akun dan kapabilitas berubah bersama-sama, session lama
+        // target dicabut, dan hanya satu audit grant yang tertulis.
+        $fresh = $target->fresh();
+        $this->assertSame('Grant Renamed', $fresh->name);
+        $this->assertTrue($fresh->manage_ai);
+        $this->assertDatabaseMissing('sessions', ['user_id' => $target->id]);
+        $this->assertSame(1, DB::table('user_activity_logs')
+            ->where('module_name', 'ai_manager')->where('action', 'grant')->count());
+        $this->assertSame(1, DB::table('user_activity_logs')
+            ->where('module_name', 'pengaturan_user')->where('action', 'update')->count());
+    }
+
+    public function test_manager_revoke_via_user_setting_revokes_sessions_and_keeps_single_audit(): void
+    {
+        $other = $this->makeUser('second-manager', 'admin', true, true);
+        $this->insertSessions($other, ['revoke-s1']);
+
+        $this->actingAsPrime($this->manager)->put('/settings/users/'.$other->id, [
+            'name' => 'second-manager', 'username' => 'second-manager', 'role' => 'admin', 'is_active' => 1,
+            'manage_ai' => false, 'current_password' => 'password',
+        ])->assertRedirect('/settings/users');
+
+        $this->assertFalse($other->fresh()->manage_ai);
+        $this->assertDatabaseMissing('sessions', ['user_id' => $other->id]);
+        $this->assertSame(1, DB::table('user_activity_logs')
+            ->where('module_name', 'ai_manager')->where('action', 'revoke')->where('record_id', $other->id)->count());
+        $this->assertTrue($this->manager->fresh()->manage_ai);
+    }
+
+    public function test_last_ai_manager_cannot_be_disabled_through_user_setting(): void
+    {
+        // Arrange: satu-satunya Pengelola AI aktif mencoba menonaktifkan
+        // dirinya melalui Pengaturan User dengan revoke eksplisit.
+        $this->actingAsPrime($this->manager)->put('/settings/users/'.$this->manager->id, [
+            'name' => 'manager', 'username' => 'manager', 'role' => 'admin', 'is_active' => 0,
+            'manage_ai' => false, 'current_password' => 'password',
+        ])->assertSessionHasErrors('user');
+
+        // Assert: seluruh perubahan dibatalkan (atomic rollback), akun
+        // tetap aktif dan tetap menjadi Pengelola AI terakhir.
+        $fresh = $this->manager->fresh();
+        $this->assertTrue($fresh->is_active);
+        $this->assertTrue($fresh->manage_ai);
+        $this->assertDatabaseMissing('user_activity_logs', ['module_name' => 'ai_manager', 'action' => 'revoke']);
+    }
+
+    public function test_operator_never_gains_ai_capability_through_user_setting(): void
+    {
+        // Arrange: Pengelola AI meminta grant kepada Operator melalui
+        // Pengaturan User yang diikuti role yang tetap Operator.
+        $this->actingAsPrime($this->manager)->put('/settings/users/'.$this->operator->id, [
+            'name' => 'operator', 'username' => 'operator', 'role' => 'operator', 'is_active' => 1,
+            'manage_ai' => true, 'current_password' => 'password',
+        ])->assertSessionHasErrors('manage_ai');
+
+        $this->assertFalse($this->operator->fresh()->manage_ai);
+        $this->assertDatabaseMissing('user_activity_logs', ['module_name' => 'ai_manager', 'action' => 'grant']);
+    }
+
+    public function test_demoted_manager_loses_ai_capability_with_existing_lifecycle_guards(): void
+    {
+        $other = $this->makeUser('remaining-manager', 'admin', true, true);
+
+        // Arrange: Pengelola AI lain tetap ada, sehingga penurunan role
+        // Pengelola AI ini tidak melanggar perlindungan terakhir.
+        $this->actingAsPrime($this->manager)->put('/settings/users/'.$other->id, [
+            'name' => 'remaining-manager', 'username' => 'remaining-manager', 'role' => 'operator', 'is_active' => 1,
+            'manage_ai' => false, 'current_password' => 'password',
+        ])->assertRedirect('/settings/users');
+
+        $fresh = $other->fresh();
+        $this->assertSame('operator', $fresh->role);
+        $this->assertFalse($fresh->manage_ai);
+        $this->assertFalse($fresh->can('manage_ai'));
+        $this->assertSame(1, DB::table('user_activity_logs')
+            ->where('module_name', 'ai_manager')->where('action', 'revoke')->where('record_id', $other->id)->count());
+    }
+
+    public function test_ordinary_admin_cannot_revoke_manager_through_user_setting(): void
+    {
+        $other = $this->makeUser('protected-manager', 'admin', true, true);
+
+        // Arrange: Admin biasa mencoba revoke eksplisit dengan maupun
+        // tanpa password; keduanya harus ditolak tanpa perubahan.
+        $this->actingAsPrime($this->admin)->put('/settings/users/'.$other->id, [
+            'name' => 'protected-manager', 'username' => 'protected-manager', 'role' => 'admin', 'is_active' => 1,
+            'manage_ai' => false, 'current_password' => 'password',
+        ])->assertSessionHasErrors('manage_ai');
+        $this->actingAsPrime($this->admin)->put('/settings/users/'.$other->id, [
+            'name' => 'protected-manager', 'username' => 'protected-manager', 'role' => 'admin', 'is_active' => 1,
+            'manage_ai' => false,
+        ])->assertSessionHasErrors('manage_ai');
+
+        // Assert: kapabilitas dan audit revoke tidak berubah.
+        $this->assertTrue($other->fresh()->manage_ai);
+        $this->assertDatabaseMissing('user_activity_logs', ['module_name' => 'ai_manager', 'action' => 'revoke']);
+    }
+
+    public function test_grant_bundled_with_deactivation_rolls_back_through_user_setting(): void
+    {
+        $target = $this->makeUser('grant-deactivate-target', 'admin');
+
+        // Arrange: grant disatukan dengan penonaktifan target; service
+        // grant menolak Admin nonaktif sehingga perubahan dibatalkan.
+        $this->actingAsPrime($this->manager)->put('/settings/users/'.$target->id, [
+            'name' => 'grant-deactivate-target', 'username' => 'grant-deactivate-target', 'role' => 'admin', 'is_active' => 0,
+            'manage_ai' => true, 'current_password' => 'password',
+        ])->assertSessionHasErrors('user');
+
+        // Assert: rollback penuh — tetap aktif, tanpa kapabilitas, tanpa audit.
+        $fresh = $target->fresh();
+        $this->assertTrue($fresh->is_active);
+        $this->assertFalse($fresh->manage_ai);
+        $this->assertDatabaseMissing('user_activity_logs', ['module_name' => 'ai_manager', 'action' => 'grant']);
+    }
+
+    public function test_self_revoke_through_user_setting_logs_out_but_name_only_edit_keeps_session(): void
+    {
+        $other = $this->makeUser('remaining-manager-2', 'admin', true, true);
+
+        // Arrange: edit nama sendiri tanpa perubahan kapabilitas tidak
+        // boleh mengakhiri sesi Pengelola AI.
+        $this->actingAsPrime($this->manager)->put('/settings/users/'.$this->manager->id, [
+            'name' => 'Manager Renamed', 'username' => 'manager', 'role' => 'admin', 'is_active' => 1,
+        ])->assertRedirect('/settings/users');
+        $this->assertAuthenticatedAs($this->manager);
+
+        // Act: revoke diri sendiri melalui Pengaturan User.
+        $this->actingAsPrime($this->manager)->put('/settings/users/'.$this->manager->id, [
+            'name' => 'Manager Renamed', 'username' => 'manager', 'role' => 'admin', 'is_active' => 1,
+            'manage_ai' => false, 'current_password' => 'password',
+        ])->assertRedirect(route('login'));
+
+        // Assert: sesi berakhir, kapabilitas hilang, Pengelola AI lain utuh.
+        $this->assertGuest();
+        $this->assertFalse($this->manager->fresh()->manage_ai);
+        $this->assertTrue($other->fresh()->manage_ai);
+        $this->assertDatabaseHas('user_activity_logs', ['module_name' => 'ai_manager', 'action' => 'revoke', 'record_id' => $this->manager->id]);
+    }
+
+    public function test_array_session_driver_grant_through_user_setting_rolls_back(): void
+    {
+        $target = $this->makeUser('array-driver-target', 'admin');
+        config(['session.driver' => 'array']);
+        app('session')->forgetDrivers();
+
+        // Arrange: driver session bukan database membuat jalur kapabilitas
+        // fail-closed; perubahan nama yang menyertai ikut dibatalkan.
+        $this->actingAsPrime($this->manager)->put('/settings/users/'.$target->id, [
+            'name' => 'Should Not Persist', 'username' => 'array-driver-target', 'role' => 'admin', 'is_active' => 1,
+            'manage_ai' => true, 'current_password' => 'password',
+        ])->assertSessionHasErrors('session');
+
+        $fresh = $target->fresh();
+        $this->assertSame('array-driver-target', $fresh->name);
+        $this->assertFalse($fresh->manage_ai);
+        $this->assertDatabaseMissing('user_activity_logs', ['module_name' => 'ai_manager', 'action' => 'grant']);
     }
 
     public function test_recovery_command_validates_identifier_target_and_confirmation_then_grants_and_revokes_sessions(): void

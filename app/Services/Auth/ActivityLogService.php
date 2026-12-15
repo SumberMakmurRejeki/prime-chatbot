@@ -44,6 +44,7 @@ class ActivityLogService
         'created',
         'credential_configured',
         'description',
+        'document_code',
         'display_name',
         'downtime_minutes',
         'driver',
@@ -72,6 +73,7 @@ class ActivityLogService
         'preset_name',
         'previous_known_good_revision_id',
         'provider_id',
+        'published_by',
         'purpose',
         'qr_code_path',
         'removed',
@@ -91,6 +93,7 @@ class ActivityLogService
         'tested_at',
         'unchanged',
         'username',
+        'version',
         'weekly_days',
         'generate_until',
     ];
@@ -183,6 +186,37 @@ class ActivityLogService
             'new_values' => $this->sanitizeMetadata($newValues),
             'ip_address' => $request->ip(),
             'user_agent' => $this->sanitizeShortText($request->userAgent(), self::MAX_USER_AGENT_LENGTH),
+            'created_at' => now(),
+        ]);
+    }
+
+    /**
+     * Catat percobaan login gagal sebagai event anonim yang eksplisit.
+     *
+     * Berbeda dari log() generik, method ini tidak pernah menyimpulkan aktor
+     * dari request: actor_type selalu guest, user_id/guest_session_id/
+     * actor_name_snapshot selalu null, dan description selalu teks tetap.
+     * Dengan demikian tidak ada identifier akun, nama tamu, credential, atau
+     * raw request yang tercatat, meskipun sesi tamu PRIME sedang aktif.
+     * IP dan user-agent sengaja tidak disimpan sama sekali: keduanya berasal
+     * dari request dan user-agent jahat dapat membawa secret/token.
+     */
+    public function logAnonymousLoginFailure(Request $request): void
+    {
+        UserActivityLog::query()->create([
+            'user_id' => null,
+            'guest_session_id' => null,
+            'actor_type' => 'guest',
+            'actor_name_snapshot' => null,
+            'module_name' => 'auth',
+            'action' => 'login_failed',
+            'table_name' => null,
+            'record_id' => null,
+            'description' => $this->sanitizeDescription('Percobaan masuk gagal.'),
+            'old_values' => null,
+            'new_values' => null,
+            'ip_address' => null,
+            'user_agent' => null,
             'created_at' => now(),
         ]);
     }

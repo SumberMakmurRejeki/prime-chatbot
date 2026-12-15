@@ -1,17 +1,22 @@
 <script setup lang="ts">
-import { reactive, watch } from 'vue';
+import { computed, reactive, shallowRef, watch } from 'vue';
 import type { ManagedUser } from '../../../types';
 
 /**
  * Payload form pengguna sesuai FormRequest existing.
  * `is_active` dikirim sebagai boolean agar cocok dengan rule `boolean`
- * dan normalisasi server; tidak ada field password pada kontrak create.
+ * dan normalisasi server; tidak ada field password akun target pada
+ * kontrak create. `manage_ai` dan `current_password` hanya disertakan
+ * pada mode edit ketika kapabilitas benar-benar berubah, sehingga
+ * pengiriman tanpa perubahan tidak menuntut re-autentikasi.
  */
 export interface UserFormPayload {
     name: string;
     username: string;
     role: string;
     is_active: boolean;
+    manage_ai?: boolean;
+    current_password?: string;
 }
 
 const props = withDefaults(defineProps<{
@@ -21,8 +26,10 @@ const props = withDefaults(defineProps<{
     errors: Record<string, string>;
     submitting: boolean;
     summaryError: string | null;
+    canManageAi?: boolean;
 }>(), {
     user: null,
+    canManageAi: false,
 });
 
 const emit = defineEmits<{
@@ -49,6 +56,26 @@ const form = reactive<UserFormPayload>({
     is_active: true,
 });
 
+// Kapabilitas AI hanya relevan pada mode edit untuk target Admin; nilai
+// awal disimpan terpisah agar perubahan checkbox dapat dibandingkan
+// dengan status yang sedang berlaku sebelum Simpan ditekan.
+const manageAi = shallowRef(false);
+const initialManageAi = shallowRef(false);
+const currentPassword = shallowRef('');
+
+const canChangeManageAi = computed(() => props.mode === 'edit'
+    && Boolean(props.canManageAi)
+    && form.role === 'admin');
+
+// Nilai efektif hasil form untuk perbandingan checkbox: role Operator
+// selalu menyelesaikan kapabilitas menjadi false, mengikuti resolver
+// backend, sehingga penurunan role Pengelola AI ikut memunculkan field
+// password autentikasi.
+const resolvedManageAi = computed(() => (form.role === 'admin' ? manageAi.value : false));
+const resolvedManageAiChanged = computed(() => props.mode === 'edit'
+    && resolvedManageAi.value !== initialManageAi.value);
+const showResolvedCurrentPassword = computed(() => resolvedManageAiChanged.value && Boolean(props.canManageAi));
+
 watch(() => props.modelValue, (isOpen) => {
     if (!isOpen) {
         return;
@@ -58,13 +85,30 @@ watch(() => props.modelValue, (isOpen) => {
     form.username = props.mode === 'edit' ? props.user?.username ?? '' : '';
     form.role = props.mode === 'edit' ? props.user?.role ?? '' : '';
     form.is_active = props.mode === 'edit' ? props.user?.is_active ?? true : true;
+
+    const initial = props.mode === 'edit' && props.user?.role === 'admin'
+        ? Boolean(props.user?.manage_ai)
+        : false;
+    initialManageAi.value = initial;
+    manageAi.value = initial;
+    currentPassword.value = '';
 }, { immediate: true });
+
+// Operator tidak pernah memiliki kapabilitas AI, sehingga perpindahan
+// role ke Operator membatalkan centang agar tidak ada permintaan grant
+// yang terbentuk dari dialog.
+watch(() => form.role, (role) => {
+    if (role !== 'admin') {
+        manageAi.value = false;
+    }
+});
 
 function close(): void {
     if (props.submitting) {
         return;
     }
 
+    currentPassword.value = '';
     emit('update:modelValue', false);
 }
 
@@ -82,12 +126,25 @@ function submit(): void {
         return;
     }
 
-    emit('save', {
+    const payload: UserFormPayload = {
         name: form.name.trim(),
         username: form.username.trim().toLowerCase(),
         role: form.role,
         is_active: form.is_active,
-    });
+    };
+
+    // Field kapabilitas dan password autentikasi hanya dikirim ketika
+    // kapabilitas efektif hasil form berubah; tanpa perubahan keduanya
+    // diabaikan sepenuhnya agar backend memperlakukannya sebagai bukan
+    // permintaan perubahan. Password lokal dikosongkan segera setelah
+    // payload diserahkan ke parent.
+    if (resolvedManageAiChanged.value) {
+        payload.manage_ai = resolvedManageAi.value;
+        payload.current_password = currentPassword.value;
+    }
+
+    emit('save', payload);
+    currentPassword.value = '';
 }
 
 function fieldError(field: string): string[] {
@@ -159,6 +216,34 @@ function fieldError(field: string): string[] {
                             :disabled="props.submitting"
                         />
                     </div>
+
+                    <template v-if="props.mode === 'edit'">
+                        <div class="space-y-1">
+                            <p class="text-sm font-medium text-on-surface">
+                                Hak akses tambahan
+                            </p>
+                            <VCheckbox
+                                v-model="manageAi"
+                                label="Izinkan mengelola AI"
+                                :disabled="props.submitting || !canChangeManageAi"
+                                hide-details
+                            />
+                            <p class="text-sm text-medium-emphasis">
+                                Mengizinkan pengguna mengatur provider AI, dokumen knowledge dan hak pengelolaan AI sesuai permission yang berlaku.
+                            </p>
+                        </div>
+
+                        <VTextField
+                            v-if="showResolvedCurrentPassword"
+                            v-model="currentPassword"
+                            label="Password saat ini"
+                            type="password"
+                            autocomplete="current-password"
+                            required
+                            :error-messages="fieldError('current_password')"
+                            :disabled="props.submitting"
+                        />
+                    </template>
                 </VCardText>
 
                 <VCardActions>

@@ -29,6 +29,7 @@ use App\Http\Controllers\PM\PmExecutorController;
 use App\Http\Controllers\PM\PmReviewController;
 use App\Http\Controllers\Report\ReportBreakdownController;
 use App\Http\Controllers\Report\ReportPmController;
+use App\Http\Controllers\Settings\ActivityLogController;
 use App\Http\Controllers\Settings\AiManagerController;
 use App\Http\Controllers\Settings\AiProviderConfigurationController;
 use App\Http\Controllers\Settings\UserSettingController;
@@ -250,7 +251,7 @@ Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): 
         Route::delete('/{configuration}', [AiProviderConfigurationController::class, 'destroy'])->name('settings-ai-providers.destroy');
     });
     Route::middleware(['prime.role:admin', 'can:manage_ai'])->prefix('/settings/ai/managers')->group(function (): void {
-        Route::get('/', [AiManagerController::class, 'index'])->name('settings-ai-managers.index');
+        Route::get('/', fn () => redirect()->route('settings-users.index'))->name('settings-ai-managers.index');
         Route::post('/', [AiManagerController::class, 'grant'])->name('settings-ai-managers.grant');
         Route::delete('/{userId}', [AiManagerController::class, 'revoke'])->name('settings-ai-managers.revoke');
     });
@@ -293,6 +294,18 @@ Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): 
         Route::patch('/{userId}/aktifkan', [UserSettingController::class, 'activate'])->name('settings-users.activate');
         Route::delete('/{userId}', [UserSettingController::class, 'destroy'])->name('settings-users.destroy');
     });
+
+    Route::middleware(['prime.role:admin', HandleInertiaRequests::class])->prefix('/settings/activity-logs')->group(function (): void {
+        Route::get('/', [ActivityLogController::class, 'index'])->name('settings-activity-logs.index');
+    });
+
+    // Detail JSON berada di luar `prime.role:admin` (middleware tersebut
+    // selalu redirect HTML) agar pemanggil fetch menerima 403/404 generik
+    // tanpa data; otorisasi Admin ditegakkan controller dengan audit
+    // access_denied yang sama. Tetap di dalam grup `prime.auth` existing.
+    Route::get('/settings/activity-logs/{activityLog}', [ActivityLogController::class, 'show'])
+        ->name('settings-activity-logs.show')
+        ->whereNumber('activityLog');
 
     Route::middleware('prime.role:admin,operator')->group(function (): void {
         Route::get('/calendar', [CalendarController::class, 'index'])->name('calendar.index');

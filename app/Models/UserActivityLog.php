@@ -2,13 +2,15 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Prunable;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class UserActivityLog extends Model
 {
-    use HasFactory;
+    use HasFactory, Prunable;
 
     public $timestamps = false;
 
@@ -413,6 +415,19 @@ class UserActivityLog extends Model
             'ip_address' => $this->ip_address,
             'created_at' => $this->created_at?->toISOString(),
         ];
+    }
+
+    /**
+     * Query record yang melewati retensi 365 hari untuk pruning terkontrol.
+     *
+     * Cutoff ketat: hanya created_at < now - 365 hari yang boleh dihapus.
+     * Record tepat pada cutoff dan timestamp null tidak pernah cocok
+     * dengan perbandingan `<`, sehingga tetap dipertahankan. Pruning
+     * bersifat opt-in melalui `model:prune`; scheduler belum diaktifkan.
+     */
+    public function prunable(): Builder
+    {
+        return static::query()->where('created_at', '<', now()->subDays(365));
     }
 
     public function user(): BelongsTo

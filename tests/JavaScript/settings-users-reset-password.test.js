@@ -208,6 +208,7 @@ test('response terlambat setelah dialog ditargetkan ulang tidak menampilkan secr
         username: 'operator.sembilan',
         role: 'operator',
         is_active: true,
+        manage_ai: false,
         last_login_at: null,
     };
     const mounted = mountUsersPageForTests(t, {
@@ -219,10 +220,11 @@ test('response terlambat setelah dialog ditargetkan ulang tidak menampilkan secr
             old: { username: null, guest_name: null },
             errors: {},
             manageAi: false,
+            canManageAi: false,
             notificationEndpoints: null,
             users: {
                 data: [
-                    { id: 7, name: 'Operator Tujuh', username: 'operator.tujuh', role: 'operator', is_active: true, last_login_at: null },
+                    { id: 7, name: 'Operator Tujuh', username: 'operator.tujuh', role: 'operator', is_active: true, manage_ai: false, last_login_at: null },
                     secondUser,
                 ],
                 current_page: 1,

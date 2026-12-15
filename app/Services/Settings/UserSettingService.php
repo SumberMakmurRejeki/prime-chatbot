@@ -19,6 +19,7 @@ class UserSettingService
         protected ActivityLogService $activityLog,
         protected TemporaryPasswordIssuer $temporaryPasswords,
         protected AccountSessionRevoker $sessionRevoker,
+        protected ?AiManagerService $aiManagers = null,
     ) {}
 
     /**
@@ -51,7 +52,7 @@ class UserSettingService
 
     /**
      * @param  array<string, mixed>  $payload
-     * @return array{found: bool}
+     * @return array{found: bool, self_revoked?: bool}
      */
     public function update(Request $request, int $userId, array $payload): array
     {
@@ -67,7 +68,43 @@ class UserSettingService
                 return ['found' => false];
             }
 
-            if ($user->manage_ai && (
+            // Perubahan kapabilitas AI yang eksplisit dikirim dan berbeda dari
+            // nilai efektif target; pengiriman tanpa perubahan bukan perubahan.
+            // Nilai efektif dihitung dari role hasil update agar Operator tidak
+            // pernah memperoleh kapabilitas melalui jalur ini.
+            $requestedCapability = array_key_exists('manage_ai', $payload)
+                ? (bool) $payload['manage_ai']
+                : null;
+            $normalized = $this->normalizeUpsertPayload($payload);
+            $effectiveCapability = $user->role === 'admin' && $user->manage_ai;
+            $resolvedCapability = $normalized['role'] === 'admin'
+                ? ($requestedCapability ?? $effectiveCapability)
+                : false;
+            $capabilityChanged = $resolvedCapability !== $effectiveCapability;
+
+            if ($capabilityChanged) {
+                // Pemeriksaan ulang di dalam transaksi terhadap record aktor
+                // yang terkunci dilakukan sebelum akun disimpan, mengikuti
+                // pola resetPassword: izin dan password dinilai dari baris
+                // terbaru sebelum perubahan role/status aktor itu sendiri
+                // diterapkan, sehingga self-demote/self-deactivate+revoke
+                // oleh Pengelola AI yang berwenang tetap dapat dinilai.
+                $actor = $this->lockedActiveActor($request);
+
+                if (! $actor->can('manage_ai')) {
+                    throw ValidationException::withMessages([
+                        'manage_ai' => 'Hanya Pengelola AI yang dapat mengubah hak akses mengelola AI.',
+                    ]);
+                }
+
+                if (! Hash::check((string) ($payload['current_password'] ?? ''), (string) $actor->password)) {
+                    throw ValidationException::withMessages([
+                        'current_password' => 'Password saat ini wajib diisi untuk mengubah hak akses mengelola AI.',
+                    ]);
+                }
+            }
+
+            if ($user->manage_ai && ! $capabilityChanged && (
                 array_key_exists('username', $payload) && strtolower(trim((string) $payload['username'])) !== $user->username
                 || ($payload['role'] ?? $user->role) !== $user->role
                 || (bool) ($payload['is_active'] ?? $user->is_active) !== $user->is_active
@@ -77,7 +114,6 @@ class UserSettingService
                 ]);
             }
 
-            $normalized = $this->normalizeUpsertPayload($payload);
             $losesActiveAdmin = $user->role === 'admin'
                 && $user->is_active
                 && ($normalized['role'] !== 'admin' || ! $normalized['is_active']);
@@ -97,6 +133,22 @@ class UserSettingService
                 $this->sessionRevoker->revoke($user);
             }
 
+            // Terapkan perubahan kapabilitas dengan service existing di dalam
+            // transaksi akun yang sama. Audit grant/revoke ditulis satu kali
+            // oleh AiManagerService; audit akun di bawah tidak mencatat
+            // manage_ai sehingga tidak terjadi audit duplikat atas kapabilitas.
+            $selfRevoked = false;
+
+            if ($capabilityChanged) {
+                $aiManagers = $this->aiManagers ??= app(AiManagerService::class);
+
+                if ($resolvedCapability) {
+                    $aiManagers->grantWithinTransaction($request, $user);
+                } else {
+                    $selfRevoked = $aiManagers->revokeWithinTransaction($request, $user, $activeAdmins);
+                }
+            }
+
             $this->activityLog->log(
                 request: $request,
                 moduleName: 'pengaturan_user',
@@ -108,7 +160,7 @@ class UserSettingService
                 newValues: $user->only(['name', 'username', 'role', 'is_active']),
             );
 
-            return ['found' => true];
+            return ['found' => true, 'self_revoked' => $selfRevoked];
         });
     }
 
@@ -296,12 +348,14 @@ class UserSettingService
      */
     protected function lockActiveAdmins(): Collection
     {
+        // manage_ai ikut diproyeksikan karena kumpulan ini juga dipakai
+        // jalur revoke terpadu untuk menentukan Pengelola AI terakhir.
         return User::query()
             ->where('role', 'admin')
             ->where('is_active', true)
             ->orderBy('id')
             ->lockForUpdate()
-            ->get(['id']);
+            ->get(['id', 'manage_ai']);
     }
 
     /**
