@@ -28,7 +28,7 @@
 # OS-generated metadata.
 .DS_Store
 Thumbs.db
-Desktop.ini
+[Dd]esktop.ini
 .env.backup
 .env.production
 /.env.testing
@@ -49,17 +49,19 @@ yarn-error.log
 
 # Local agent/runtime artifacts
 /.pi/
+/.playwright-cli/
 /.playwright-mcp/
 
 # Playwright browser test output; authentication state default berada di
 # luar repository, tetapi output lokal tetap tidak boleh masuk Git.
 /playwright-report/
 /playwright/.cache/
-/test-results/
 **/auth-state/
 
 # Generated analysis artifacts
 /graphify-out/
+/.tmp.driveupload/
+/.tmp.drivedownload/
 /test-output*.txt
 /uat-*.png
 /.merge_file_*
@@ -70,7 +72,6 @@ yarn-error.log
 /.codex/
 /.factory/
 /.grok/
-/.pi/
 /boost.json
 /.mcp.json
 /CLAUDE.md
@@ -86,6 +87,9 @@ yarn-error.log
 /.omp/skills/*
 !/.omp/skills/laravel-best-practices/
 !/.omp/skills/testing-best-practices/
+
+# Local Flock configuration
+/flock.local.yml
 
 # Unused zero-byte favicon placeholder; not referenced by the application.
 /public/favicon.ico

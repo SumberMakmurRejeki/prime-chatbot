@@ -7,5 +7,18 @@
 *.php diff=php
 
 /.github export-ignore
-CHANGELOG.md export-ignore
-.styleci.yml export-ignore
+/.github/** export-ignore
+/.ai export-ignore
+/.ai/** export-ignore
+/.omp export-ignore
+/.omp/** export-ignore
+/.editorconfig export-ignore
+/.env.testing.example export-ignore
+/AGENTS.md export-ignore
+/phpunit.xml export-ignore
+/playwright.config.ts export-ignore
+/tests export-ignore
+/tests/** export-ignore
+/.flockrc export-ignore
+/scripts/release export-ignore
+/scripts/release/** export-ignore

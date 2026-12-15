@@ -208,11 +208,10 @@ managed block.
   - Repository: `C:\laragon\www\prime-google`
   - Project overview: `C:\laragon\www\prime-google\README.md`
   - Active Task Hub: `C:\laragon\www\prime-management\prime-task-hub`
-  - Task router: `C:\laragon\www\prime-management\prime-task-hub\PRIME_TASK_INDEX.md`
-  - Active assignment: `C:\laragon\www\prime-management\prime-task-hub\PRIME_ACTIVE_WORK.md`
-  - Technical state: `C:\laragon\www\prime-management\prime-task-hub\PROJECT_STATE.md`
-  - Delivery documents: `C:\laragon\www\prime-management\prime-task-hub\delivery`
-  - Product scope: `C:\laragon\www\prime-google\specs\product\SCOPE_LATEST.yaml`
+  - Task router: `C:\laragon\www\prime-management\prime-task-hub\staging\PRIME_TASK_INDEX.md`
+  - Active assignment: `C:\laragon\www\prime-management\prime-task-hub\staging\PRIME_ACTIVE_WORK.md`
+  - Technical state: `C:\laragon\www\prime-management\prime-task-hub\staging\PROJECT_STATE.md`
+  - Delivery documents: `C:\laragon\www\prime-management\prime-task-hub\staging\delivery`
 - The ten delivery documents are the canonical source of task scope, business requirements, acceptance criteria, and detailed task status.
 - PRIME_TASK_INDEX.md is a lightweight routing and status summary, not a replacement for detailed acceptance criteria.
 - Update task status only within an explicitly authorized documentation scope and based on verified evidence.
@@ -276,7 +275,7 @@ These rules supplement Laravel Boost and MUST NOT bypass its mandatory project-r
 Use the active assignment and task router:
 
 ```
-C:\laragon\www\prime-management\prime-task-hub\PRIME_TASK_INDEX.md
+C:\laragon\www\prime-management\prime-task-hub\staging\PRIME_TASK_INDEX.md
 ```
 
 Use the index to locate the relevant delivery document. Do not automatically load all delivery documents.
