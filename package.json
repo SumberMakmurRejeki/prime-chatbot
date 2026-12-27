@@ -11,7 +11,7 @@
         "@playwright/test": "^1.66.0",
         "@tailwindcss/vite": "^4.0.0",
         "@vitejs/plugin-vue": "^6.0.10",
-        "axios": "^1.7.4",
+        "axios": "^1.23.0",
         "concurrently": "^9.0.1",
         "jsdom": "^29.1.1",
         "laravel-vite-plugin": "^3.2.1",
