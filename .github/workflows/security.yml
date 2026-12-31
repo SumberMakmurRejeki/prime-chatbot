@@ -22,7 +22,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@d52fc211a0436f8839a587b3b5b8efddab4744ea # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.5'
           tools: composer:v2
@@ -54,10 +54,17 @@ jobs:
       - name: Audit locked npm dependencies
         run: npm audit --audit-level=high
 
-# APPROVAL_REQUIRED: Dependency Review belum dipasang sebagai job aktif
-# karena Dependency Graph repository belum terkonfirmasi aktif (endpoint
-# dependency-graph/sbom publik mengembalikan 404) dan brief melarang
-# memasang workflow pada fitur yang belum tersedia. Setelah Dependency
-# Graph diaktifkan dengan approval tersendiri, tambahkan job terpisah
-# khusus pull_request dengan fail-on-severity: high serta permission
-# minimum contents: read dan pull-requests: read.
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high

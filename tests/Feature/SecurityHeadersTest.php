@@ -15,9 +15,12 @@ use Tests\TestCase;
  * Regression security headers TASK-19.03.
  *
  * Middleware harus menambahkan header anti-sniffing, anti-framing, referrer,
- * dan Permissions-Policy. CSP dan HSTS tidak termasuk pada tahap ini
- * (NOT VERIFIED). Jika downstream sudah menetapkan header yang sama,
- * nilai downstream tidak boleh ditimpa.
+ * Permissions-Policy, dan CSP Report-Only tanpa header penegak atau
+ * unsafe-inline/unsafe-eval untuk script. HSTS hanya untuk request HTTPS
+ * production pada host APP_URL ber-skema https yang sama persis (NOT
+ * VERIFIED untuk hosting production aktual). Kecocokan konfigurasi ini
+ * bukan validasi kepemilikan DNS. Jika downstream sudah menetapkan header
+ * yang sama, nilai downstream tidak boleh ditimpa.
  */
 class SecurityHeadersTest extends TestCase
 {
@@ -77,6 +80,76 @@ class SecurityHeadersTest extends TestCase
         $this->get('/missing-security-header-test')
             ->assertNotFound()
             ->assertHeader('X-Content-Type-Options', 'nosniff');
+    }
+
+    public function test_middleware_adds_report_only_csp_without_enforcing_or_unsafe_script_sources(): void
+    {
+        $response = $this->runMiddleware(Request::create('https://prime-google.test/dashboard'));
+
+        $csp = (string) $response->headers->get('Content-Security-Policy-Report-Only');
+
+        $this->assertNotSame('', $csp);
+        $this->assertStringContainsString("script-src 'self'", $csp);
+        $this->assertStringNotContainsString("'unsafe-eval'", $csp);
+
+        // unsafe-inline hanya boleh pada style-src untuk atribut style
+        // Vuetify/Blade yang sudah terbukti, bukan untuk script.
+        $this->assertStringNotContainsString("script-src 'self' 'unsafe-inline'", $csp);
+        $this->assertNull($response->headers->get('Content-Security-Policy'));
+    }
+
+    public function test_middleware_adds_hsts_only_for_production_https_non_test_hosts(): void
+    {
+        $originalEnvironment = (string) $this->app->environment();
+        $originalAppUrl = (string) config('app.url');
+
+        try {
+            $this->app->instance('env', 'production');
+            config(['app.url' => 'https://prime.example.com']);
+
+            $production = $this->runMiddleware(Request::create('https://prime.example.com/dashboard'));
+            $this->assertSame('max-age=31536000', $production->headers->get('Strict-Transport-Security'));
+
+            $testDomain = $this->runMiddleware(Request::create('https://prime-google.test/dashboard'));
+            $this->assertNull($testDomain->headers->get('Strict-Transport-Security'));
+
+            $plainHttp = $this->runMiddleware(Request::create('http://prime.example.com/dashboard'));
+            $this->assertNull($plainHttp->headers->get('Strict-Transport-Security'));
+        } finally {
+            $this->app->instance('env', $originalEnvironment);
+            config(['app.url' => $originalAppUrl]);
+        }
+
+        // Di luar production, host HTTPS mana pun tidak menerima HSTS.
+        $local = $this->runMiddleware(Request::create('https://prime.example.com/dashboard'));
+        $this->assertNull($local->headers->get('Strict-Transport-Security'));
+    }
+
+    public function test_middleware_does_not_add_hsts_for_different_host_or_http_app_url(): void
+    {
+        $originalEnvironment = (string) $this->app->environment();
+        $originalAppUrl = (string) config('app.url');
+
+        try {
+            $this->app->instance('env', 'production');
+            config(['app.url' => 'https://prime.example.com']);
+
+            // Host berbeda, termasuk hostname internal dan domain tak terkait,
+            // tidak menerima HSTS hanya karena mengandung titik.
+            foreach (['https://service.internal/dashboard', 'https://example.com/dashboard', 'https://other.example.com/dashboard'] as $url) {
+                $response = $this->runMiddleware(Request::create($url));
+                $this->assertNull($response->headers->get('Strict-Transport-Security'), $url);
+            }
+
+            // APP_URL http tidak pernah mengaktifkan HSTS, bahkan pada host
+            // yang sama.
+            config(['app.url' => 'http://prime.example.com']);
+            $httpAppUrl = $this->runMiddleware(Request::create('https://prime.example.com/dashboard'));
+            $this->assertNull($httpAppUrl->headers->get('Strict-Transport-Security'));
+        } finally {
+            $this->app->instance('env', $originalEnvironment);
+            config(['app.url' => $originalAppUrl]);
+        }
     }
 
     public function test_middleware_preserves_downstream_security_headers(): void

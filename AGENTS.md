@@ -1,4 +1,42 @@
+# PRIME Instruction Precedence
+
+Acuan PRIME berlaku bersama sesuai tanggung jawabnya; urutan ini bukan pengganti isi masing-masing acuan:
+
+- **Safety gate dan persetujuan tindakan** (aturan PRIME di bawah blok Boost) menentukan apakah suatu tindakan boleh dilakukan. Tool MCP, skill, perintah native, dan pedoman framework tidak memberi izin melewati gate ini.
+- **PRD dan FEATURE FINAL** menentukan kebutuhan dan aturan bisnis.
+- **Architecture dan Standards** (`standards/ENGINEERING.md`, `standards/UI_UX.md`, `standards/MICROCOPY.md`, `standards/TESTING.md`, `standards/DESIGN_PRIME.md`) menentukan rancangan serta standar kualitas.
+- **TICKETS** menentukan cakupan pekerjaan dan acceptance yang harus dipenuhi; `PROGRESS.md` hanya ringkasan status.
+- **Laravel Boost Guidelines** (blok generated Laravel Boost di file ini) menentukan praktik penggunaan framework dan package sesuai versi terpasang.
+- **Source existing** menunjukkan kondisi implementasi aktual, bukan otomatis kontrak target produk.
+
+Aturan konflik:
+
+- Jika terdapat konflik material antacuan, jangan memilih atau mengubah kontrak secara sepihak; laporkan konflik beserta bukti dan minta keputusan.
+- Pedoman framework tidak memberikan izin untuk melampaui scope assignment, safety gate, atau melakukan tindakan yang belum disetujui.
+- Jangan mengabaikan keterbatasan teknis framework, keamanan, atau kompatibilitas dependency demi mengikuti kontrak bisnis.
+
+Resolusi kondisi umum:
+
+- Boost melaporkan runtime PHP berbeda dari baseline proyek: baseline proyek (PHP 8.5, `composer.json` `^8.5`) tetap mengikat; runtime CLI adalah kondisi environment aktual; laporkan ketidaksesuaian sebelum pekerjaan yang membutuhkannya dan jangan menurunkan baseline ke versi runtime.
+- Boost memberi panduan Blade sedangkan fitur target FEATURE FINAL memakai Vue/Inertia/Vuetify: kontrak FEATURE FINAL dan arah frontend PRIME berlaku; panduan Boost dipakai sesuai stack yang relevan dengan pekerjaan, dan halaman Blade existing dipertahankan sampai cutover disetujui.
+- Boost menyarankan migration atau perubahan source saat implementation gate CLOSED: gate menang; jangan melakukan perubahan tersebut dan laporkan sebagai usulan atau blocker.
+- Boost menyediakan database tools tetapi assignment tidak mengizinkan mutasi database: scope dan safety gate menang; tool tidak boleh dipakai untuk mutasi dan guard database tidak boleh dilemahkan atau dilewati.
+- SDK menyediakan Gemini File Search tetapi fitur tersebut bukan target PRIME: product scope menang; kemampuan SDK bukan scope, target, atau dependency, dan tidak boleh diaktifkan.
+- Source existing berbeda dari FEATURE FINAL: source menunjukkan kondisi aktual, FEATURE FINAL menunjukkan kontrak target; jangan mengubah kontrak secara sepihak atau mengklaim gap selesai, catat sebagai existing/gap sesuai scope assignment.
+- Boost menyediakan solusi native yang memenuhi kontrak PRIME: gunakan solusi native framework; hindari abstraksi, service, dependency, dan infrastruktur tambahan tanpa alasan terukur.
+- Aturan Flock berbeda dari pedoman framework: aturan Flock (dimuat dari `.ai/guidelines/flock.md` ke blok Boost) berlaku untuk lingkungan lokal dan mengesampingkan panduan server lokal framework seperti Herd; pedoman framework lain tetap berlaku selama tidak bertentangan.
+- Assignment dokumentasi tidak memerlukan automated application test: tidak wajib menjalankan atau menambah test aplikasi; verifikasi dilakukan sesuai scope dan risiko (pemeriksaan statis, review dokumen, atau test hanya bila relevan).
+
 <laravel-boost-guidelines>
+=== .ai/flock rules ===
+
+## Flock
+
+- When Flock is running on this machine (`flock status`), it serves this app on a `.test` domain (`https://<folder>.test` by default). Use the `site_info` tool of Flock's MCP server, or `flock sites`, for the exact URL. Don't run `php artisan serve`.
+- Run `php`, `composer`, `node` and `npm` as usual: Flock's shims pick the versions this project uses.
+- When code uses a PHP extension (imagick, intl, ...), require it in composer.json: `composer require ext-<name>:*`, so every machine and server installing the project needs it too.
+- If other guidelines describe a different local development server, follow them only when Flock isn't the one serving this app.
+
 === foundation rules ===
 
 # Laravel Boost Guidelines
@@ -7,7 +45,7 @@ The Laravel Boost guidelines are specifically curated by Laravel maintainers for
 
 ## Foundational Context
 
-This application is a Laravel application running on PHP 8.3. You are an expert with the Laravel ecosystem. Always use the APIs that match the installed major version of each package — do not assume a version.
+This application is a Laravel application running on PHP 8.5. You are an expert with the Laravel ecosystem. Always use the APIs that match the installed major version of each package — do not assume a version.
 
 Before relying on a package's API, confirm its installed version:
 - PHP packages: run `composer show --direct` to list direct dependencies with versions, or `composer show <vendor/package>` for a single package.
@@ -48,9 +86,32 @@ This project has domain-specific skills available in `**/skills/**`. You MUST ac
 
 # Laravel Boost
 
+## Tools
+
+- Laravel Boost is an MCP server with tools designed specifically for this application. Prefer Boost tools over manual alternatives like shell commands or file reads.
+- Use `database-query` to run read-only queries against the database instead of writing raw SQL in tinker.
+- Use `database-schema` to inspect table structure before writing migrations or models.
+- Use `get-absolute-url` to resolve the correct scheme, domain, and port for project URLs. Always use this before sharing a URL with the user.
+- Use `browser-logs` to read browser logs, errors, and exceptions. Only recent logs are useful, ignore old entries.
+
+## Searching Documentation (IMPORTANT)
+
+- Use `search-docs` before changes that depend on Laravel ecosystem APIs, behavior, configuration, or version-specific syntax. Skip it for copy-only edits and other changes where package documentation is irrelevant. Reuse sufficient results already in context instead of searching again.
+- Pass a `packages` array to scope results when you know which packages are relevant.
+- Use multiple broad, topic-based queries: `['rate limiting', 'routing rate limiting', 'routing']`. Expect the most relevant results first.
+- Do not add package names to queries because package info is already shared. Use `test resource table`, not `filament 4 test resource table`.
+
+### Search Syntax
+
+1. Use words for auto-stemmed AND logic: `rate limit` matches both "rate" AND "limit".
+2. Use `"quoted phrases"` for exact position matching: `"infinite scroll"` requires adjacent words in order.
+3. Combine words and phrases for mixed queries: `middleware "rate limit"`.
+4. Use multiple queries for OR logic: `queries=["authentication", "middleware"]`.
+
 ## Project Rules
 
 - This project contains committed, area-grouped rules in `.ai/rules` when that directory exists (settled decisions, non-obvious traps, standing constraints). Framework and package guidelines that only apply to specific paths (testing, frontend, components) also live there, under `.ai/rules/boost` — this is not just recorded decisions, it is load-bearing guidance you have not seen inline. Before you enter plan mode or create/edit any file, you MUST first: open @.ai/rules/index.md (it maps file globs to rule files), read every rule file whose globs cover the path(s) in scope, and run `grep -rin 'keyword' .ai/rules` to catch what a path match alone misses. Do not write code until you have read and are following every matching rule. If `.ai/rules` does not exist, continue without it.
+- Record a rule with `record-rule` only when the user explicitly asks for one. Instructions for the work at hand are not rules, no matter how emphatic: "remove this typo", "use X here" are work to do, not rules to record. Never record a rule on your own initiative, as a byproduct of a change, or to summarize what you just did. When the user does ask, pass a `glob` (e.g. `app/Http/Controllers/**`), a short `title`, and a few-line `note`. Use `record-rule` rather than your native memory or notes tool, because native memory is personal and session-scoped, while only `.ai/rules` is shared with the team and persists in the repo.
 
 ## Artisan
 
@@ -182,43 +243,58 @@ Vue components must have a single root element.
 
 </laravel-boost-guidelines>
 
-## PRIME Google Project Rules
+## PRIME Project Guidelines
 
-The block above (`<laravel-boost-guidelines>`) is generated and managed by
+The block above (blok generated Laravel Boost Guidelines) is generated and managed by
 Laravel Boost. The rules below are project-specific and live outside that
-managed block.
+managed block. Bagian **Laravel Boost Guidelines** berada di dalam blok tersebut;
+**Flock Guidelines** dimuat ke dalam blok itu dari `.ai/guidelines/flock.md` melalui
+mekanisme existing sehingga tidak boleh diduplikasi manual di sini. **PRIME
+Instruction Precedence** berada di awal file, di luar blok. Saat Boost melakukan
+regenerasi, hanya isi blok generated yang diganti; aturan di luar blok tidak
+diubah oleh generator.
+
+### Baseline teknologi proyek
+
+- Baseline PRIME adalah PHP 8.5 sesuai `composer.json` (`"php": "^8.5"`) dan Node.js 24 LTS untuk frontend. Minimum requirement paket framework Laravel 13 (`php: ^8.3`) bukan baseline proyek.
+- Flock adalah local development environment utama PRIME. `.flockrc` menentukan seri PHP dan Node proyek, sedangkan `.nvmrc` menentukan pin Node `24.24.0` sebagai referensi build/CI.
+- Versi patch runtime lokal Flock dapat berbeda dari pin CI selama memenuhi baseline dan requirement dependency. Perbedaan patch tidak otomatis membuktikan kompatibilitas build; verifikasi build mengikuti bukti eksekusi.
+- Runtime aktual diperiksa melalui executable dan perintah versi, bukan asumsi dokumentasi. Sebelum menjalankan pekerjaan terkait, agent wajib memastikan executable PHP, Composer, Node, npm, dan npx berasal dari Flock, misalnya dengan memeriksa `php -r "echo PHP_BINARY;"`, `node -p "process.execPath"`, dan versi perintahnya.
+- Versi Laravel dan package PHP mengikuti `composer.json` dan `composer.lock`; versi Vue, Inertia, Vite, Vuetify, dan package JS mengikuti `package.json` beserta lock yang relevan.
+- Ketidaksesuaian environment harus dilaporkan sebelum pekerjaan yang membutuhkannya. Jangan melakukan upgrade atau downgrade PHP, Node, Laravel, atau package tanpa scope assignment dan persetujuan.
 
 - Workspace boundary: `C:\laragon\www\prime-google`. This is an independent Git
   repository; the original PRIME working copy and its databases MUST NOT be
   modified from here.
 - Owner approval is REQUIRED before Git commits, pushes, PR creation, merges, destructive actions, production cutover, or runtime database mutations.
+- `main` adalah baseline resmi dan target pekerjaan lokal PRIME: satu folder source aktif dan satu assignment aktif. Pekerjaan dilakukan per fitur; worktree dan WIP existing tetap dilindungi sampai tindakan terarah disetujui. Coding, pembacaan Git, dan staging pada `main` diizinkan. Commit dan push pada `main` memerlukan persetujuan Owner dan harus melalui mekanisme approval OMP yang berlaku, bukan fallback commit manual pengguna.
+- Guard Git project-local PRIME berada di `.omp/config.yml` dan `.omp/hooks/pre/git-guardrails.ts`. `.omp/config.yml` mewajibkan approval OMP untuk perintah bash `git commit` dan `git push`, mewajibkan approval untuk tool `eval`, dan menonaktifkan commit prelude eval. Hook menolak operasi destruktif, force push, `--no-verify`, pesan non-Conventional Commit, dan pola rahasia; hook tidak lagi memblokir commit atau push pada `main` sebelum approval karena keputusan tersebut diserahkan ke mekanisme approval OMP. Perubahan guard mengikuti konfigurasi project-local ini, bukan konfigurasi global repository lain.
 - Execution model: OMP may orchestrate native subagents for independent work
   concurrently; dependent work must respect its prerequisites. The main agent
   remains accountable for integration, verification, scope, and final reporting.
   Coordinate changes to shared resources and preserve the Owner approvals above.
-- Development workflow: PLAN → IMPLEMENT → VERIFY → REVIEW → CLEAN → DONE.
-- Correction workflow: FAIL → FIX → VERIFY → REVIEW.
-- Environment blocker workflow: ENVIRONMENT BLOCKED → UNBLOCK ENVIRONMENT → VERIFY.
-- Apply proportional planning and verification. Small, clearly scoped fixes may skip formal planning.
-- After two unsuccessful targeted correction attempts, stop, preserve the checkpoint, and report the blocker.
+- Follow `C:\laragon\www\prime-management\prime-management\DEVELOPMENT_WORKFLOW.md` for development, correction, verification, review, and blocker handling. Apply planning and verification proportionally to scope and risk.
+- After two unsuccessful targeted correction attempts for the same problem, stop, preserve the checkpoint, and report the blocker. A new session or agent does not reset the count; resume after new diagnosis and an agreed next step.
 - Do not let a blocked task prevent independent ready work.
-- Use Git CLI, GitHub CLI, or GitHub MCP as appropriate.
+- Use Git CLI, GitHub CLI, or GitHub MCP as appropriate. Agent melakukan commit atau push setelah persetujuan melalui mekanisme approval OMP yang tersedia; jangan memakai shell atau namespace lain untuk melewati guard.
 - For coding assignments, activate `clean-code` and `ponytail`. Activate other skills only when relevant.
 - Project-specific sources:
-  - Repository: `C:\laragon\www\prime-google`
-  - Project overview: `C:\laragon\www\prime-google\README.md`
-  - Active Task Hub: `C:\laragon\www\prime-management\prime-task-hub`
-  - Task router: `C:\laragon\www\prime-management\prime-task-hub\staging\PRIME_TASK_INDEX.md`
-  - Active assignment: `C:\laragon\www\prime-management\prime-task-hub\staging\PRIME_ACTIVE_WORK.md`
-  - Technical state: `C:\laragon\www\prime-management\prime-task-hub\staging\PROJECT_STATE.md`
-  - Delivery documents: `C:\laragon\www\prime-management\prime-task-hub\staging\delivery`
-- The ten delivery documents are the canonical source of task scope, business requirements, acceptance criteria, and detailed task status.
-- PRIME_TASK_INDEX.md is a lightweight routing and status summary, not a replacement for detailed acceptance criteria.
+  - Repository: `C:\laragon\www\prime-google`; project overview: `C:\laragon\www\prime-google\README.md`.
+  - Management documentation: `C:\laragon\www\prime-management\prime-management`.
+  - Product direction: `PRD.md`; workflow and evidence: `DEVELOPMENT_WORKFLOW.md`; priorities and blockers: `PROGRESS.md`.
+  - Standards under `C:\laragon\www\prime-management\prime-management\`: engineering `standards\ENGINEERING.md`, UI/UX `standards\UI_UX.md`, microcopy `standards\MICROCOPY.md`, testing `standards\TESTING.md`, and primary visual standard `standards\DESIGN_PRIME.md`. `C:\laragon\www\prime-management\prime-management\DESIGN-system-grafana.md` is a supporting visual reference only.
+- Load feature documentation and tickets as the assignment requires. The applicable ticket is the primary source for its scope, acceptance criteria, status, and evidence; `PROGRESS.md` is a summary, not a substitute.
+- Treat legacy Task Hub documents as historical references. Reconcile relevant requirements, decisions, and evidence against the current candidate; do not assume historical status is current or redo accepted work without reason.
 - Update task status only within an explicitly authorized documentation scope and based on verified evidence.
-- If the external Task Hub is unavailable, report **Task Hub unavailable**. Do not use obsolete repository snapshots as the active source of truth.
-- Distinguish implemented features from future Gemini File Search plans; do not
-  report planned capabilities as done.
-- Do not assume the legacy Qdrant code represents the intended final AI backend.
+- If required external management documentation is unavailable, report the missing source and do not invent requirements or status. Continue independent work that remains safe and within scope.
+- Gemini File Search is a cancelled historical design, not a product target and
+  not an active legacy component; PRIME has no implementation (only unused
+  vendor SDK capability). Do not report it as active, planned, or a dependency
+  requiring protection or migration.
+- Legacy Qdrant, embedding, Knowledge Management, and the existing Gemini-native
+  path remain in use and protected until the controlled AI-03-T08/T09
+  transition; they are not the intended final AI backend. Do not report planned
+  or unimplemented capabilities as done.
 - Do not override MCP tool restrictions or database guards (for example
   `app/Providers/TestingDatabaseServiceProvider.php`).
 - Global engineering standards remain external; do not copy them into this
@@ -230,25 +306,33 @@ managed block.
 - Apply the standard incrementally to new and modified code. Do not perform repository-wide commenting.
 - Prefer PHPDoc for nontrivial PHP contracts and inline comments only where complex logic requires additional explanation.
 - Do not create additional rule files without explicit Owner authorization.
-- LOCAL ENVIRONMENT: PRIME Google menggunakan Flock pada Windows; ketentuan
-  ini mengesampingkan panduan Herd dalam blok Boost untuk workspace PRIME.
-  Situs terverifikasi adalah `https://prime-google.test` dengan document root
-  `public/`, isolasi PHP 8.3, dan Node 24. Gunakan shim Flock dari
-  `C:\Users\USER\AppData\Roaming\Flock\bin` untuk memilih versi sesuai situs,
-  misalnya dengan menambahkan direktori itu ke PATH proses PowerShell saat ini:
-  `$env:PATH = "C:\Users\USER\AppData\Roaming\Flock\bin;$env:PATH"`.
-  Verifikasi `php -v`, `php --ini`, `node -v`, dan `node -p "process.execPath"`
-  pada sesi aktif. Jangan mengubah PATH Windows secara permanen.
-- Untuk QA yang sensitif terhadap identitas runtime, verifikasi PHP 8.3.37
-  dan `php.ini` Flock sebelum menjalankan test. Executable PHP sebenarnya
-  berada di `C:\Users\USER\AppData\Roaming\Flock\php\8.3\bin\php.exe`;
-  menjalankannya langsung tanpa konfigurasi Flock dapat melewati `php.ini`.
-- PHPUnit memakai SQLite `:memory:` secara default. Pastikan koneksi default
-  dan WebPush efektif aman sebelum test; jangan melemahkan guard database.
-  MySQL Flock terverifikasi pada `127.0.0.1:3306`, versi 8.4.13, UUID
-  `5dae0d6d-e876-11f1-bda1-00155d99dc1c`. Pisahkan database operasional
-  `db_preventive_maintenance_ai` dari QA `db_preventive_maintenance_ai_test`;
-  jangan simpan kredensial dalam file terlacak.
+- LOCAL ENVIRONMENT: PRIME Google menggunakan Flock pada Windows sebagai
+  environment development utama; ketentuan ini mengesampingkan panduan Herd
+  dalam blok Boost untuk workspace PRIME. Website development yang ditetapkan
+  adalah `https://prime-google.test` dengan document root `public/` untuk
+  development, browser QA, dan business acceptance Admin maupun Operator.
+  Registrasi Flock website UAT lama telah dilepas; source dan storage UAT
+  tetap dilindungi, tidak dipakai untuk development atau QA, dan tidak dihapus.
+  Build historis memakai Node `26.15.0` khusus proses. Jangan menjalankan binary PHP lain
+  langsung tanpa konfigurasi Flock. Konflik PATH Windows telah diselesaikan
+  secara permanen sehingga executable PHP, Composer, Node, npm, dan npx
+  berasal dari Flock tanpa prepend PATH manual; perubahan System PATH atau
+  User PATH berikutnya tetap memerlukan persetujuan tambahan.
+- PHPUnit dan CI memakai SQLite `:memory:` sebagai default automated
+  regression. Pastikan koneksi default dan WebPush efektif aman sebelum
+  test; jangan melemahkan guard database. MySQL
+  `db_preventive_maintenance_ai_test` hanya untuk pengujian khusus MySQL
+  melalui `.env.testing` yang efektif dan guard existing; verifikasi
+  effective configuration (APP_ENV, koneksi, database terpilih, cache)
+  sebelum menjalankan migration apa pun. Database operasional
+  `db_preventive_maintenance_ai` bukan target destructive test. Rebuild database
+  testing direncanakan pada Tahap 3 hanya setelah kandidat migration diterima,
+  identitas target dan consumer diverifikasi, dan Owner menyetujui reset.
+  Jangan simpan kredensial dalam file terlacak.
+- Release packaging dan hosting preparation PARKED selama fase development.
+  Release tooling hanya dibuat ketika assignment release telah ditetapkan;
+  jangan menambahkan script, dependency, atau konfigurasi tanpa kebutuhan
+  assignment aktif.
 - Saat memakai aset build, pastikan `public/hot` tidak menunjuk server Vite
   lama. Periksa keberadaan dan pemiliknya sebelum tindakan penghapusan.
 - TINKER AND DATABASE SAFETY: Generic Boost guidance does not constitute
@@ -257,12 +341,60 @@ managed block.
   explicit task scope and Owner approval where applicable. For normal
   verification, prefer source inspection and isolated tests.
 - FRONTEND SKILLS: For Inertia/Vue work, use an installed and verified
-  relevant skill. If a guideline mentions `inertia-vue-development` but that
-  skill is not available, do not claim it has been activated; use existing
-  project conventions and version-specific documentation instead. Do not
-  install a replacement skill or create a new one without an explicit task.
+  relevant skill. A skill file on disk does not prove discovery or activation.
+  If `inertia-vue-development` is unavailable in the current session, its
+  existing file may be read as a reference alongside project conventions and
+  version-specific documentation; do not claim activation. Do not change skill
+  discovery, install a replacement, or create a skill without an explicit task.
 
 
+
+## PRIME Permanent QA Execution Policy
+
+Browser QA dan business acceptance menggunakan `https://prime-google.test`
+dengan akun QA existing dan autentikasi normal. PHPUnit dan CI memakai SQLite
+`:memory:`; fixture MySQL terkontrol hanya memakai
+`db_preventive_maintenance_ai_test`. Izin login QA tidak perlu diminta ulang
+selama target, akun, dan batas keamanan tidak berubah.
+
+- KREDENSIAL QA: sumber kredensial QA (`C:\Users\USER\prime-google-qa\qa-credentials.local.json`)
+  bersifat baca-saja dan dipakai ulang. Jangan meminta kredensial baru,
+  memutar password tanpa alasan teknis, mencetak nilai, mengunggah, atau
+  menyimpannya ke repository. Nilai boleh dibaca oleh proses QA yang
+  diizinkan, misalnya payload form yang dioper lewat stdin atau file sementara
+  lokal, bukan lewat argumen perintah atau log.
+- AUTENTIKASI NORMAL QA: login, logout, perpanjangan sesi, pembaruan
+  `last_login_at`, dan baris audit `auth` adalah perilaku aplikasi normal
+  pada akun QA. Efek samping ini bukan mutasi bisnis yang dilarang dan bukan
+  alasan menghentikan QA. Auditing dan middleware otorisasi tidak boleh
+  dinonaktifkan atau dilewati, dan `access_denied` tetap tercatat.
+- SIKLUS FIXTURE QA: fixture hanya dibuat seperlunya di database QA
+  `db_preventive_maintenance_ai_test`, dengan identitas yang jelas dan tercatat
+  privat di workspace QA. Bersihkan hanya fixture milik assignment setelah
+  verifikasi selesai; data lain, akun operasional, dan database operasional
+  tidak boleh disentuh. `migrate:fresh`, `db:wipe`, truncate, migrasi, dan
+  schema downgrade tetap memerlukan persetujuan terpisah.
+- UAT LAMA: registrasi Flock `prime-google-uat` telah dilepas. Jangan
+  menyinkronkan atau menggunakan runtime lama untuk QA; folder, konfigurasi,
+  storage dan backup tetap dipertahankan sampai tindakan cleanup disetujui.
+  Browser QA menggunakan website development yang ditetapkan di atas.
+- VERIFIKASI BROWSER: gunakan Playwright pada website development Flock yang
+  terverifikasi. Bukti wajib berupa perilaku yang benar-benar teramati,
+  bukan injeksi state; pisahkan profil atau state autentikasi setiap role.
+- ISOLASI DATABASE: fixture dan pengujian khusus MySQL hanya memakai
+  `db_preventive_maintenance_ai_test`. Jalankan Artisan testing dalam child
+  process dengan environment terisolasi, lalu verifikasi identitas database,
+  server, schema, dan koneksi sekunder sebelum menulis. Browser QA pada website
+  development boleh memakai database development hanya untuk autentikasi normal
+  dan interaksi yang disetujui; jangan menggunakannya untuk fixture MySQL.
+- MCP: Laravel Boost MCP bukan runtime dependency. Gunakan hanya tool yang
+  tersedia dan tidak dikecualikan oleh konfigurasi proyek; jangan melewati
+  pembatasan dengan tool atau perintah lain. Jika `search-docs` tidak tersedia,
+  gunakan dokumentasi resmi atau dokumentasi versi terpasang dan laporkan
+  keterbatasannya. Perintah native yang diizinkan tetap mengikuti safety gate.
+- TIDAK ADA PERMINTAAN ULANG: selama target, akun, dan batas keamanan masih
+  dalam keputusan Owner yang tercatat, jangan meminta ulang izin login QA atau
+  fixture terkontrol.
 
 ## PRIME Context Loading & Token Efficiency
 
@@ -272,20 +404,14 @@ These rules supplement Laravel Boost and MUST NOT bypass its mandatory project-r
 
 ### Entry point
 
-Use the active assignment and task router:
-
-```
-C:\laragon\www\prime-management\prime-task-hub\staging\PRIME_TASK_INDEX.md
-```
-
-Use the index to locate the relevant delivery document. Do not automatically load all delivery documents.
+Start with the assignment and the relevant external management sources listed above. Use `PROGRESS.md` for priorities and the applicable ticket for detailed scope and evidence; consult historical material only when relevant.
 
 ### Context by assignment
 
 | Assignment     | Required context                                             |
 | -------------- | ------------------------------------------------------------ |
 | RECON          | Active scope and relevant evidence                           |
-| Master Roadmap | Task index, technical state, dependencies, blockers, and relevant delivery sections |
+| Roadmap        | Current priorities, verified evidence, dependencies, blockers, and relevant feature documentation |
 | Feature PLAN   | Relevant task sections and affected source code              |
 | IMPLEMENT      | Approved plan, task scope, acceptance criteria, and applicable rules |
 | Bug Fix        | Error evidence, affected code, and relevant business rules   |
@@ -295,9 +421,8 @@ Use the index to locate the relevant delivery document. Do not automatically loa
 
 ### Roadmap planning
 
-- Cover all 22 parent tasks and 6 child tasks.
-- Start with the task index instead of loading every delivery document in full.
-- Retrieve task objectives, status, dependencies, blockers, remaining work, and relevant acceptance criteria.
+- Start with current priorities and relevant evidence; do not automatically recreate the historical backlog.
+- Retrieve relevant objectives, status, dependencies, blockers, remaining work, and acceptance criteria.
 - Verify actual repository checkpoints before making implementation decisions.
 - Expand document sections only when additional context is required.
 - Do not load detailed code examples or component documentation unless they affect a roadmap decision.
@@ -326,30 +451,17 @@ Token optimization must never omit mandatory project rules, authorization, datab
 
 Prefer focused evidence over repeated discovery.
 
-## PRIME Engineering Quality Principles — Mandatory
+## PRIME Engineering and Frontend
 
-1. **SCALABLE** — Architecture follows growth in machines, PM schedules,
-   breakdown data, history and users. Remove predictable bottlenecks on evidence,
-   not prediction.
-2. **MODULAR** — Keep UI, controllers, business logic and data access separate.
-   Reuse existing components and services before adding coupling.
-3. **MAINTAINABLE** — Follow Laravel/Vue conventions, use clear names, and keep
-   regression coverage proportional so code stays easy to read, change and ship.
-4. **NO OVERENGINEERING** — KISS and YAGNI. No abstraction, internal framework,
-   service, interface, dependency or configuration without a current need.
-5. **NO UNDERENGINEERING** — Simplicity must not remove validation,
-   authorization, transactions, data integrity, concurrency safety, error
-   handling or required tests.
-6. **MODERN USER-FRIENDLY UI/UX** — Vue/Inertia with Vuetify is the target frontend stack. Prefer existing Vuetify components over equivalent custom implementations. Maintain a consistent, responsive, accessible UI with clear loading, error, and empty states. Migrate Blade incrementally, preserve business parity, and avoid arbitrary rewrites.
+Follow the external management standards under `C:\laragon\www\prime-management\prime-management\`: `standards\ENGINEERING.md`, `standards\UI_UX.md`, `standards\MICROCOPY.md`, `standards\TESTING.md`, and `standards\DESIGN_PRIME.md` (primary visual standard; `DESIGN-system-grafana.md` remains a supporting visual reference only). Apply the standards for architecture, frontend, security, usability, copy, visual design, and verification without weakening the safety and approval rules in this file.
 
-7. **ROLE-BASED USABILITY** — PRIME has two business roles: **Admin** (master
-   data, checksheets, settings, permitted AI features; not PM Executor) and
-   **Operator** (PM Executor and Input Breakdown; not Admin/AI menus).
-   Permissions are enforced server-side, not only by hiding UI. `manage_ai`
-   stays a separate permission and no new business roles are added.
-8. **SECURE, RELIABLE & HEALTHY** — Least privilege, input validation, server
-   authorization, credential safety, database guards, transaction integrity, safe
-   failure, proportional logging and risk-based rollback/recovery.
+PRIME has two business roles: Admin (master data, checksheets, settings, permitted AI features; not PM Executor) and Operator (PM Executor and Input Breakdown; not Admin/AI menus). Enforce permissions server-side; `manage_ai` stays separate and no new business roles are added.
+
+### Product scope dan perlindungan data
+
+- Arah produk dan cakupan fitur mengikuti `PRD.md`; batas tanggung jawab modul mengikuti `modules/MODULE_CATALOG.md` beserta FEATURE/TICKETS modulnya. Kemampuan di luar cakupan PRD bukan scope kerja tanpa keputusan produk baru.
+- Perlindungan data dan histori: pertahankan histori, snapshot, audit, dan data existing; jangan menulis ulang atau menebak histori. Operasi tulis database, migration, seeder, dan Tinker hanya sesuai scope assignment dan persetujuan yang berlaku; guard database tidak boleh dilemahkan atau dilewati.
+- Status FINAL pada dokumen atau READY pada ticket bukan izin implementasi; implementation gate tetap CLOSED sampai persetujuan terpisah.
 
 ### Decision rules
 
@@ -359,21 +471,15 @@ Prefer focused evidence over repeated discovery.
 - Test proportionally to risk.
 - Make no unsupported security or scalability claims.
 - No large audit for every small change; review findings must be actionable.
+- Periksa source existing sebelum perencanaan dan implementasi; source existing menunjukkan kondisi aktual, bukan otomatis kontrak target.
+- Gunakan kemampuan native framework (Laravel, Inertia, Vue, Vuetify) apabila memenuhi kebutuhan; hindari abstraksi, service, dependency, dan infrastruktur tambahan tanpa alasan yang terukur.
+- Assignment dokumentasi tidak mewajibkan automated application test; verifikasi mengikuti scope dan risiko.
 
-## PRIME Vuetify Frontend Rules
+### Frontend tooling
 
-- Vue/Inertia and Vuetify are the approved frontend technology direction.
-- Verify installed Vue, Inertia, Vite, and Vuetify versions before relying on package APIs.
-- Vuetify installation and dependency changes require an approved implementation scope.
-- Prefer native Vuetify components before creating equivalent custom components.
-- Reuse a centralized Vuetify theme and configuration.
-- Preserve existing backend contracts, validation, authorization, routes, and business behavior.
-- Migrate existing Blade and Vue pages incrementally.
-- Retain active Blade pages until their replacements meet acceptance and cutover is approved.
-- Use Vuetify MCP when available and relevant to the current component.
-- Retrieve only the component documentation, props, events, slots, and APIs required by the active assignment.
-- Do not claim Vuetify or its MCP is installed until verified.
-- Do not introduce additional UI libraries without approval.
+- Verify installed Vue, Inertia, Vite, and Vuetify versions before relying on package APIs. Dependency and additional UI library changes require approval.
+- Use Vuetify MCP when available and relevant; retrieve only the documentation needed for the assignment. Do not claim Vuetify or its MCP is installed until verified.
+- Preserve existing backend contracts, validation, authorization, routes, and business behavior. Retain active Blade pages until replacements meet acceptance and cutover is approved.
 
 ### Official references
 

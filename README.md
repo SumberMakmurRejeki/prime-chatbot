@@ -1,141 +1,130 @@
-# PRIME Google
+# PRIME
 
-PRIME Google is an independent Laravel application derived from PRIME (preventive
-maintenance). It keeps the PRIME domain workflows while running on its own
-database and vector-store identities. It is not a deployment target for the
-original PRIME project.
+## About PRIME
 
-This repository is its own Git repository. The original PRIME working copy and
-its databases are separate and must not be modified from here.
+**PRIME (Preventive Intelligence Maintenance System)** adalah *Intelligent Maintenance Management System* berbasis web untuk membantu tim merencanakan, melaksanakan, dan memantau maintenance mesin.
 
-## Project identity
+PRIME menghubungkan data mesin, jadwal preventive maintenance, hasil pemeriksaan, dan riwayat breakdown dalam satu aplikasi. Dashboard, laporan, dan asisten AI membantu pengguna memahami informasi yang tersedia dan menindaklanjuti pekerjaan maintenance.
 
-| Item | Value |
-|---|---|
-| Project | PRIME Google |
-| Local path | `C:\laragon\www\prime-google` |
-| Repository | `SumberMakmurRejeki/prime-chatbot` (GitHub remote `origin`) |
+## Features
 
-Branch and release status change over time; consult Git for the current state.
-The external Task Hub's Project State distinguishes implemented behavior from
-local candidates, historical verification, and work that is not released or
-operationally activated.
+- **Dashboard** — Menampilkan ringkasan mesin aktif dan tidak aktif, status PM, tren pelaksanaan, serta informasi breakdown dalam periode yang dipilih. Tersedia indikator seperti MTBF dan MTBR berdasarkan data yang tercatat.
+- **Master Data dan Machine Management** — Mengelola lokasi dan mesin, termasuk status mesin dan akses mesin melalui QR. Data ini menjadi dasar penjadwalan dan pencatatan pekerjaan maintenance.
+- **Master PM Checksheet** — Mengelola checksheet, bagian mesin, standar pemeriksaan, dan pilihan tindakan untuk menyusun pekerjaan PM. Admin dapat meninjau dampak perubahan jadwal sebelum menerapkannya.
+- **PM Scheduling dan Calendar** — Mengatur jadwal pemeriksaan berdasarkan konfigurasi checksheet dan menampilkan kegiatan maintenance pada kalender.
+- **PM Executor** — Membantu Operator membuka pekerjaan PM berdasarkan mesin, mengisi hasil pemeriksaan, menyimpan draft, menambahkan dokumentasi, dan mengirim hasil untuk ditinjau.
+- **PM Review dan Approval** — Membantu Admin meninjau hasil PM yang dikirim, melihat dokumentasi dan histori, memperbaiki hasil sesuai akses, serta menyetujui pekerjaan.
+- **Breakdown Management** — Mencatat gangguan mesin dan dokumentasi terkait, menutup breakdown, serta menyediakan halaman review bagi Admin.
+- **Reports dan Analytics** — Menyediakan laporan PM dan breakdown, termasuk ekspor PDF dan Excel. Dashboard membantu melihat ringkasan dan tren berdasarkan data yang tersedia.
+- **AI Assistant** — Menyediakan percakapan bagi Admin untuk bertanya tentang riwayat pengukuran PM dan panduan teknis dari dokumen yang telah diterbitkan. Hasil bergantung pada data, konfigurasi, dan layanan yang tersedia.
+- **Knowledge Management** — Memungkinkan Admin dengan izin pengelolaan AI mengunggah PDF berbasis teks, memantau pemrosesan, mencoba ulang dokumen yang gagal, dan memublikasikan dokumen yang siap untuk pencarian.
+- **User Management dan Authorization** — Mengelola akun pengguna dan hak akses. Pengelolaan konfigurasi AI dan dokumen pengetahuan memerlukan izin khusus yang terpisah dari peran Admin.
 
-## Current task state
+## User Roles
 
-Current task status and ownership live in the external PRIME Task Hub at
-`C:\laragon\www\prime-management\prime-task-hub`. This path is specific to the
-PRIME Windows environment.
+- **Admin** mengelola data master, checksheet, pengaturan, laporan, dan review pekerjaan. Admin dapat menggunakan asisten; pengelolaan AI memerlukan izin khusus.
+- **Operator** mengakses mesin, melaksanakan PM, serta mencatat dan menindaklanjuti breakdown sesuai akses yang tersedia.
 
-- `PRIME_TASK_INDEX.md` — parent tasks and children.
-- `PRIME_ACTIVE_WORK.md` — current owners and handoffs.
-- `PROJECT_STATE.md` — code, PR, and release baseline.
+Akses ditegakkan pada server. Admin tidak menjalankan PM Executor, sedangkan Operator tidak menggunakan menu administrasi atau AI.
 
-Historical source documents are preserved under the hub's `archive/`; archived
-plans and QA results describe their original checkpoints, not current status.
-If the external folder is unavailable, report **Task Hub unavailable**; do not
-fall back to a repository snapshot.
+## Technology Stack
 
-## Current capabilities
+- **Backend:** PHP 8.5 dan Laravel 13.
+- **Frontend:** Vue 3, Inertia, Vuetify, dan Vite; halaman Blade dan Vue digunakan berdampingan.
+- **Database:** MySQL untuk aplikasi; SQLite `:memory:` digunakan secara default untuk regression PHPUnit.
+- **AI dan knowledge:** integrasi provider AI melalui backend, dengan Qdrant untuk indeks dokumen yang digunakan aplikasi.
+- **Pengujian:** PHPUnit, Node.js test runner, dan Playwright.
 
-The application implements the PRIME preventive-maintenance domain as its own
-project:
+## System Requirements
 
-- Machine and location master data, including QR-based machine access.
-- PM checksheets, schedules, generated schedule dates and occurrences.
-- PM execution capture with media evidence, review and history.
-- Breakdown reporting, maintenance calendar, dashboard and reports with
-  Excel/PDF export.
-- In-app notifications and application settings. Web Push was removed from the
-  runtime; only a legacy service-worker cleanup shim and the `push_subscriptions`
-  schema remain (see "Database identities" for the guarded secondary connection).
-- Main uses the temporary Qdrant vector store for the AI assistant. Gemini File
-  Search is its replacement with local candidate work only; it is not merged
-  into `main`. Activation requires separate verification and Owner approval.
+- PHP 8.5 dengan ekstensi yang dibutuhkan dependency, termasuk driver PDO MySQL dan SQLite.
+- Composer 2, Node.js 24 LTS, dan npm.
+- MySQL serta database yang ditujukan khusus untuk instalasi PRIME.
+- Flock sebagai local development environment utama. Flock menyajikan direktori `public/` dan memakai `.flockrc` untuk memilih seri PHP dan Node lokal; `.nvmrc` menetapkan versi Node untuk CI.
+- Untuk pemrosesan knowledge: `pdftotext`, Qdrant, konfigurasi embedding yang sesuai, dan queue worker jika menggunakan antrean asinkron.
 
-## Business roles
+Dependency PHP dan JavaScript mengikuti `composer.lock` dan `package-lock.json`.
 
-PRIME has two business roles:
+## Installation
 
-- **Admin** — administration/master data, checksheets, settings and permitted
-  AI features. Admin does not run PM Executor.
-- **Operator** — runs PM Executor and Input Breakdown. Operator does not access
-  Admin or AI menus.
+1. Gunakan source pengembangan resmi di `C:\laragon\www\prime-google` pada branch `main`. Siapkan PHP 8.5, Composer, Node.js 24, dan npm melalui Flock, serta MySQL sesuai persyaratan di atas.
 
-Permissions are enforced on the backend, not only by hiding UI. The separate
-`manage_ai` permission governs AI settings independently of the Admin role.
+2. Pasang dependency:
 
-## Stack and local setup
+   ```bash
+   composer install
+   npm ci
+   ```
 
-Laravel 13.35, PHP 8.3.36, Composer 2.x, Vue 3.5/Inertia, Node LTS, and MySQL.
-Laragon workspace: `C:\laragon\www\prime-google`; use Laragon's PHP 8.3.36
-binary explicitly if multiple PHP versions are installed.
+3. Jika `.env` belum ada, salin `.env.example` menjadi `.env`. Untuk situs development Flock, gunakan `APP_URL=https://prime-google.test` sesuai nilai pada `.env.example`. Isi `DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, serta `DB_PASSWORD` untuk database PRIME yang akan digunakan. Biarkan `DB_URL` kosong jika menggunakan pengaturan `DB_*` tersebut.
 
-1. Run `composer install`; copy `.env.example` to `.env`, set credentials, then
-   run `php artisan key:generate`.
-2. Configure only the approved development database and run migrations there.
-3. Run `npm ci` and `npm run build`.
+   Buat database baru menggunakan alat administrasi MySQL. Periksa kembali nama database dan server sebelum melanjutkan: migration dan bootstrap akan menulis data. Jangan menjalankannya pada database yang berisi data lain atau menimpa `.env` yang sudah digunakan.
 
-## Environment and database safety
+4. Untuk `.env` baru yang belum memiliki application key, jalankan:
 
-`.env.example` is for development (`db_preventive_maintenance_ai`,
-`prime_google_knowledge`); `.env.testing.example` is for QA
-(`db_preventive_maintenance_ai_test`, `prime_google_qa_knowledge`). The only
-approved MySQL databases are those two. `db_preventive_maintenance` and
-`db_preventive_maintenance_test` are protected originals. The testing database
-is for explicit QA commands only; PHPUnit never uses MySQL.
+   ```bash
+   php artisan key:generate
+   ```
 
-`TestingDatabaseServiceProvider` rejects protected MySQL connections in every
-environment and requires the approved QA database in `testing`; the guard also
-covers `webpush.database_connection`. Do not commit `.env` or credentials.
+   Jaga `APP_KEY` dan kredensial tetap rahasia. Mengganti key pada instalasi yang sudah menyimpan data terenkripsi dapat membuat data tersebut tidak terbaca.
 
-PM business dates use `Asia/Jakarta`; Laravel's global timezone remains `UTC`
-unless separately approved. Use PM business-date logic rather than changing the
-global timezone.
+5. Setelah memastikan koneksi mengarah ke database PRIME yang tepat dan dapat Anda kelola, buat tabel aplikasi:
+
+   ```bash
+   php artisan migrate --no-interaction
+   ```
+
+6. Buat Admin pertama pada database baru yang tabel `users`-nya benar-benar kosong:
+
+   ```bash
+   php artisan prime:admin:bootstrap
+   ```
+
+   Masukkan username dan nama, lalu password dan konfirmasinya melalui prompt tersembunyi. Tidak ada password default. Command ini menolak pembuatan jika sudah ada user, termasuk user yang dihapus secara lunak; jangan mengosongkan tabel untuk melewati pemeriksaan tersebut.
+
+7. Bangun aset frontend:
+
+   ```bash
+   npm run build
+   ```
+
+8. Gunakan situs development Flock `https://prime-google.test` dengan document root `public/`, lalu masuk menggunakan akun yang tersedia. Saat Flock melayani situs, tidak perlu menjalankan `php artisan serve`.
+
+Untuk lingkungan yang sudah tersedia, gunakan `.env`, database, dan akun existing; jangan mengulangi bootstrap atau migration tanpa scope dan persetujuan yang berlaku. Untuk mengerjakan frontend, `npm run dev` dapat digunakan sebagai alternatif build aset.
+
+## Gemini AI Configuration
+
+PRIME menyediakan menu konfigurasi provider untuk Admin yang memiliki izin **Pengelola AI**. API key disimpan terenkripsi dan digunakan melalui backend.
+
+1. Buka [Google AI Studio](https://aistudio.google.com/) dan masuk dengan akun Google. Pada halaman **API Keys**, buat atau pilih project dan buat API key sesuai petunjuk Google. Simpan key dengan aman; jangan memasukkannya ke source code atau repository.
+2. Pastikan Admin memiliki izin Pengelola AI. Admin pertama tidak otomatis memiliki izin ini. Jika belum ada pengelola AI, atur `SESSION_DRIVER=database` di `.env`, pastikan pengaturan tersebut efektif dan tabel sesi sudah dimigrasikan, lalu berikan akses awal kepada Admin aktif dengan mengganti `USERNAME_ADMIN` pada command berikut:
+
+   ```bash
+   php artisan ai:bootstrap-manager USERNAME_ADMIN
+   ```
+
+   Command meminta konfirmasi. Sesi pengguna yang menerima izin akan dicabut sehingga pengguna perlu masuk kembali.
+3. Masuk sebagai Admin yang memiliki izin tersebut. Buka **AI Settings → Provider Configuration**, lalu pilih **Tambah Provider**.
+4. Isi nama konfigurasi, pilih **Chatbot PRIME** pada **Digunakan untuk**, lalu masukkan:
+   - **Base URL:** `https://generativelanguage.googleapis.com/v1beta/openai`
+   - **API Key:** key Gemini dari Google AI Studio.
+   - **Model:** Model ID Gemini yang tersedia untuk akun dan mendukung chat. Gunakan **Ambil model dari provider** atau masukkan Model ID secara manual.
+5. Pilih **Simpan konfigurasi**, lalu **Uji koneksi**. Jika pengujian berhasil dan tombol **Aktifkan** tersedia, aktifkan konfigurasi tersebut.
+6. Buka **Assistant**, pilih **Chat Baru**, dan ajukan pertanyaan dengan konteks mesin atau pemeriksaan yang relevan. Jawaban bergantung pada konfigurasi, data, dokumen, dan layanan yang tersedia; periksa kembali hasil sebelum mengambil tindakan.
+
+Untuk menggunakan dokumen sebagai pengetahuan, buka **AI Settings → Knowledge Documents**, unggah PDF SOP/WI/PM berbasis teks, lalu publikasikan setelah pemrosesan selesai. Pemrosesan dokumen memerlukan layanan dan konfigurasi knowledge yang sesuai; konfigurasi chat saja tidak otomatis menyiapkan indeks dokumen.
+
+Google dapat menerapkan kuota atau biaya sesuai project dan layanan yang digunakan. Panduan API key dan endpoint tersedia di [dokumentasi Gemini](https://ai.google.dev/gemini-api/docs/api-key) dan [dokumentasi kompatibilitas OpenAI](https://ai.google.dev/gemini-api/docs/openai).
 
 ## Testing
 
-`phpunit.xml` isolates tests to SQLite `:memory:`, array cache/session/mail,
-`sync` queue, and `prime_google_qa_knowledge`. Tests must not use MySQL, Qdrant or
-the network; keep outbound HTTP fakes. Run with PHP 8.3.36:
+Jalankan pengujian sesuai perubahan dan pastikan konfigurasi test mengarah ke lingkungan yang terisolasi:
 
+```bash
+php artisan test --compact
+npm run typecheck
+node --test tests/JavaScript/*.test.js
 ```
-C:\laragon\bin\php\php-8.3.36-nts-Win32-vs16-x64\php.exe artisan test
-```
 
-In `main`, AI retrieval uses the temporary Qdrant vector store. Gemini File
-Search replacement work exists only as a local candidate and is not merged into
-`main`; separate verification and Owner approval are required before activation.
-
-The frontend migration to Laravel + Inertia/Vue with NovaSpark is incremental;
-Blade and Vue business pages coexist. Historical QA results are checkpoint-bound,
-not current or production-readiness claims.
-
-## Seeder safety
-
-`database/seeders/DatabaseSeeder.php` does not create users or account
-credentials. It seeds location and machine reference data only, and default
-seeding is restricted to the approved `local` and `testing` environments.
-Automated tests create accounts explicitly with factories or test fixtures.
-
-Development and QA accounts must be provisioned explicitly with unique
-credentials; there are no default account credentials. The QA scenario command
-`qa:provision-pm-scenario` requires the existing active, authorized
-`admin.prime` and `operator.prime` accounts. It refuses execution if either
-required account is missing or not ready.
-
-Do not run seeders against any database outside the approved identities.
-
-## Safe command boundaries
-
-- Use PHP 8.3.36 explicitly; do not rely on the ambient `PATH` version.
-- Do not connect to Qdrant or run indexing as part of setup or tests.
-- PHPUnit stays on SQLite `:memory:`; never repoint tests to MySQL.
-- Do not run `composer update` or `npm update` for baseline setup; use the
-  committed lockfiles with `composer install` and `npm ci`.
-
-## Known gaps
-
-- `public/favicon.ico` is a zero-byte placeholder and is excluded from the Git
-  baseline; it is not referenced by the application.
+Perintah JavaScript menggunakan ekspansi wildcard shell, misalnya Git Bash. PHPUnit menggunakan SQLite `:memory:` secara default; pastikan environment, koneksi WebPush, dan storage test terisolasi sebelum menjalankannya. Pengujian khusus MySQL memakai database test terpisah dan mengikuti prosedur pada `C:\laragon\www\prime-management\prime-management\standards\TESTING.md`. Pengujian browser tersedia melalui `npm run test:browser` dan menggunakan konfigurasi Playwright proyek.
 
