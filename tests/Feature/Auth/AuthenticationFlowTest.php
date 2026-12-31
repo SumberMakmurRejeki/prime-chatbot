@@ -218,6 +218,30 @@ class AuthenticationFlowTest extends TestCase
         $this->assertGuest();
     }
 
+    public function test_inactive_admin_cannot_login_even_with_correct_password(): void
+    {
+        $inactiveAdmin = User::query()->create([
+            'name' => 'Admin Nonaktif',
+            'username' => 'admin.nonaktif',
+            'password' => Hash::make('password'),
+            'role' => 'admin',
+            'is_active' => false,
+        ]);
+
+        $response = $this->from('/login')->post('/login', [
+            'username' => $inactiveAdmin->username,
+            'password' => 'password',
+        ]);
+
+        $response->assertRedirect('/login');
+        $response->assertSessionHasErrors('username');
+        $this->assertSame(
+            'Username atau password tidak valid.',
+            (string) session('errors')->first('username'),
+        );
+        $this->assertGuest();
+    }
+
     public function test_qr_before_login_redirects_to_login_and_then_machine_page(): void
     {
         $response = $this->get('/qr/qr-mch-001');

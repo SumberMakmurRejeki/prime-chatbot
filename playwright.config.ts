@@ -76,5 +76,9 @@ export default defineConfig({
             name: 'authorization',
             testMatch: /authorization\.spec\.ts/,
         },
+        {
+            name: 'login',
+            testMatch: /login\.spec\.ts/,
+        },
     ],
 });

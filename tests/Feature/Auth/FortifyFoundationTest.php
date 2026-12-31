@@ -343,6 +343,91 @@ class FortifyFoundationTest extends TestCase
         $this->assertGuest();
     }
 
+    public function test_throttle_is_scoped_to_account_and_ip(): void
+    {
+        // Kunci limiter native Fortify memuat akun dan IP. Kegagalan akun A
+        // dari IP X tidak boleh mengunci akun lain pada IP X, tidak boleh
+        // mengunci akun A dari IP Y, dan login sukses pada bucket lain tidak
+        // boleh membersihkan bucket akun A pada IP X.
+        $ipX = '203.0.113.10';
+        $ipY = '203.0.113.20';
+
+        $this->withServerVariables(['REMOTE_ADDR' => $ipX]);
+        for ($attempt = 1; $attempt <= 5; $attempt++) {
+            $this->from('/login')->post('/login', [
+                'username' => 'admin.prime',
+                'password' => 'kata-sandi-salah',
+            ])->assertSessionHasErrors('username');
+        }
+
+        $lockedOnIpX = $this->from('/login')->post('/login', [
+            'username' => 'admin.prime',
+            'password' => 'password',
+        ]);
+        $lockedOnIpX->assertRedirect('/login');
+        $lockedOnIpX->assertSessionHasErrors('username');
+        $this->assertStringContainsString(
+            'Terlalu banyak percobaan login.',
+            (string) session('errors')->first('username'),
+        );
+        $this->assertGuest();
+
+        // Akun B dari IP X tetap dapat login.
+        $this->post('/login', [
+            'username' => 'operator.prime',
+            'password' => 'password',
+        ])->assertRedirect('/machine-access');
+        $this->assertAuthenticatedAs($this->operator);
+        $this->post('/logout')->assertRedirect('/login');
+        $this->assertGuest();
+
+        // Akun A dari IP Y tetap dapat login.
+        $this->withServerVariables(['REMOTE_ADDR' => $ipY]);
+        $this->post('/login', [
+            'username' => 'admin.prime',
+            'password' => 'password',
+        ])->assertRedirect('/dashboard');
+        $this->assertAuthenticatedAs($this->admin);
+        $this->post('/logout')->assertRedirect('/login');
+        $this->assertGuest();
+
+        // Kedua login sukses di atas tidak membersihkan throttle akun A di IP X.
+        $this->withServerVariables(['REMOTE_ADDR' => $ipX]);
+        $stillLocked = $this->from('/login')->post('/login', [
+            'username' => 'admin.prime',
+            'password' => 'password',
+        ]);
+        $stillLocked->assertRedirect('/login');
+        $stillLocked->assertSessionHasErrors('username');
+        $this->assertStringContainsString(
+            'Terlalu banyak percobaan login.',
+            (string) session('errors')->first('username'),
+        );
+        $this->assertGuest();
+    }
+
+    public function test_regular_login_and_logout_do_not_change_auth_session_version(): void
+    {
+        // Login dan logout normal tidak boleh menaikkan auth_session_version;
+        // kenaikan hanya milik aksi pencabutan sesi (reset/deactivate/role).
+        $versionBefore = (int) $this->operator->auth_session_version;
+
+        $this->post('/login', [
+            'username' => 'operator.prime',
+            'password' => 'password',
+        ])->assertRedirect('/machine-access');
+        $this->assertSame($versionBefore, (int) $this->operator->fresh()->auth_session_version);
+
+        $this->post('/logout')->assertRedirect('/login');
+        $this->assertSame($versionBefore, (int) $this->operator->fresh()->auth_session_version);
+
+        $this->post('/login', [
+            'username' => 'operator.prime',
+            'password' => 'password',
+        ])->assertRedirect('/machine-access');
+        $this->assertSame($versionBefore, (int) $this->operator->fresh()->auth_session_version);
+    }
+
     public function test_login_can_succeed_again_after_limiter_window_expires(): void
     {
         for ($attempt = 1; $attempt <= 5; $attempt++) {
