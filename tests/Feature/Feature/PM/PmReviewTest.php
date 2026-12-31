@@ -280,7 +280,7 @@ class PmReviewTest extends TestCase
 
     public function test_only_admin_can_access_pm_review_pages(): void
     {
-        $this->actingAsPrime($this->operator)->get('/pm/review')->assertRedirect('/403');
+        $this->actingAsPrime($this->operator)->get('/pm/review')->assertForbidden();
 
         $guestSession = GuestSession::query()->create([
             'guest_name' => 'Guest PRIME',
@@ -291,7 +291,7 @@ class PmReviewTest extends TestCase
         $this->withSession([
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
-        ])->get('/pm/review')->assertRedirect('/403');
+        ])->get('/pm/review')->assertForbidden();
     }
 
     /**
@@ -2121,7 +2121,7 @@ class PmReviewTest extends TestCase
         $response = $this->actingAsPrime($this->operator)->delete("/pm/review/{$this->execution->id}");
 
         // Authorization enforced
-        $response->assertRedirect('/403');
+        $response->assertForbidden();
 
         // Execution unchanged
         $this->assertDatabaseHas('pm_executions', [

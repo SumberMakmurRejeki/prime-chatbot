@@ -225,12 +225,12 @@ class CalendarMaintenanceTest extends TestCase
         $this->withSession([
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
-        ])->get('/calendar')->assertRedirect('/403');
+        ])->get('/calendar')->assertForbidden();
 
         $this->withSession([
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
-        ])->get('/calendar/events?start=2026-05-01&end=2026-05-31')->assertRedirect('/403');
+        ])->get('/calendar/events?start=2026-05-01&end=2026-05-31')->assertForbidden();
     }
 
     public function test_pm_events_include_expected_title_status_and_redirect_rule(): void

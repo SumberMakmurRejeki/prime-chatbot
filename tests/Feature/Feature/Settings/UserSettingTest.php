@@ -79,12 +79,12 @@ class UserSettingTest extends TestCase
 
         $this->actingAsPrime($this->operator)
             ->get('/settings/users')
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->withSession([
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
-        ])->get('/settings/users')->assertRedirect('/403');
+        ])->get('/settings/users')->assertForbidden();
 
         $this->assertDatabaseHas('user_activity_logs', [
             'module_name' => 'authorization',
@@ -244,7 +244,7 @@ class UserSettingTest extends TestCase
     public function test_operator_and_guest_cannot_create_users_directly(): void
     {
         $data = ['name' => 'Contoh', 'username' => 'contoh.user', 'role' => 'admin', 'is_active' => true];
-        $this->actingAsPrime($this->operator)->postJson('/settings/users', $data)->assertRedirect('/403');
+        $this->actingAsPrime($this->operator)->postJson('/settings/users', $data)->assertForbidden();
         $this->post('/logout');
         // Konsumen JSON yang belum login memperoleh 401, bukan redirect HTML.
         $this->postJson('/settings/users', $data)->assertUnauthorized();
@@ -254,7 +254,7 @@ class UserSettingTest extends TestCase
             'login_at' => now(),
         ]);
         $this->withSession(['guest_session_id' => $guest->id, 'guest_name' => $guest->guest_name])
-            ->postJson('/settings/users', $data)->assertRedirect('/403');
+            ->postJson('/settings/users', $data)->assertForbidden();
         $this->assertDatabaseMissing('users', ['username' => 'contoh.user']);
     }
 

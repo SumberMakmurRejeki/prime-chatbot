@@ -120,7 +120,7 @@ class ActivityLogTest extends TestCase
 
         $this->actingAsPrime($this->operator)
             ->get('/settings/activity-logs')
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         // List tetap melalui middleware role existing (redirect HTML),
         // sedangkan detail JSON berada di luar grup role sehingga operator
@@ -155,7 +155,7 @@ class ActivityLogTest extends TestCase
 
         // Sesi tamu PRIME lolos prime.auth sebagai identitas tamu, tetapi
         // list tetap ditolak middleware role admin (redirect HTML).
-        $this->get('/settings/activity-logs')->assertRedirect('/403');
+        $this->get('/settings/activity-logs')->assertForbidden();
 
         // Detail JSON berada di luar grup role; tamu menerima 403 generik
         // tanpa data, sama seperti operator.

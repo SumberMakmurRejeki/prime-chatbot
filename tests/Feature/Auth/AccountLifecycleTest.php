@@ -2,10 +2,13 @@
 
 namespace Tests\Feature\Auth;
 
+use App\Models\Location;
+use App\Models\Machine;
 use App\Models\User;
 use App\Models\UserActivityLog;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -345,7 +348,7 @@ class AccountLifecycleTest extends TestCase
 
         $this->beAs($permanentOperator)
             ->patch("/settings/users/{$target->id}/reset-password", ['admin_password' => 'apa-saja-12345'])
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         auth()->logout();
         $this->flushSession();
@@ -379,6 +382,234 @@ class AccountLifecycleTest extends TestCase
         $this->assertFalse($fresh->must_change_password);
     }
 
+    public function test_temporary_operator_qr_destination_survives_mandatory_password_change(): void
+    {
+        $machine = $this->makeMachine('MCH-LC-001', 'qr-lc-001');
+        $operator = $this->makeTemporaryUser('operator.qr.lifecycle', now()->addHours(24));
+
+        $this->get('/qr/qr-lc-001')->assertRedirect('/login');
+
+        $this->post('/login', [
+            'username' => $operator->username,
+            'password' => self::TEMPORARY_PASSWORD,
+        ])->assertRedirect('/account/change-password');
+
+        $this->assertSame(route('machines.show', $machine->machine_code), session('validated_redirect_to'));
+
+        $this->post('/account/change-password', $this->changePasswordPayload())
+            ->assertRedirect(route('machines.show', $machine->machine_code));
+
+        // Tujuan dikonsumsi tepat sekali; tidak tersisa di session baru.
+        $this->assertNull(session('validated_redirect_to'));
+    }
+
+    public function test_temporary_admin_qr_destination_survives_mandatory_password_change(): void
+    {
+        $machine = $this->makeMachine('MCH-LC-002', 'qr-lc-002');
+        $admin = $this->makeTemporaryUser('admin.qr.lifecycle', now()->addHours(24), 'admin');
+
+        $this->get('/qr/qr-lc-002')->assertRedirect('/login');
+
+        $this->post('/login', [
+            'username' => $admin->username,
+            'password' => self::TEMPORARY_PASSWORD,
+        ])->assertRedirect('/account/change-password');
+
+        $this->post('/account/change-password', $this->changePasswordPayload())
+            ->assertRedirect(route('machines.show', $machine->machine_code));
+
+        $this->assertNull(session('validated_redirect_to'));
+    }
+
+    public function test_temporary_admin_without_qr_falls_back_to_dashboard_after_password_change(): void
+    {
+        $admin = $this->makeTemporaryUser('admin.plain.lifecycle', now()->addHours(24), 'admin');
+
+        $this->post('/login', [
+            'username' => $admin->username,
+            'password' => self::TEMPORARY_PASSWORD,
+        ])->assertRedirect('/account/change-password');
+
+        $this->post('/account/change-password', $this->changePasswordPayload())
+            ->assertRedirect('/dashboard');
+    }
+
+    public function test_stale_qr_destination_is_discarded_when_next_login_has_no_qr(): void
+    {
+        $machine = $this->makeMachine('MCH-LC-003', 'qr-lc-003');
+        $operator = $this->makeTemporaryUser('operator.stale.lifecycle', now()->addHours(24));
+
+        $this->get('/qr/qr-lc-003')->assertRedirect('/login');
+        $this->post('/login', [
+            'username' => $operator->username,
+            'password' => self::TEMPORARY_PASSWORD,
+        ])->assertRedirect('/account/change-password');
+        $this->assertSame(route('machines.show', $machine->machine_code), session('validated_redirect_to'));
+
+        $this->post('/logout')->assertRedirect('/login');
+        $this->app['auth']->forgetGuards();
+
+        // Tanam sisa tujuan QR pada session secara sengaja; jangan flushSession
+        // agar test gagal bila LoginResponse berhenti membersihkan key ini.
+        $staleDestination = route('machines.show', $machine->machine_code);
+        $this->withSession(['validated_redirect_to' => $staleDestination]);
+        $this->assertSame($staleDestination, session('validated_redirect_to'));
+
+        // Login baru tanpa QR tidak boleh mewarisi tujuan QR sesi sebelumnya.
+        $this->post('/login', [
+            'username' => $operator->username,
+            'password' => self::TEMPORARY_PASSWORD,
+        ])->assertRedirect('/account/change-password');
+
+        $this->assertNull(session('validated_redirect_to'));
+
+        $this->post('/account/change-password', $this->changePasswordPayload())
+            ->assertRedirect('/machine-access');
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string, 2: bool, 3: string}>
+     */
+    public static function validMachineQrProvider(): array
+    {
+        return [
+            'operator alfanumerik aktif' => ['operator', 'MCH-LC-101', true, 'active'],
+            'admin spasi aktif' => ['admin', 'MCH LC 102', true, 'active'],
+            'operator spasi aktif' => ['operator', 'MCH LC 103', true, 'active'],
+            'admin unicode aktif' => ['admin', 'MCH-ÜNÏ-104', true, 'active'],
+            'operator unicode aktif' => ['operator', 'MCH-ÜNÏ-105', true, 'active'],
+            'admin nonaktif' => ['admin', 'MCH-NONAKTIF-106', false, 'inactive'],
+            'operator nonaktif' => ['operator', 'MCH-NONAKTIF-107', false, 'inactive'],
+            'admin pensiun' => ['admin', 'MCH-PENSIUN-108', false, 'retired'],
+            'operator pensiun' => ['operator', 'MCH-PENSIUN-109', false, 'retired'],
+        ];
+    }
+
+    #[DataProvider('validMachineQrProvider')]
+    public function test_qr_destination_round_trips_after_password_change_for_valid_machine_codes(
+        string $role,
+        string $machineCode,
+        bool $isActive,
+        string $lifecycleStatus,
+    ): void {
+        $machine = $this->makeMachine(
+            $machineCode,
+            'qr-fix-'.md5($role.$machineCode),
+            $isActive,
+            $lifecycleStatus,
+        );
+        $username = 'user.qr.fix.'.substr(md5($role.$machineCode), 0, 12);
+        $user = $this->makeTemporaryUser($username, now()->addHours(24), $role);
+
+        $this->get('/qr/'.$machine->qr_token)->assertRedirect('/login');
+
+        $this->post('/login', [
+            'username' => $user->username,
+            'password' => self::TEMPORARY_PASSWORD,
+        ])->assertRedirect('/account/change-password');
+
+        $destination = route('machines.show', $machine->machine_code);
+        $this->assertSame($destination, session('validated_redirect_to'));
+
+        $this->post('/account/change-password', $this->changePasswordPayload())
+            ->assertRedirect($destination);
+        $this->assertNull(session('validated_redirect_to'));
+
+        $this->withCookie(config('session.cookie'), session()->getId());
+        $this->app['auth']->forgetGuards();
+        $this->get($destination)->assertOk();
+    }
+
+    public function test_removed_machine_destination_falls_back_to_role_default(): void
+    {
+        $machine = $this->makeMachine('MCH-LC-004', 'qr-lc-004');
+        $operator = $this->makeTemporaryUser('operator.removed.lifecycle', now()->addHours(24));
+
+        $this->get('/qr/qr-lc-004')->assertRedirect('/login');
+        $this->post('/login', [
+            'username' => $operator->username,
+            'password' => self::TEMPORARY_PASSWORD,
+        ])->assertRedirect('/account/change-password');
+
+        // Mesin dihapus setelah login sebelum password sementara diganti;
+        // tujuan yang tidak lagi tersedia tidak boleh menghasilkan 404.
+        $machine->delete();
+
+        $this->post('/account/change-password', $this->changePasswordPayload())
+            ->assertRedirect('/machine-access');
+        $this->assertNull(session('validated_redirect_to'));
+    }
+
+    public function test_tampered_qr_destination_is_rejected_and_falls_back(): void
+    {
+        $this->makeMachine('MCH-LC-005', 'qr-lc-005');
+        $operator = $this->makeTemporaryUser('operator.tamper.lifecycle', now()->addHours(24));
+
+        $this->get('/qr/qr-lc-005')->assertRedirect('/login');
+        $this->post('/login', [
+            'username' => $operator->username,
+            'password' => self::TEMPORARY_PASSWORD,
+        ])->assertRedirect('/account/change-password');
+
+        $this->withSession(['validated_redirect_to' => 'https://evil.example/machines/MCH-LC-005'])
+            ->post('/account/change-password', $this->changePasswordPayload())
+            ->assertRedirect('/machine-access');
+
+        $this->assertNull(session('validated_redirect_to'));
+    }
+
+    public function test_invalid_qr_token_leaves_no_destination_before_password_change(): void
+    {
+        $operator = $this->makeTemporaryUser('operator.invalidqr.lifecycle', now()->addHours(24));
+
+        $this->get('/qr/qr-tidak-ada')->assertRedirect(route('machine-not-found'));
+
+        $this->post('/login', [
+            'username' => $operator->username,
+            'password' => self::TEMPORARY_PASSWORD,
+        ])->assertRedirect('/account/change-password');
+
+        $this->assertNull(session('validated_redirect_to'));
+
+        $this->post('/account/change-password', $this->changePasswordPayload())
+            ->assertRedirect('/machine-access');
+    }
+
+    /**
+     * Payload ganti password sementara yang valid.
+     *
+     * @return array<string, string>
+     */
+    private function changePasswordPayload(): array
+    {
+        return [
+            'current_password' => self::TEMPORARY_PASSWORD,
+            'password' => self::PERMANENT_PASSWORD,
+            'password_confirmation' => self::PERMANENT_PASSWORD,
+        ];
+    }
+
+    private function makeMachine(
+        string $machineCode,
+        string $qrToken,
+        bool $isActive = true,
+        string $lifecycleStatus = 'active',
+    ): Machine {
+        $location = Location::query()->firstOrCreate(
+            ['location_code' => 'LOC-LC'],
+            ['location_name' => 'Line Lifecycle', 'is_active' => true],
+        );
+
+        return Machine::query()->create([
+            'location_id' => $location->id,
+            'machine_code' => $machineCode,
+            'machine_name' => 'Mesin Lifecycle',
+            'qr_token' => $qrToken,
+            'is_active' => $isActive,
+            'lifecycle_status' => $lifecycleStatus,
+        ]);
+    }
+
     /**
      * Autentikasi test dengan snapshot session versi akun saat ini.
      * Tanpa snapshot ini middleware B2 menolak session actingAs polos.
@@ -403,9 +634,9 @@ class AccountLifecycleTest extends TestCase
     /**
      * Buat akun temporary. False berarti expiry null secara eksplisit.
      */
-    private function makeTemporaryUser(string $username, mixed $expiresAt = null): User
+    private function makeTemporaryUser(string $username, mixed $expiresAt = null, string $role = 'operator'): User
     {
-        $user = $this->makeUser($username, 'operator', self::TEMPORARY_PASSWORD);
+        $user = $this->makeUser($username, $role, self::TEMPORARY_PASSWORD);
         $user->forceFill([
             'must_change_password' => true,
             'temporary_password_expires_at' => $expiresAt === false ? null : ($expiresAt ?? now()->addHours(24)),

@@ -55,7 +55,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
 
         $this->actingAsPrime($operator)
             ->get(route('master-checksheet.vue-candidate.create'))
-            ->assertRedirect('/403');
+            ->assertForbidden();
     }
 
     public function test_operator_cannot_update_candidate_checksheet(): void
@@ -79,7 +79,7 @@ class MasterPmChecksheetVueCandidateTest extends TestCase
                 'is_active' => '1',
                 'wizard_payload' => json_encode($payload, JSON_THROW_ON_ERROR),
             ])
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->assertSame('Preview Checksheet', $checksheet->fresh()->checksheet_name);
         $this->assertSame(1, PmChecksheetMachine::query()->count());

@@ -287,7 +287,7 @@ class PmChecksheetScheduleReconciliationTest extends TestCase
 
         $this->actingAsPrime($this->operator)
             ->post(route('master-checksheet.reconcile-schedule-dates', $checksheet->id))
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->assertScheduleDates($schedule, []);
     }

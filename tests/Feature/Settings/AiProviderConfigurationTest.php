@@ -37,8 +37,8 @@ class AiProviderConfigurationTest extends TestCase
         $this->actingAsPrime($this->admin)->get('/settings/ai/providers')->assertForbidden();
         $this->actingAsPrime($this->admin)->post('/settings/ai/providers', $this->validPayload())->assertForbidden();
         $this->assertAuthenticatedAs($this->admin, 'web');
-        $this->actingAsPrime($this->operator)->get('/settings/ai/providers')->assertRedirect('/403');
-        $this->actingAsPrime($this->operator)->post('/settings/ai/providers', $this->validPayload())->assertRedirect('/403');
+        $this->actingAsPrime($this->operator)->get('/settings/ai/providers')->assertForbidden();
+        $this->actingAsPrime($this->operator)->post('/settings/ai/providers', $this->validPayload())->assertForbidden();
         $this->assertAuthenticatedAs($this->operator, 'web');
 
         // Akun nonaktif dicabut oleh middleware lifecycle sebelum pemeriksaan izin berjalan.
@@ -63,8 +63,8 @@ class AiProviderConfigurationTest extends TestCase
             'guest_name' => $guestSession->guest_name,
         ]);
 
-        $this->get('/settings/ai/providers')->assertRedirect('/403');
-        $this->post('/settings/ai/providers', $this->validPayload())->assertRedirect('/403');
+        $this->get('/settings/ai/providers')->assertForbidden();
+        $this->post('/settings/ai/providers', $this->validPayload())->assertForbidden();
         $this->assertDatabaseCount('ai_provider_configurations', 0);
         $this->assertDatabaseCount('ai_provider_configuration_revisions', 0);
     }
@@ -393,7 +393,7 @@ class AiProviderConfigurationTest extends TestCase
         $configuration = AiProviderConfiguration::query()->firstOrFail();
 
         $this->actingAsPrime($this->admin)->delete('/settings/ai/providers/'.$configuration->id)->assertForbidden();
-        $this->actingAsPrime($this->operator)->delete('/settings/ai/providers/'.$configuration->id)->assertRedirect('/403');
+        $this->actingAsPrime($this->operator)->delete('/settings/ai/providers/'.$configuration->id)->assertForbidden();
         $this->app['auth']->logout();
         $this->delete('/settings/ai/providers/'.$configuration->id)->assertRedirect('/login');
 

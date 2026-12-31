@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Http\Controllers\Auth\ForbiddenController;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -15,12 +16,16 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class EnsureActiveAdmin
 {
+    public function __construct(
+        protected ForbiddenController $forbidden,
+    ) {}
+
     public function handle(Request $request, Closure $next): Response
     {
         $user = Auth::user();
 
         if ($user === null || $user->role !== 'admin' || ! $user->is_active) {
-            return redirect()->route('forbidden');
+            return $this->forbidden->forbiddenResponse($request);
         }
 
         return $next($request);

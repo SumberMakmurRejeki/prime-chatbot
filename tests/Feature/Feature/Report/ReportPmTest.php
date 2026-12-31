@@ -821,7 +821,7 @@ class ReportPmTest extends TestCase
     {
         $this->actingAsPrime($this->operator)
             ->get('/report/pm')
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $guestSession = GuestSession::query()->create([
             'guest_name' => 'Guest PRIME',
@@ -833,7 +833,7 @@ class ReportPmTest extends TestCase
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
         ])->get('/report/pm')
-            ->assertRedirect('/403');
+            ->assertForbidden();
     }
 
     public function test_report_pm_filter_by_machine_and_warning(): void

@@ -113,7 +113,7 @@ class ReportBreakdownTest extends TestCase
     {
         $this->actingAsPrime($this->operator)
             ->get('/report/breakdown')
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $guestSession = GuestSession::query()->create([
             'guest_name' => 'Guest PRIME',
@@ -125,7 +125,7 @@ class ReportBreakdownTest extends TestCase
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
         ])->get('/report/breakdown')
-            ->assertRedirect('/403');
+            ->assertForbidden();
     }
 
     public function test_report_breakdown_filter_by_location_status_and_search(): void

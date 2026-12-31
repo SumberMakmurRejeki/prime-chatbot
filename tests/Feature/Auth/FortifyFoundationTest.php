@@ -208,7 +208,94 @@ class FortifyFoundationTest extends TestCase
             'encoded separator' => ['https://prime-google.test/machines/%2e%2e%2fdashboard'],
             'prefix tanpa route sah' => ['https://prime-google.test/machines/'],
             'route internal lain' => ['https://prime-google.test/dashboard'],
+            'mesin tidak ditemukan' => ['https://prime-google.test/machines/MCH-TIDAK-ADA'],
+            'encoded slash' => ['https://prime-google.test/machines/MCH%2F001'],
+            'encoded backslash' => ['https://prime-google.test/machines/MCH%5C001'],
+            'double encoding berbahaya' => ['https://prime-google.test/machines/MCH%252F001'],
+            'encoding malformed' => ['https://prime-google.test/machines/MCH%ZZ'],
+            'dot segment' => ['https://prime-google.test/machines/..'],
+            'control char ter-encoded' => ['https://prime-google.test/machines/MCH%0A001'],
+            'encoded query delimiter' => ['https://prime-google.test/machines/MCH%3F001'],
+            'encoded fragment delimiter' => ['https://prime-google.test/machines/MCH%23001'],
+            'literal slash pada segmen' => ['https://prime-google.test/machines/MCH/001'],
+            'literal query pada URL' => ['https://prime-google.test/machines/A?x=1'],
+            'literal fragment pada URL' => ['https://prime-google.test/machines/B#1'],
+            'literal percent malformed' => ['https://prime-google.test/machines/100%'],
         ];
+    }
+
+    public function test_soft_deleted_machine_qr_destination_is_rejected(): void
+    {
+        $location = Location::query()->create([
+            'location_code' => 'LOC-QR-DEL',
+            'location_name' => 'Line QR Deleted',
+            'is_active' => true,
+        ]);
+        $machine = Machine::query()->create([
+            'location_id' => $location->id,
+            'machine_code' => 'MCH-QR-DEL-001',
+            'machine_name' => 'Mesin QR Terhapus',
+            'qr_token' => 'qr-fortify-deleted',
+            'is_active' => true,
+        ]);
+        $machine->delete();
+
+        $this->withSession(['redirect_to' => route('machines.show', $machine->machine_code)]);
+
+        $this->post('/login', [
+            'username' => 'operator.prime',
+            'password' => 'password',
+        ])->assertRedirect('/machine-access');
+
+        $this->assertAuthenticatedAs($this->operator);
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string, 2: bool, 3: string}>
+     */
+    public static function validQrMachineProvider(): array
+    {
+        return [
+            'operator alfanumerik' => ['operator', 'MCH-QR-101', true, 'active'],
+            'admin spasi' => ['admin', 'MCH QR 102', true, 'active'],
+            'operator spasi' => ['operator', 'MCH QR 103', true, 'active'],
+            'admin unicode' => ['admin', 'MCH-ÜNÏ-104', true, 'active'],
+            'operator unicode' => ['operator', 'MCH-ÜNÏ-105', true, 'active'],
+            'admin nonaktif' => ['admin', 'MCH-QR-NONAKTIF-106', false, 'inactive'],
+            'operator nonaktif' => ['operator', 'MCH-QR-NONAKTIF-107', false, 'inactive'],
+            'admin pensiun' => ['admin', 'MCH-QR-PENSIUN-108', false, 'retired'],
+            'operator pensiun' => ['operator', 'MCH-QR-PENSIUN-109', false, 'retired'],
+        ];
+    }
+
+    #[DataProvider('validQrMachineProvider')]
+    public function test_qr_destination_is_used_after_normal_login_for_valid_machine_codes(
+        string $role,
+        string $machineCode,
+        bool $isActive,
+        string $lifecycleStatus,
+    ): void {
+        $location = Location::query()->firstOrCreate(
+            ['location_code' => 'LOC-QR-VALID'],
+            ['location_name' => 'Line QR Valid', 'is_active' => true],
+        );
+        $machine = Machine::query()->create([
+            'location_id' => $location->id,
+            'machine_code' => $machineCode,
+            'machine_name' => 'Mesin QR Valid',
+            'qr_token' => 'qr-valid-'.md5($role.$machineCode),
+            'is_active' => $isActive,
+            'lifecycle_status' => $lifecycleStatus,
+        ]);
+
+        $this->get('/qr/'.$machine->qr_token)->assertRedirect('/login');
+
+        $this->post('/login', [
+            'username' => $role === 'admin' ? 'admin.prime' : 'operator.prime',
+            'password' => 'password',
+        ])->assertRedirect(route('machines.show', $machine->machine_code));
+
+        $this->get(route('machines.show', $machine->machine_code))->assertOk();
     }
 
     public function test_valid_machine_profile_redirect_is_rebuilt_from_route(): void

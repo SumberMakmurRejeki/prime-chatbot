@@ -57,9 +57,9 @@ class AiManagerTest extends TestCase
 
     public function test_only_active_capable_admin_can_view_manager_screen_and_sidebar_link(): void
     {
-        $this->actingAsPrime($this->operator)->get('/settings/ai/managers')->assertRedirect('/403');
+        $this->actingAsPrime($this->operator)->get('/settings/ai/managers')->assertForbidden();
         $this->actingAsPrime($this->admin)->get('/settings/ai/managers')->assertForbidden();
-        $this->actingAsPrime($this->operator)->post('/settings/ai/managers', ['target_user_id' => $this->manager->id, 'current_password' => 'password'])->assertRedirect('/403');
+        $this->actingAsPrime($this->operator)->post('/settings/ai/managers', ['target_user_id' => $this->manager->id, 'current_password' => 'password'])->assertForbidden();
         $this->actingAsPrime($this->admin)->post('/settings/ai/managers', [
             'target_user_id' => $this->operator->id,
             'current_password' => 'password',

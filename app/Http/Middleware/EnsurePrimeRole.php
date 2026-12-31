@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Http\Controllers\Auth\ForbiddenController;
 use App\Services\Auth\ActivityLogService;
 use App\Services\Auth\PrimeAuthService;
 use Closure;
@@ -13,6 +14,7 @@ class EnsurePrimeRole
     public function __construct(
         protected PrimeAuthService $primeAuth,
         protected ActivityLogService $activityLog,
+        protected ForbiddenController $forbidden,
     ) {}
 
     /**
@@ -38,7 +40,7 @@ class EnsurePrimeRole
                 ),
             );
 
-            return redirect()->route('forbidden');
+            return $this->forbidden->forbiddenResponse($request);
         }
 
         return $next($request);

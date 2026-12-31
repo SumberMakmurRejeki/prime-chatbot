@@ -2,14 +2,19 @@
 
 namespace Tests\Feature\Auth;
 
+use App\Http\Controllers\Auth\ForbiddenController;
 use App\Http\Middleware\EnsureOperatorSessionLifetime;
 use App\Http\Middleware\EnsurePrimeAuthenticated;
 use App\Http\Middleware\EnsurePrimeRole;
+use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\RedirectIfPrimeAuthenticated;
+use App\Models\Breakdown;
+use App\Models\BreakdownMedia;
 use App\Models\GuestSession;
 use App\Models\Location;
 use App\Models\Machine;
 use App\Models\User;
+use App\Models\UserActivityLog;
 use Illuminate\Auth\Middleware\Authorize;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Cookie\Middleware\EncryptCookies;
@@ -17,6 +22,8 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Testing\TestResponse;
+use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
 /**
@@ -140,11 +147,11 @@ class AuthBoundaryMiddlewareTest extends TestCase
         // tidak boleh dicabut oleh penolakan role.
         $this->beAs($this->operator)
             ->patch("/pm/master-lokasi/{$this->location->id}/nonaktifkan")
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->beAs($this->operator)
             ->patch('/pm/master-lokasi/99999/nonaktifkan')
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->assertAuthenticatedAs($this->operator);
         $this->get('/machine-access')->assertOk();
@@ -157,27 +164,27 @@ class AuthBoundaryMiddlewareTest extends TestCase
         // semua verb, dan penolakan ini tidak mencabut session Admin.
         $this->beAs($this->admin)
             ->get('/pm/executor/MCH-BOUNDARY')
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->beAs($this->admin)
             ->post('/pm/executor/MCH-BOUNDARY/start')
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->beAs($this->admin)
             ->post('/pm/executor/MCH-BOUNDARY/draft')
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->beAs($this->admin)
             ->post('/pm/executor/MCH-BOUNDARY/submit')
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->beAs($this->admin)
             ->post('/pm/executor/MCH-BOUNDARY/media/upload')
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->beAs($this->admin)
             ->delete('/pm/executor/MCH-BOUNDARY/media/1')
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->assertAuthenticatedAs($this->admin);
         $this->get('/machines/MCH-BOUNDARY')->assertOk();
@@ -199,12 +206,12 @@ class AuthBoundaryMiddlewareTest extends TestCase
             'guest_name' => $guestSession->guest_name,
         ]);
 
-        $this->get('/pm/executor/MCH-BOUNDARY')->assertRedirect('/403');
-        $this->post('/pm/executor/MCH-BOUNDARY/start')->assertRedirect('/403');
-        $this->get('/machine-access')->assertRedirect('/403');
-        $this->get('/pm/review')->assertRedirect('/403');
-        $this->get('/report/pm')->assertRedirect('/403');
-        $this->get('/settings/users')->assertRedirect('/403');
+        $this->get('/pm/executor/MCH-BOUNDARY')->assertForbidden();
+        $this->post('/pm/executor/MCH-BOUNDARY/start')->assertForbidden();
+        $this->get('/machine-access')->assertForbidden();
+        $this->get('/pm/review')->assertForbidden();
+        $this->get('/report/pm')->assertForbidden();
+        $this->get('/settings/users')->assertForbidden();
 
         $this->assertSame($guestSession->id, session('guest_session_id'));
         $this->get('/dashboard')->assertOk();
@@ -225,8 +232,8 @@ class AuthBoundaryMiddlewareTest extends TestCase
             'guest_name' => $guestSession->guest_name,
         ]);
 
-        $this->get('/machines/MCH-BOUNDARY')->assertRedirect('/403');
-        $this->get('/machines/MCH-TIDAK-ADA')->assertRedirect('/403');
+        $this->get('/machines/MCH-BOUNDARY')->assertForbidden();
+        $this->get('/machines/MCH-TIDAK-ADA')->assertForbidden();
 
         $this->assertSame($guestSession->id, session('guest_session_id'));
         $this->get('/dashboard')->assertOk();
@@ -320,6 +327,292 @@ class AuthBoundaryMiddlewareTest extends TestCase
     {
         return $this->actingAs($user)
             ->withSession(['auth_session_version' => (int) $user->fresh()->auth_session_version]);
+    }
+
+    public function test_wrong_role_html_request_renders_forbidden_page_with_role_based_action(): void
+    {
+        // Penolakan role kini berupa halaman Vue berstatus 403, bukan
+        // redirect ke halaman terpisah. Tombol kembali mengikuti peran sah
+        // dan sesi pengguna tidak dicabut oleh penolakan.
+        $this->beAs($this->operator)
+            ->get('/settings/users')
+            ->assertForbidden()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Auth/Forbidden')
+                ->where('title', 'Akses tidak diizinkan')
+                ->where('message', 'Anda tidak memiliki izin untuk membuka halaman ini.')
+                ->where('actionLabel', 'Kembali ke Akses Mesin')
+                ->where('actionHref', route('machine-access')));
+
+        $this->assertAuthenticatedAs($this->operator);
+        $this->get('/machine-access')->assertOk();
+
+        $this->beAs($this->admin)
+            ->get('/machine-access')
+            ->assertForbidden()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Auth/Forbidden')
+                ->where('actionLabel', 'Kembali ke Dashboard')
+                ->where('actionHref', route('dashboard')));
+    }
+
+    public function test_wrong_role_inertia_request_receives_inertia_forbidden_page_with_403(): void
+    {
+        $response = $this->beAs($this->operator)
+            ->withHeaders([
+                'X-Inertia' => 'true',
+                'X-Inertia-Version' => $this->currentInertiaVersion(),
+            ])
+            ->get('/settings/users');
+
+        $response->assertForbidden()
+            ->assertHeader('X-Inertia', 'true')
+            ->assertJsonPath('component', 'Auth/Forbidden')
+            ->assertJsonPath('props.actionLabel', 'Kembali ke Akses Mesin')
+            ->assertJsonPath('props.actionHref', route('machine-access'));
+
+        $this->assertAuthenticatedAs($this->operator);
+    }
+
+    public function test_stale_inertia_asset_version_reloads_with_409_then_renders_forbidden(): void
+    {
+        $staleHeaders = [
+            'X-Inertia' => 'true',
+            'X-Inertia-Version' => 'versi-aset-basi',
+        ];
+
+        $stale = $this->beAs($this->operator)
+            ->withHeaders($staleHeaders)
+            ->get('/settings/users');
+
+        $stale->assertStatus(409);
+        $location = (string) $stale->headers->get('X-Inertia-Location');
+        $this->assertSame(url('/settings/users'), $location);
+        $this->assertSame($this->currentInertiaVersion(), (string) $stale->headers->get('X-Inertia-Version'));
+
+        $reload = $this->beAs($this->operator)
+            ->withHeaders([
+                'X-Inertia' => 'true',
+                'X-Inertia-Version' => (string) $stale->headers->get('X-Inertia-Version'),
+            ])
+            ->get('/settings/users');
+
+        $reload->assertForbidden()
+            ->assertJsonPath('component', 'Auth/Forbidden')
+            ->assertJsonPath('props.actionLabel', 'Kembali ke Akses Mesin')
+            ->assertJsonPath('props.actionHref', route('machine-access'));
+
+        $this->assertAuthenticatedAs($this->operator);
+    }
+
+    public function test_stale_inertia_version_does_not_turn_forbidden_mutation_into_409(): void
+    {
+        $before = User::query()->count();
+
+        $response = $this->beAs($this->operator)
+            ->withHeaders([
+                'X-Inertia' => 'true',
+                'X-Inertia-Version' => 'versi-aset-basi',
+            ])
+            ->post('/settings/users', [
+                'name' => 'Tidak Boleh Dibuat',
+                'username' => 'tidak.boleh.dibuat',
+                'role' => 'operator',
+                'password' => 'PasswordKuat123',
+                'password_confirmation' => 'PasswordKuat123',
+            ]);
+
+        $response->assertForbidden();
+        $this->assertSame($before, User::query()->count());
+        $this->assertAuthenticatedAs($this->operator);
+    }
+
+    public function test_wrong_role_json_request_receives_safe_json_403(): void
+    {
+        $response = $this->beAs($this->operator)->getJson('/settings/users');
+
+        $response->assertForbidden()
+            ->assertHeader('content-type', 'application/json')
+            ->assertExactJson(['message' => ForbiddenController::JSON_MESSAGE]);
+
+        $this->assertAuthenticatedAs($this->operator);
+    }
+
+    public function test_guest_session_role_denial_keeps_session_and_uses_dashboard_action(): void
+    {
+        $guestSession = GuestSession::query()->create([
+            'guest_name' => 'Visitor Denial',
+            'session_id' => 'guest-denial-session',
+            'login_at' => now(),
+        ]);
+
+        $this->withSession([
+            'guest_session_id' => $guestSession->id,
+            'guest_name' => $guestSession->guest_name,
+        ]);
+
+        $this->get('/machine-access')
+            ->assertForbidden()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Auth/Forbidden')
+                ->where('actionLabel', 'Kembali ke Dashboard')
+                ->where('actionHref', route('dashboard')));
+
+        $this->getJson('/pm/executor/MCH-BOUNDARY')
+            ->assertForbidden()
+            ->assertExactJson(['message' => ForbiddenController::JSON_MESSAGE]);
+
+        $this->assertSame($guestSession->id, session('guest_session_id'));
+        $this->get('/dashboard')->assertOk();
+    }
+
+    public function test_role_denial_is_audited_once_and_direct_forbidden_route_renders_page(): void
+    {
+        $this->beAs($this->operator)->get('/settings/users')->assertForbidden();
+
+        $this->assertSame(1, UserActivityLog::query()
+            ->where('module_name', 'authorization')
+            ->where('action', 'access_denied')
+            ->count());
+
+        $this->get('/403')
+            ->assertForbidden()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Auth/Forbidden')
+                ->where('actionLabel', 'Kembali ke Akses Mesin')
+                ->where('actionHref', route('machine-access')));
+
+        // Membuka halaman penolakan tidak boleh menulis audit kedua.
+        $this->assertSame(1, UserActivityLog::query()
+            ->where('module_name', 'authorization')
+            ->where('action', 'access_denied')
+            ->count());
+        $this->assertAuthenticatedAs($this->operator);
+    }
+
+    public function test_admin_without_manage_ai_receives_forbidden_page_from_gate_and_cannot_mutate(): void
+    {
+        $admin = $this->makeUser('admin.noai.boundary', 'admin');
+
+        $gatePage = $this->beAs($admin)
+            ->get('/settings/ai/providers');
+        $gatePage->assertForbidden()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Auth/Forbidden')
+                ->where('actionLabel', 'Kembali ke Dashboard')
+                ->where('actionHref', route('dashboard')));
+        $this->assertSecurityHeaders($gatePage);
+
+        $gateJson = $this->beAs($admin)
+            ->postJson('/settings/ai/providers', ['provider' => 'gemini']);
+        $gateJson->assertForbidden()
+            ->assertExactJson(['message' => ForbiddenController::JSON_MESSAGE]);
+        $this->assertSecurityHeaders($gateJson);
+
+        $this->assertDatabaseCount('ai_provider_configurations', 0);
+        $this->assertDatabaseCount('ai_provider_configuration_revisions', 0);
+        $this->assertAuthenticatedAs($admin);
+
+        // manage_ai terpisah dari akses Assistant: Admin aktif tanpa manage_ai tetap diterima.
+        $this->get('/assistant')->assertOk();
+    }
+
+    public function test_operator_and_guest_are_denied_from_assistant_without_mutation(): void
+    {
+        $this->beAs($this->operator)
+            ->get('/assistant')
+            ->assertForbidden()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Auth/Forbidden')
+                ->where('actionLabel', 'Kembali ke Akses Mesin')
+                ->where('actionHref', route('machine-access')));
+
+        $this->beAs($this->operator)
+            ->postJson('/assistant/conversations')
+            ->assertForbidden()
+            ->assertExactJson(['message' => ForbiddenController::JSON_MESSAGE]);
+
+        $this->assertDatabaseCount('agent_conversations', 0);
+        $this->assertAuthenticatedAs($this->operator);
+
+        auth()->logout();
+        $this->flushSession();
+
+        $guestSession = GuestSession::query()->create([
+            'guest_name' => 'Visitor Assistant Denial',
+            'session_id' => 'guest-assistant-denial-session',
+            'login_at' => now(),
+        ]);
+
+        $this->withSession([
+            'guest_session_id' => $guestSession->id,
+            'guest_name' => $guestSession->guest_name,
+        ]);
+
+        $this->get('/assistant')
+            ->assertForbidden()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Auth/Forbidden')
+                ->where('actionLabel', 'Kembali ke Dashboard')
+                ->where('actionHref', route('dashboard')));
+
+        $this->deleteJson('/assistant/conversations/999')
+            ->assertForbidden()
+            ->assertExactJson(['message' => ForbiddenController::JSON_MESSAGE]);
+
+        $this->assertDatabaseCount('agent_conversations', 0);
+        $this->assertSame($guestSession->id, session('guest_session_id'));
+    }
+
+    public function test_exception_403_keeps_security_headers_and_does_not_serve_private_media(): void
+    {
+        $breakdown = Breakdown::query()->create([
+            'breakdown_code' => 'BRK-EXC-403',
+            'machine_id' => $this->machine->id,
+            'machine_name_snapshot' => $this->machine->machine_name,
+            'location_name_snapshot' => $this->location->location_name,
+            'problem' => 'Fixture exception 403',
+            'status' => 'open',
+            'breakdown_at' => now(),
+            'created_by' => $this->operator->id,
+            'created_by_name_snapshot' => $this->operator->name,
+        ]);
+        $media = BreakdownMedia::query()->create([
+            'breakdown_id' => $breakdown->id,
+            'file_type' => 'photo',
+            'file_path' => 'breakdown-media/rahasia-403.jpg',
+            'original_file_path' => 'breakdown-media/rahasia-403.jpg',
+            'file_name' => 'rahasia-403.jpg',
+            'mime_type' => 'image/jpeg',
+            'file_size' => 10,
+            'original_file_size' => 10,
+            'compressed_file_size' => 10,
+        ]);
+
+        $html = $this->beAs($this->operator)->get(route('media.breakdown.preview', $media));
+        $html->assertForbidden();
+        $this->assertSecurityHeaders($html);
+        $this->assertStringNotContainsString('rahasia-403', (string) $html->getContent());
+
+        $json = $this->beAs($this->operator)->getJson(route('media.breakdown.preview', $media));
+        $json->assertForbidden();
+        $this->assertSecurityHeaders($json);
+        $this->assertStringNotContainsString('rahasia-403', (string) $json->getContent());
+    }
+
+    private function currentInertiaVersion(): string
+    {
+        return (string) app(HandleInertiaRequests::class)->version(request());
+    }
+
+    private function assertSecurityHeaders(TestResponse $response): void
+    {
+        $response->assertHeader('X-Content-Type-Options', 'nosniff')
+            ->assertHeader('X-Frame-Options', 'SAMEORIGIN')
+            ->assertHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
+            ->assertHeaderMissing('Content-Security-Policy');
+        $this->assertStringContainsString('camera=(self)', (string) $response->headers->get('Permissions-Policy'));
+        $this->assertStringContainsString("script-src 'self'", (string) $response->headers->get('Content-Security-Policy-Report-Only'));
     }
 
     private function makeUser(string $username, string $role, bool $isActive = true): User

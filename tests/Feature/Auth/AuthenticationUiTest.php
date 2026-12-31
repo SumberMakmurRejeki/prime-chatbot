@@ -174,14 +174,14 @@ class AuthenticationUiTest extends TestCase
         $this->withSession([
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
-        ])->get('/settings/users')->assertRedirect('/403');
+        ])->get('/settings/users')->assertForbidden();
     }
 
     public function test_operator_cannot_open_users_page(): void
     {
         $this->actingAsPrime($this->operator)
             ->get('/settings/users')
-            ->assertRedirect('/403');
+            ->assertForbidden();
     }
 
     public function test_users_page_filters_and_pagination_props_are_allowlisted(): void
@@ -266,7 +266,7 @@ class AuthenticationUiTest extends TestCase
             ->patchJson("/settings/users/{$target->id}/reset-password", [
                 'admin_password' => 'password',
             ])
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->assertTrue(Hash::check('password-lama-target', (string) $target->fresh()->password));
         $this->assertFalse((bool) $target->fresh()->must_change_password);

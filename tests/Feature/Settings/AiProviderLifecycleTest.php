@@ -610,12 +610,12 @@ class AiProviderLifecycleTest extends TestCase
         $this->post($testUrl)->assertRedirect('/login');
 
         $operator = User::factory()->create(['role' => 'operator', 'is_active' => true, 'manage_ai' => false]);
-        $this->actingAsPrime($operator)->post($testUrl)->assertRedirect('/403');
-        $this->actingAsPrime($operator)->post('/settings/ai/providers/'.$configuration->id.'/revisions/'.$revision->id.'/activate')->assertRedirect('/403');
+        $this->actingAsPrime($operator)->post($testUrl)->assertForbidden();
+        $this->actingAsPrime($operator)->post('/settings/ai/providers/'.$configuration->id.'/revisions/'.$revision->id.'/activate')->assertForbidden();
         $this->actingAsPrime($operator)->post('/settings/ai/providers/'.$configuration->id.'/restore', [
             'expected_active_revision_id' => $revision->id,
             'expected_previous_revision_id' => $revision->id,
-        ])->assertRedirect('/403');
+        ])->assertForbidden();
 
         $this->assertSame('untested', $revision->fresh()->test_state);
         $this->assertNull($configuration->fresh()->active_revision_id);

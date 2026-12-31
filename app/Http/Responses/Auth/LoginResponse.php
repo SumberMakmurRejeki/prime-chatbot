@@ -2,6 +2,7 @@
 
 namespace App\Http\Responses\Auth;
 
+use App\Models\Machine;
 use App\Models\User;
 use App\Services\Auth\ActivityLogService;
 use App\Services\Auth\PrimeAuthService;
@@ -77,7 +78,11 @@ class LoginResponse implements LoginResponseContract
 
         $redirectTo = $request->session()->pull('redirect_to');
 
-        $machineUrl = $this->validatedMachineUrl($redirectTo, $request);
+        // Tujuan QR tervalidasi hanya berlaku untuk login ini; sisa dari
+        // sesi sebelumnya selalu dibuang sebelum cabang mana pun dipilih.
+        $request->session()->forget('validated_redirect_to');
+
+        $machineUrl = $this->validatedMachineDestination($redirectTo, $request);
 
         if ($user->must_change_password) {
             // Tujuan QR tervalidasi disimpan dalam bentuk kanonis agar
@@ -99,8 +104,33 @@ class LoginResponse implements LoginResponseContract
     }
 
     /**
+     * Tujuan QR kanonis yang aman dipakai setelah login selesai.
+     *
+     * Nilai hanya diterima apabila redirect_to lolos validasi URL internal
+     * Machine Profile dan record Machine dengan route key tersebut masih
+     * tersedia (tidak terhapus). Tujuan yang mesinnya sudah tidak ada
+     * menghasilkan null agar pemanggil memakai fallback role, bukan
+     * diarahkan ke halaman 404. Kelas ini tetap sumber tunggal aturan
+     * validasi tujuan QR untuk login dan ganti password wajib.
+     *
+     * @param  mixed  $redirectTo
+     */
+    public function validatedMachineDestination($redirectTo, Request $request): ?string
+    {
+        $machine = $this->validatedMachineCode($redirectTo, $request);
+
+        if ($machine === null) {
+            return null;
+        }
+
+        $exists = Machine::query()->where('machine_code', $machine)->exists();
+
+        return $exists ? route('machines.show', $machine) : null;
+    }
+
+    /**
      * Validasi redirect_to sebagai URL Machine Profile internal dan
-     * kembalikan URL canonical hasil route().
+     * kembalikan segmen kode mesin kanonis yang lolos.
      *
      * Origin harus sama persis dengan request (scheme, host tanpa
      * perbedaan case, dan port termasuk default eksplisit), tanpa
@@ -112,7 +142,7 @@ class LoginResponse implements LoginResponseContract
      *
      * @param  mixed  $redirectTo
      */
-    protected function validatedMachineUrl($redirectTo, Request $request): ?string
+    private function validatedMachineCode($redirectTo, Request $request): ?string
     {
         if (! is_string($redirectTo) || $redirectTo === '') {
             return null;
@@ -142,12 +172,7 @@ class LoginResponse implements LoginResponseContract
 
         $path = $parts['path'];
 
-        // Path traversal dan pemisah ter-encoded ditolak sebelum dicocokkan.
-        $decodedPath = rawurldecode($path);
-
-        if ($decodedPath !== $path
-            || str_contains($path, '..')
-            || str_contains($path, '\\')) {
+        if ($path === '' || str_contains($path, '\\') || str_contains($path, "\0")) {
             return null;
         }
 
@@ -177,16 +202,42 @@ class LoginResponse implements LoginResponseContract
             return null;
         }
 
-        $machine = substr($path, strlen($prefix), strlen($path) - strlen($prefix) - strlen($suffix));
+        $rawMachine = substr($path, strlen($prefix), strlen($path) - strlen($prefix) - strlen($suffix));
 
-        if ($machine === false
-            || $machine === ''
-            || str_contains($machine, '/')
-            || str_contains($machine, '\\')
-            || str_contains($machine, '..')) {
+        if ($rawMachine === false || $rawMachine === '') {
             return null;
         }
 
-        return route('machines.show', $machine);
+        // Segmen mentah harus satu segmen path aman dan hanya memakai
+        // karakter URL printable ASCII. Encoding malformed, separator
+        // ter-encoded, dan byte kontrol ditolak sebelum decode.
+        if (str_contains($rawMachine, '/')
+            || str_contains($rawMachine, '\\')
+            || preg_match('/%(?![0-9A-Fa-f]{2})/', $rawMachine) === 1
+            || preg_match('/%(?:2f|5c)/i', $rawMachine) === 1
+            || preg_match('/[^\x21-\x7E]/', $rawMachine) === 1) {
+            return null;
+        }
+
+        $machine = rawurldecode($rawMachine);
+
+        // Decode hanya sekali. Karakter yang mengubah struktur route,
+        // traversal, byte kontrol, percent literal, serta double encoding
+        // yang ambigu ditolak; UTF-8 hasil decode harus valid.
+        if ($machine === ''
+            || $machine === '.'
+            || $machine === '..'
+            || str_contains($machine, '/')
+            || str_contains($machine, '\\')
+            || str_contains($machine, '%')
+            || str_contains($machine, '?')
+            || str_contains($machine, '#')
+            || str_contains($machine, "\0")
+            || preg_match('/[\x00-\x1F\x7F]/', $machine) === 1
+            || preg_match('//u', $machine) !== 1) {
+            return null;
+        }
+
+        return $machine;
     }
 }

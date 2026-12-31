@@ -175,8 +175,8 @@ class MasterPmActionPresetTest extends TestCase
 
     public function test_operator_is_denied_and_admin_can_read_preset_index(): void
     {
-        $this->actingAsPrime($this->operator)->get('/pm/master-checksheet/action-presets')->assertRedirect('/403');
-        $this->actingAsPrime($this->operator)->post('/pm/master-checksheet/action-presets', [])->assertRedirect('/403');
+        $this->actingAsPrime($this->operator)->get('/pm/master-checksheet/action-presets')->assertForbidden();
+        $this->actingAsPrime($this->operator)->post('/pm/master-checksheet/action-presets', [])->assertForbidden();
         $this->actingAsPrime($this->admin)->get('/pm/master-checksheet/action-presets')->assertOk()->assertJsonPath('data', []);
     }
 

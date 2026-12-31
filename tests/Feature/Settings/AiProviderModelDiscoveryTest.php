@@ -132,7 +132,7 @@ class AiProviderModelDiscoveryTest extends TestCase
         Http::fake();
         $payload = ['base_url' => 'https://provider.example.test/v1', 'credential' => 'never-return-this'];
         $this->actingAsPrime($this->admin)->post('/settings/ai/providers/models', $payload)->assertForbidden();
-        $this->actingAsPrime($this->operator)->post('/settings/ai/providers/models', $payload)->assertRedirect('/403');
+        $this->actingAsPrime($this->operator)->post('/settings/ai/providers/models', $payload)->assertForbidden();
         auth()->logout();
         $this->post('/settings/ai/providers/models', $payload)->assertRedirect('/login');
         Http::assertNothingSent();

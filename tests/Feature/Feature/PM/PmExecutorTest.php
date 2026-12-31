@@ -272,10 +272,10 @@ class PmExecutorTest extends TestCase
         $checksheet = PmChecksheet::query()->firstOrFail();
         $this->actingAsPrime($this->admin)
             ->post("/pm/executor/{$this->machine->machine_code}/start")
-            ->assertRedirect('/403');
+            ->assertForbidden();
         $this->actingAsPrime($this->operator)
             ->patch("/pm/master-checksheet/{$checksheet->id}/nonaktifkan")
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->assertTrue($checksheet->fresh()->is_active);
         $this->assertDatabaseCount('pm_executions', 0);
@@ -540,7 +540,7 @@ class PmExecutorTest extends TestCase
     {
         $this->actingAsPrime($this->admin)
             ->get("/pm/executor/{$this->machine->machine_code}")
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $guestSession = GuestSession::query()->create([
             'guest_name' => 'Guest Prime',
@@ -552,7 +552,7 @@ class PmExecutorTest extends TestCase
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
         ])->get("/pm/executor/{$this->machine->machine_code}")
-            ->assertRedirect('/403');
+            ->assertForbidden();
     }
 
     public function test_operator_cannot_open_executor_if_no_active_schedule(): void
@@ -1603,7 +1603,7 @@ class PmExecutorTest extends TestCase
             ->post("/pm/executor/{$this->machine->machine_code}/start", [
                 'expected_occurrence_id' => $this->scheduleDate->id,
             ])
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->assertDatabaseCount('pm_executions', 0);
     }
@@ -2928,7 +2928,7 @@ class PmExecutorTest extends TestCase
             ->assertRedirect('/login');
         $this->actingAsPrime($this->admin)
             ->delete("/pm/executor/{$this->machine->machine_code}/media/{$media->id}")
-            ->assertRedirect('/403');
+            ->assertForbidden();
         $this->actingAsPrime($this->operator)
             ->delete("/pm/executor/{$otherMachine->machine_code}/media/{$media->id}")
             ->assertNotFound();
@@ -3879,7 +3879,7 @@ class PmExecutorTest extends TestCase
                     $this->rangeStandard->id => 120,
                 ],
             ])
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->assertSame(0, PmExecution::query()->where('pm_schedule_date_id', $this->scheduleDate->id)->count());
     }
@@ -5371,7 +5371,7 @@ class PmExecutorTest extends TestCase
 
         $this->actingAsPrime($this->admin)
             ->get("/pm/executor/{$this->machine->machine_code}")
-            ->assertRedirect('/403');
+            ->assertForbidden();
     }
 
     public function test_resolve_continuable_execution_returns_exact_canonical_pair(): void

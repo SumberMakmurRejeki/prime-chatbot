@@ -29,7 +29,7 @@ class AiConversationTest extends TestCase
         $inactiveAdmin = User::factory()->create(['role' => 'admin', 'is_active' => false]);
 
         $this->get('/assistant')->assertRedirect('/login');
-        $this->actingAsPrime($operator)->get('/assistant')->assertRedirect('/403');
+        $this->actingAsPrime($operator)->get('/assistant')->assertForbidden();
         $this->assertAuthenticatedAs($operator, 'web');
         $this->actingAsPrime($admin)->get('/assistant')->assertOk();
         $this->actingAsPrime($manager)->get('/assistant')->assertOk();
@@ -84,9 +84,9 @@ class AiConversationTest extends TestCase
 
         $this->actingAsPrime($operator)->post("/assistant/conversations/{$id}/messages", [
             'message' => 'x', 'request_id' => (string) Str::uuid(),
-        ])->assertRedirect('/403');
+        ])->assertForbidden();
         $this->assertAuthenticatedAs($operator, 'web');
-        $this->actingAsPrime($operator)->delete("/assistant/conversations/{$id}")->assertRedirect('/403');
+        $this->actingAsPrime($operator)->delete("/assistant/conversations/{$id}")->assertForbidden();
         $this->assertAuthenticatedAs($operator, 'web');
 
         // Akun nonaktif kehilangan session melalui middleware lifecycle.

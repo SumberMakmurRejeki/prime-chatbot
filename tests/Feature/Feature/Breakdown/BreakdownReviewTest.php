@@ -133,7 +133,7 @@ class BreakdownReviewTest extends TestCase
     {
         $this->actingAsPrime($this->admin)->get('/breakdown/review')->assertOk();
 
-        $this->actingAsPrime($this->operator)->get('/breakdown/review')->assertRedirect('/403');
+        $this->actingAsPrime($this->operator)->get('/breakdown/review')->assertForbidden();
 
         $guestSession = GuestSession::query()->create([
             'guest_name' => 'Guest Prime',
@@ -144,7 +144,7 @@ class BreakdownReviewTest extends TestCase
         $this->withSession([
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
-        ])->get('/breakdown/review')->assertRedirect('/403');
+        ])->get('/breakdown/review')->assertForbidden();
     }
 
     public function test_list_displays_open_and_closed_breakdown(): void
@@ -449,8 +449,8 @@ class BreakdownReviewTest extends TestCase
         $response = $this->actingAsPrime($this->operator)
             ->delete("/breakdown/review/{$this->openBreakdown->id}");
 
-        // Assert redirect (operator not authorized, middleware redirects)
-        $response->assertRedirect();
+        // Operator tidak berwenang; middleware role menolak dengan 403.
+        $response->assertForbidden();
 
         // Assert breakdown still exists
         $this->assertDatabaseHas('breakdowns', [

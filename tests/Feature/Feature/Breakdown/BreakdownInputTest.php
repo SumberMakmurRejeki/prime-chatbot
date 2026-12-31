@@ -226,7 +226,7 @@ class BreakdownInputTest extends TestCase
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
         ])->get("/breakdown/input/{$this->machine->machine_code}")
-            ->assertRedirect('/403');
+            ->assertForbidden();
     }
 
     public function test_inactive_machine_cannot_open_breakdown_input_page(): void

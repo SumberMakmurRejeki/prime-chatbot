@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\ChangePasswordRequest;
+use App\Http\Responses\Auth\LoginResponse;
 use App\Models\User;
 use App\Services\Auth\AccountSessionRevoker;
 use App\Services\Auth\ActivityLogService;
@@ -33,6 +34,7 @@ class ChangePasswordController extends Controller
     public function __construct(
         protected AccountSessionRevoker $sessionRevoker,
         protected ActivityLogService $activityLog,
+        protected LoginResponse $loginResponse,
     ) {}
 
     public function edit(Request $request): InertiaResponse
@@ -132,19 +134,23 @@ class ChangePasswordController extends Controller
     /**
      * Pilih tujuan akhir berdasarkan role dan tujuan QR yang tervalidasi.
      *
-     * Validasi redirect memakai mekanisme LoginResponse existing melalui
-     * session; nilai yang tidak lolos diganti default role.
+     * Tujuan QR yang tersimpan selalu dikonsumsi tepat sekali agar tidak
+     * terbawa ke sesi berikutnya. LoginResponse tetap menjadi satu-satunya
+     * validator URL internal dan ketersediaan mesin; tujuan yang tidak lagi
+     * sah diganti default role.
      */
     private function finalDestination(Request $request, User $user): string
     {
-        // LoginResponse adalah satu-satunya validator tujuan QR. Controller
-        // hanya meneruskan nilai kanonis yang sudah disimpan LoginResponse
-        // pada sesi login akun temporary.
-        if ($user->role === 'operator') {
-            $validatedRedirect = $request->session()->pull('validated_redirect_to');
+        $validatedRedirect = $request->session()->pull('validated_redirect_to');
 
-            if (is_string($validatedRedirect) && $validatedRedirect !== '') {
-                return $validatedRedirect;
+        if (in_array($user->role, ['admin', 'operator'], true)) {
+            $destination = $this->loginResponse->validatedMachineDestination(
+                $validatedRedirect,
+                $request,
+            );
+
+            if ($destination !== null) {
+                return $destination;
             }
         }
 

@@ -312,7 +312,7 @@ class AuthenticationFlowTest extends TestCase
 
         $response = $this->get('/dashboard');
 
-        $response->assertRedirect('/403');
+        $response->assertForbidden();
     }
 
     public function test_admin_is_blocked_from_machine_access(): void
@@ -321,7 +321,7 @@ class AuthenticationFlowTest extends TestCase
 
         $response = $this->get('/machine-access');
 
-        $response->assertRedirect('/403');
+        $response->assertForbidden();
     }
 
     public function test_guest_is_blocked_from_machine_page(): void
@@ -339,7 +339,7 @@ class AuthenticationFlowTest extends TestCase
 
         $response = $this->get('/machines/MCH-001');
 
-        $response->assertRedirect('/403');
+        $response->assertForbidden();
     }
 
     public function test_operator_machine_access_page_renders_inertia_form_and_scanner(): void

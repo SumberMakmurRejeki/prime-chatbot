@@ -145,12 +145,12 @@ class MasterPmChecksheetTest extends TestCase
             'login_at' => now(),
         ]);
 
-        $this->actingAsPrime($this->operator)->get('/pm/master-checksheet')->assertRedirect('/403');
+        $this->actingAsPrime($this->operator)->get('/pm/master-checksheet')->assertForbidden();
 
         $this->withSession([
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
-        ])->get('/pm/master-checksheet')->assertRedirect('/403');
+        ])->get('/pm/master-checksheet')->assertForbidden();
     }
 
     public function test_checksheet_status_and_audit_roll_back_together(): void
@@ -1074,7 +1074,7 @@ class MasterPmChecksheetTest extends TestCase
 
         $this->actingAsPrime($this->operator)
             ->delete("/pm/master-checksheet/{$checksheet->id}")
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->assertDatabaseHas('pm_checksheets', ['id' => $checksheet->id]);
     }

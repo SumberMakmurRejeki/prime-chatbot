@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Auth\ForbiddenController;
 use App\Http\Middleware\EnsureOperatorSessionLifetime;
 use App\Http\Middleware\EnsurePrimeAuthenticated;
 use App\Http\Middleware\EnsurePrimeRole;
@@ -10,6 +11,7 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Middleware\SubstituteBindings;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -73,4 +75,14 @@ return Application::configure(basePath: dirname(__DIR__))
             'admin_password',
             'temporary_password',
         ]);
+
+        // Gate (mis. can:manage_ai) melempar AuthorizationException yang
+        // dikonversi Laravel menjadi AccessDeniedHttpException. Render
+        // keduanya melalui respons penolakan PRIME agar halaman memperoleh
+        // halaman Vue 403 dan klien JSON memperoleh JSON 403. abort(403)
+        // generik tetap menjadi HttpException(403) dengan rendering default
+        // Laravel.
+        $exceptions->render(function (AccessDeniedHttpException $e, Request $request) {
+            return app(ForbiddenController::class)->forbiddenResponse($request);
+        });
     })->create();

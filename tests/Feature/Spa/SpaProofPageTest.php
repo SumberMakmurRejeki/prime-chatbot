@@ -21,7 +21,7 @@ class SpaProofPageTest extends TestCase
         $operator = User::factory()->create(['role' => 'operator', 'is_active' => true]);
         $inactiveAdmin = User::factory()->create(['role' => 'admin', 'is_active' => false]);
 
-        $this->actingAsPrime($operator)->get('/internal/spa-proof')->assertRedirect('/403');
+        $this->actingAsPrime($operator)->get('/internal/spa-proof')->assertForbidden();
         $this->assertAuthenticatedAs($operator, 'web');
 
         // Akun nonaktif kehilangan session melalui middleware lifecycle.
@@ -110,10 +110,11 @@ class SpaProofPageTest extends TestCase
         $this->actingAsPrime($admin)->get('/internal/spa-proof')->assertNotFound();
     }
 
-    public function test_existing_blade_routes_still_render(): void
+    public function test_inertia_auth_routes_render_and_neutral_blade_route_stays_isolated(): void
     {
-        // Login sudah dimigrasikan ke Inertia; halaman Blade aktif (/403)
-        // tetap tidak memiliki titik mount Vue dan membuktikan isolasi Blade.
+        // Login dan penolakan akses sudah dimigrasikan ke Inertia/Vue;
+        // halaman Blade netral /machine-not-found tetap tidak memiliki
+        // titik mount Vue sehingga isolasi Blade tetap terbukti.
         $this->get('/login')
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -121,8 +122,17 @@ class SpaProofPageTest extends TestCase
             );
 
         $this->get('/403')
+            ->assertForbidden()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Auth/Forbidden')
+                ->where('title', 'Akses tidak diizinkan')
+                ->where('actionLabel', 'Kembali ke Login')
+                ->where('actionHref', route('login'))
+            );
+
+        $this->get('/machine-not-found')
             ->assertOk()
-            ->assertSee('Akses ditolak')
+            ->assertSee('Mesin tidak ditemukan')
             ->assertDontSee('id="app"', false);
     }
 }

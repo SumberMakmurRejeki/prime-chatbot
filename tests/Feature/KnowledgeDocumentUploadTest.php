@@ -54,7 +54,7 @@ class KnowledgeDocumentUploadTest extends TestCase
         $this->actingAsPrime($ordinaryAdmin)->get(route('knowledge-documents.index'))->assertForbidden();
 
         $operator = User::factory()->create(['role' => 'operator', 'is_active' => true, 'manage_ai' => true]);
-        $this->actingAsPrime($operator)->get(route('knowledge-documents.index'))->assertRedirect(route('forbidden'));
+        $this->actingAsPrime($operator)->get(route('knowledge-documents.index'))->assertForbidden();
 
         auth()->logout();
         $this->get(route('knowledge-documents.index'))->assertRedirect(route('login'));

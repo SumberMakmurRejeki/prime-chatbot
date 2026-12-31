@@ -97,7 +97,7 @@ class BreakdownCloseTest extends TestCase
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
         ])->get("/breakdown/{$this->openBreakdown->id}/close")
-            ->assertRedirect('/403');
+            ->assertForbidden();
     }
 
     public function test_close_breakdown_requires_all_fields(): void

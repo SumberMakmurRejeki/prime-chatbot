@@ -8,6 +8,7 @@ use Closure;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Testing\TestResponse;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 use Tests\TestCase;
 
@@ -74,12 +75,33 @@ class SecurityHeadersTest extends TestCase
 
         $this->actingAsPrime($operator)
             ->get('/pm/master-checksheet')
-            ->assertRedirect()
+            ->assertForbidden()
             ->assertHeader('X-Frame-Options', 'SAMEORIGIN');
+
+        $deniedJson = $this->actingAsPrime($operator)->getJson('/pm/master-checksheet');
+        $deniedJson->assertForbidden();
+        $this->assertSecurityHeaderContract($deniedJson);
 
         $this->get('/missing-security-header-test')
             ->assertNotFound()
             ->assertHeader('X-Content-Type-Options', 'nosniff');
+    }
+
+    public function test_security_headers_are_present_on_gate_forbidden_response(): void
+    {
+        $admin = User::factory()->create([
+            'role' => 'admin',
+            'is_active' => true,
+            'manage_ai' => false,
+        ]);
+
+        $html = $this->actingAsPrime($admin)->get('/settings/ai/providers');
+        $html->assertForbidden();
+        $this->assertSecurityHeaderContract($html);
+
+        $json = $this->actingAsPrime($admin)->getJson('/settings/ai/providers');
+        $json->assertForbidden();
+        $this->assertSecurityHeaderContract($json);
     }
 
     public function test_middleware_adds_report_only_csp_without_enforcing_or_unsafe_script_sources(): void
@@ -166,6 +188,16 @@ class SecurityHeadersTest extends TestCase
         $this->assertSame('custom-value', $response->headers->get('X-Content-Type-Options'));
         $this->assertSame('no-referrer', $response->headers->get('Referrer-Policy'));
         $this->assertSame('camera=()', $response->headers->get('Permissions-Policy'));
+    }
+
+    private function assertSecurityHeaderContract(TestResponse $response): void
+    {
+        $response->assertHeader('X-Content-Type-Options', 'nosniff')
+            ->assertHeader('X-Frame-Options', 'SAMEORIGIN')
+            ->assertHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
+            ->assertHeaderMissing('Content-Security-Policy');
+        $this->assertStringContainsString('camera=(self)', (string) $response->headers->get('Permissions-Policy'));
+        $this->assertStringContainsString("script-src 'self'", (string) $response->headers->get('Content-Security-Policy-Report-Only'));
     }
 
     /**

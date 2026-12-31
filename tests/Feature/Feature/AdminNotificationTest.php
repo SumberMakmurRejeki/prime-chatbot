@@ -110,11 +110,11 @@ class AdminNotificationTest extends TestCase
     {
         $this->actingAsPrime($this->operator)
             ->get('/admin/notifications')
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->actingAsPrime($this->operator)
             ->post('/admin/notifications/read-all')
-            ->assertRedirect('/403');
+            ->assertForbidden();
     }
 
     public function test_mark_as_read_is_per_admin_user(): void

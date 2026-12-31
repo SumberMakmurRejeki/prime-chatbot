@@ -113,8 +113,8 @@ class DashboardVueCandidateTest extends TestCase
         $operator = $this->createUser('operator', true);
         $admin = $this->createUser('admin', true);
 
-        $this->actingAsPrime($operator)->get('/internal/dashboard-vue')->assertRedirect('/403');
-        $this->actingAsPrime($operator)->get('/dashboard')->assertRedirect('/403');
+        $this->actingAsPrime($operator)->get('/internal/dashboard-vue')->assertForbidden();
+        $this->actingAsPrime($operator)->get('/dashboard')->assertForbidden();
         $this->actingAsPrime($admin)->get('/dashboard')->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Dashboard')
             ->has('notificationEndpoints.index'));

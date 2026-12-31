@@ -59,7 +59,9 @@ Route::post('/login', [AuthenticatedSessionController::class, 'store'])
 
 Route::get('/qr/{qrToken}', QrRedirectController::class)->name('qr.redirect');
 Route::view('/machine-not-found', 'pages.machine.not-found')->name('machine-not-found');
-Route::get('/403', ForbiddenController::class)->name('forbidden');
+Route::get('/403', ForbiddenController::class)
+    ->middleware(HandleInertiaRequests::class)
+    ->name('forbidden');
 
 Route::middleware(['prime.auth', 'prime.operator.session'])->group(function (): void {
     Route::middleware('prime.role:admin,operator')->group(function (): void {

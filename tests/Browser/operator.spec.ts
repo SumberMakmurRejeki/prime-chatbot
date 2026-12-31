@@ -4,7 +4,8 @@ import { expect, test } from '@playwright/test';
  * Regression browser role Operator memakai authentication state terpisah.
  *
  * Skenario bersifat read-only. Penolakan authorization dibuktikan melalui
- * redirect aplikasi ke halaman terlarang, bukan sekadar menu yang tersembunyi.
+ * respons HTTP 403 di tempat dan halaman Vue Auth/Forbidden, bukan sekadar
+ * menu yang tersembunyi.
  */
 test.describe('Operator QA', () => {
     test('Machine Access dapat dibuka dengan authentication state Operator', async ({ page }) => {
@@ -22,8 +23,11 @@ test.describe('Operator QA', () => {
     });
 
     test('Master PM Checksheet khusus Admin ditolak untuk Operator', async ({ page }) => {
-        await page.goto('/pm/master-checksheet');
+        const response = await page.goto('/pm/master-checksheet');
 
-        await expect(page).toHaveURL(/\/403$/);
+        expect(response?.status()).toBe(403);
+        await expect(page).toHaveURL(/\/pm\/master-checksheet$/);
+        await expect(page.getByRole('heading', { name: 'Akses tidak diizinkan', exact: true })).toBeVisible();
+        await expect(page.getByRole('link', { name: 'Kembali ke Akses Mesin', exact: true })).toBeVisible();
     });
 });

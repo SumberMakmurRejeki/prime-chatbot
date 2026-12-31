@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Services\Auth\PrimeAuthService;
 use Illuminate\Http\Request;
+use Inertia\Inertia;
 use Inertia\Middleware;
 
 class HandleInertiaRequests extends Middleware
@@ -27,6 +28,21 @@ class HandleInertiaRequests extends Middleware
     public function version(Request $request): ?string
     {
         return parent::version($request);
+    }
+
+    /**
+     * Siapkan state Inertia untuk respons yang dibuat sebelum middleware ini
+     * berjalan pada rute, misalnya penolakan akses dari EnsurePrimeRole.
+     *
+     * Version, shared props, dan root view tetap dibaca dari sumber yang
+     * sama dengan request Inertia biasa sehingga halaman penolakan tidak
+     * memakai view atau props default framework.
+     */
+    public function prepareInertia(Request $request): void
+    {
+        Inertia::version(fn () => $this->version($request));
+        Inertia::share($this->share($request));
+        Inertia::setRootView($this->rootView($request));
     }
 
     /**
@@ -60,7 +76,12 @@ class HandleInertiaRequests extends Middleware
             ],
         ];
 
-        if ($request->routeIs('login', 'settings-users.index')) {
+        // Nama route dibaca langsung dari route aktif agar penolakan akses
+        // yang dibangun sebelum middleware ini tetap dapat berbagi props
+        // tanpa bergantung pada objek Route lengkap.
+        $routeName = $request->route()?->getName();
+
+        if (in_array($routeName, ['login', 'settings-users.index'], true)) {
             $shared += [
                 'actorName' => $this->primeAuth->name($request),
                 'role' => $this->primeAuth->role($request),

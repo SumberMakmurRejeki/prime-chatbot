@@ -157,12 +157,12 @@ class MasterMesinTest extends TestCase
 
         $this->actingAsPrime($this->operator)
             ->get('/pm/master-mesin')
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->withSession([
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
-        ])->get('/pm/master-mesin')->assertRedirect('/403');
+        ])->get('/pm/master-mesin')->assertForbidden();
     }
 
     public function test_admin_can_create_machine_and_qr_file_is_generated(): void
@@ -569,7 +569,7 @@ class MasterMesinTest extends TestCase
 
         $this->actingAsPrime($this->operator)
             ->patch("/pm/master-mesin/{$machine->id}/nonaktifkan", [])
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->actingAsPrime($this->admin)
             ->patch("/pm/master-mesin/{$machine->id}/nonaktifkan", [])
@@ -1127,7 +1127,7 @@ class MasterMesinTest extends TestCase
 
         $this->actingAsPrime($this->operator)
             ->delete("/pm/master-mesin/{$machine->id}")
-            ->assertRedirect();
+            ->assertForbidden();
 
         $this->assertDatabaseHas('machines', ['id' => $machine->id]);
     }

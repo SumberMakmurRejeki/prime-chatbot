@@ -383,11 +383,11 @@ class PrivateMediaExportHardeningTest extends TestCase
         // Operator tidak boleh mengunduh export Admin.
         $this->actingAsPrime($this->operator)
             ->get('/report/exports/'.$export->id.'/download')
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->actingAsPrime($this->operator)
             ->get('/report/breakdown/exports/'.$export->id.'/download')
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         // Tamu tidak boleh mengunduh export Admin.
         $guestSession = GuestSession::query()->create([
@@ -400,13 +400,13 @@ class PrivateMediaExportHardeningTest extends TestCase
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
         ])->get('/report/exports/'.$export->id.'/download')
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->withSession([
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
         ])->get('/report/breakdown/exports/'.$export->id.'/download')
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         // Admin yang berhak tetap memperoleh artefak PM privat melalui
         // endpoint PM-nya; endpoint breakdown menolak artefak PM.
@@ -597,7 +597,7 @@ class PrivateMediaExportHardeningTest extends TestCase
         $this->withSession([
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
-        ])->get($url)->assertRedirect(route('forbidden'));
+        ])->get($url)->assertForbidden();
 
         // Tanpa sesi apa pun diarahkan ke login oleh prime.auth.
         $this->flushSession();
@@ -695,7 +695,7 @@ class PrivateMediaExportHardeningTest extends TestCase
         $this->withSession([
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
-        ])->get($url)->assertRedirect(route('forbidden'));
+        ])->get($url)->assertForbidden();
 
         $this->flushSession();
         $this->get($url)->assertRedirect(route('login'));
@@ -774,7 +774,7 @@ class PrivateMediaExportHardeningTest extends TestCase
         $this->withSession([
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
-        ])->get($url)->assertRedirect(route('forbidden'));
+        ])->get($url)->assertForbidden();
 
         $response = $this->actingAsPrime($this->admin)->get($url)
             ->assertOk()
@@ -843,7 +843,7 @@ class PrivateMediaExportHardeningTest extends TestCase
         $this->withSession([
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
-        ])->get($url)->assertRedirect(route('forbidden'));
+        ])->get($url)->assertForbidden();
 
         $this->flushSession();
         $this->get($url)->assertRedirect(route('login'));

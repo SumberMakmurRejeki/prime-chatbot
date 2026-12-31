@@ -60,12 +60,12 @@ class MasterLokasiTest extends TestCase
 
         $this->actingAsPrime($this->operator)
             ->get('/pm/master-lokasi')
-            ->assertRedirect('/403');
+            ->assertForbidden();
 
         $this->withSession([
             'guest_session_id' => $guestSession->id,
             'guest_name' => $guestSession->guest_name,
-        ])->get('/pm/master-lokasi')->assertRedirect('/403');
+        ])->get('/pm/master-lokasi')->assertForbidden();
     }
 
     public function test_admin_can_create_location_and_activity_is_logged(): void

@@ -94,7 +94,7 @@ class KnowledgeDocumentStatusTest extends TestCase
         $this->actingAsPrime($ordinaryAdmin)->getJson(route('knowledge-documents.status'))->assertForbidden();
 
         $operator = User::factory()->create(['role' => 'operator', 'is_active' => true, 'manage_ai' => true]);
-        $this->actingAsPrime($operator)->get(route('knowledge-documents.status'))->assertRedirect(route('forbidden'));
+        $this->actingAsPrime($operator)->get(route('knowledge-documents.status'))->assertForbidden();
 
         auth()->logout();
         $this->get(route('knowledge-documents.status'))->assertRedirect(route('login'));

@@ -111,7 +111,7 @@ class MasterPmActionTest extends TestCase
 
         $this->actingAsPrime($this->operator)
             ->get('/pm/master-checksheet/actions')
-            ->assertRedirect('/403');
+            ->assertForbidden();
     }
 
     public function test_master_action_page_form_creates_action_and_redirects_with_flash_message(): void
@@ -133,7 +133,7 @@ class MasterPmActionTest extends TestCase
 
         $this->actingAsPrime($this->operator)
             ->get('/pm/master-checksheet/actions')
-            ->assertRedirect('/403');
+            ->assertForbidden();
     }
 
     public function test_master_action_page_keeps_comma_label_as_one_action(): void
@@ -308,7 +308,7 @@ class MasterPmActionTest extends TestCase
     {
         $this->actingAsPrime($this->operator)
             ->get('/pm/master-checksheet/actions?search=restricted&status=inactive')
-            ->assertRedirect('/403');
+            ->assertForbidden();
     }
 
     public function test_master_action_page_form_rejects_blank_label_with_redirect(): void

@@ -436,7 +436,7 @@ class AiAssistantChatTest extends TestCase
         $conversationId = $this->createConversation();
         $operator = User::factory()->create(['role' => 'operator', 'is_active' => true]);
 
-        $this->actingAsPrime($operator)->delete("/assistant/conversations/{$conversationId}")->assertRedirect('/403');
+        $this->actingAsPrime($operator)->delete("/assistant/conversations/{$conversationId}")->assertForbidden();
         $this->assertDatabaseHas('agent_conversations', ['id' => $conversationId]);
     }
 
